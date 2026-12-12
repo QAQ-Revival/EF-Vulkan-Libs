@@ -536,7 +536,8 @@ this=ref ResourceMap
     CHECK(slots.vb[2].data==config);
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
-    std::ofstream("text-case/Core/EFMI/text.ini") << R"([ResourceWords]
+    std::ofstream("text-case/Core/EFMI/text.ini") << R"(namespace=TextChecks
+[ResourceWords]
 type=Buffer
 data="ABCD"
 [ResourceStyle]
@@ -552,19 +553,34 @@ filename=font.dds
 [Present]
 run=CustomShaderFormat
 run=CustomShaderLabel
+run=CustomShaderLabel
+if ps-t100 === null && gs-t100 === null && cs-t113 === null && cs-u0 === null
+    $restored=$restored+1
+endif
 [CustomShaderFormat]
 cs=Shaders/TextPrinter.hlsl
 cs-t113=ref ResourceWords
 cs-u0=ref ResourceRuns
+post cs-t113=null
+post cs-u0=null
 dispatch=1,1,1
 [CustomShaderLabel]
+max_executions_per_frame=1
 vs=Shaders/TextPrinter.hlsl
 gs=Shaders/TextPrinter.hlsl
 ps=Shaders/TextPrinter.hlsl
+cs=null
 gs-t112=ref ResourceRuns
 gs-t113=ref ResourceWords
 gs-t114=ref ResourceStyle
 ps-t100=ref ResourceFont
+gs-t100=ref ResourceFont
+local $bound=ps-t100 !== null
+if $bound
+    post ps-t100=null
+    post gs-t100=null
+    post $released=$released+1
+endif
 x0=800
 y0=600
 w0=192
@@ -582,10 +598,15 @@ draw=4096,0
     CHECK(vm.compute_files().size()==1 && vm.compute_files()[0].filename()=="TextPrinter.hlsl");
     vm.present();
     const auto &label=vm.overlay();
+    if (vm.stats().errors) std::cerr<<vm.diagnostics();
     CHECK(vm.stats().errors==0 && label.size()==2);
     CHECK(label[0].textInstances==3 && label[1].textInstances==3 && label[0].params[16]==1 && label[1].params[16]==0);
     CHECK(label[0].params[20]=='A' && label[1].params[20]=='C' && label[1].params[13]==.875f);
     CHECK(label[0].params[14]==2*(192.f/120.f)/800);
+    CHECK(vm.value("$\\textchecks\\restored")==1 && vm.value("$\\textchecks\\released")==1);
+    vm.present();
+    CHECK(vm.stats().errors==0 && vm.overlay().size()==2 && vm.overlay()[0].image.data);
+    CHECK(vm.value("$\\textchecks\\restored")==2 && vm.value("$\\textchecks\\released")==2);
     fs::path store="persist-case", native=store/"ef-vulkan-user.ini";
     fs::create_directories(store/"Mods");
     std::ofstream(store/"Mods/selection.ini") << R"(namespace=selection

@@ -97,6 +97,7 @@ struct List {
     std::vector<Instruction> code;
     fs::path shader;
     fs::path vertex,pixel;
+    u32 limit{},lastFrame{},executions{};
     bool custom{},core{},textLayout{},textDraw{};
 };
 struct Decl {
@@ -262,7 +263,7 @@ struct Scripts::Impl {
             while (len<s.size()) {
                 char c=s[len];
                 if (c=='-' && len==2 && !s.substr(2).starts_with("->") &&
-                    (s.starts_with("vs-") || s.starts_with("ps-") || s.starts_with("cs-"))) { ++len; continue; }
+                    (s.starts_with("vs-") || s.starts_with("ps-") || s.starts_with("cs-") || s.starts_with("gs-"))) { ++len; continue; }
                 if (SV(" \t!+-*/%<>|&^=,()[]~").find(c)!=SV::npos) break;
                 ++len;
             }
@@ -460,8 +461,9 @@ static fs::path asset(const fs::path &root,const fs::path &dir,const string &fil
 void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,bool after) {
     auto &list=lists[id];
     auto &code=list.code;
+    const auto first=code.size();
     list.custom=section.name.starts_with("customshader");
-    locals.clear();
+    if (!after || !list.custom) locals.clear();
     compiling=id;
     struct Block { size_t test; std::vector<size_t> ends; };
     std::vector<Block> blocks;
@@ -533,7 +535,12 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 if (key.starts_with("vb2->elementformat(blendindices") && value.ends_with("r16g16b16a16_uint"))
                     code.push_back({Op::Wide});
                 else bad("element format");
+            } else if (key=="max_executions_per_frame" && list.custom) {
+                const int count=number(value);
+                if (count<0) throw Fault{"invalid shader execution limit"};
+                list.limit=u32(count);
             } else if (key=="cs") {
+                if (value=="null") continue;
                 auto file=pair_of(raw).second;
                 list.shader=asset(root,dir,file);
                 list.core=inside(root/"Core"/"EFMI"/"Shaders",list.shader);
@@ -571,7 +578,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 code.push_back({Op::Bind,Id(transfers.size()-1)});
             } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
                 key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
-                key=="max_executions_per_frame" || key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
+                key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
                 key=="stencil_enable" || key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" ||
                 key=="front" || key=="back" || key=="mask[0]" || key=="alpha_to_coverage" ||
                 key.starts_with("blend_factor[") || key=="stencil_write_mask" || key=="depth_stencil_state_merge"))
@@ -584,8 +591,8 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             } else bad(e.what+" in "+line.substr(0,80));
         }
     }
-    if (!blocks.empty()) { code.clear(); bad("unterminated condition"); }
-    stats.actions+=code.size();
+    if (!blocks.empty()) { code.resize(first); bad("unterminated condition"); }
+    stats.actions+=code.size()-first;
 }
 
 void Scripts::Impl::load_file(const File &f) {
@@ -754,8 +761,16 @@ void Scripts::Impl::load_file(const File &f) {
             }
             triggers[hash].push_back(t);
         } else {
-            if (s.name.starts_with("customshader")) ++stats.shaders;
-            compile(resolve(s.name),s,f.dir);
+            const auto id=resolve(s.name);
+            compile(id,s,f.dir);
+            if (s.name.starts_with("customshader")) {
+                ++stats.shaders;
+                // Both phases run inside this invocation. Appending the
+                // post phase keeps the shader, local values and nested calls
+                // in scope until all explicit restores have completed.
+                if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");}))
+                    compile(id,s,f.dir,true);
+            }
         }
     }
 }
@@ -1379,7 +1394,15 @@ void Scripts::Impl::run(Id id,unsigned depth) {
         const List *before;
         ~Restore(){target=before;}
     } restore{drawing,drawing};
-    if (list->second.custom) drawing=&list->second;
+    if (list->second.custom) {
+        auto &shader=list->second;
+        if (shader.limit) {
+            if (shader.lastFrame!=frameNo) {shader.lastFrame=frameNo;shader.executions=0;}
+            if (shader.executions>=shader.limit) return;
+            ++shader.executions;
+        }
+        drawing=&shader;
+    }
     auto &commands=list->second.code;
     for (size_t pc=0;pc<commands.size();) {
         if (!budget) throw Fault{"command limit"};
