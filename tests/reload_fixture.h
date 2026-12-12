@@ -1,0 +1,48 @@
+#pragma once
+#include "compute/kernels.h"
+#include <cstring>
+#include <fstream>
+
+namespace reload_fixture {
+inline bool verify(ef::Kernels &kernels) {
+    namespace fs=std::filesystem;
+    const auto root=fs::absolute("gpu-case");
+    const auto main=root/"reload.hlsl",alias=root/"reload-alias.hlsl";
+    for (auto &file:{main,alias})
+        std::ofstream(file)<<"#include \"logic.hlsli\"\nRWStructuredBuffer<uint> outputBuffer : register(u0);\n"
+                              "[numthreads(1,1,1)] void main() { outputBuffer[0]=newValue(); }\n";
+    std::ofstream(root/"logic.hlsli")<<"#include \"constant.hlsli\"\nuint newValue(){return VALUE;}\n";
+    auto change=[&](unsigned n) {std::ofstream(root/"constant.hlsli")<<"#define VALUE "<<n<<"u\n";};
+    auto run=[&](unsigned expected) {
+        ef::Compute cs{};
+        cs.groups={1,1,1};
+        auto &output=cs.uav[0];
+        output.data=std::make_shared<ef::Data>();
+        output.data->stride=4;
+        output.data->bytes=std::make_shared<ef::Bytes>(4);
+        if (!kernels.execute(main,cs)) return false;
+        auto bytes=output.read();
+        return bytes.size()==4 && !std::memcmp(bytes.data(),&expected,4);
+    };
+    kernels.finish_prewarm();
+    kernels.take_stats();
+    change(37);
+    if (!run(37) || kernels.take_stats().compiled!=1) return false;
+    kernels.reload();
+    kernels.prewarm({alias,main});
+    kernels.finish_prewarm();
+    if (!run(37)) return false;
+    auto reused=kernels.take_stats();
+    if (reused.precompiled || reused.compiled || reused.reloadHits!=1) return false;
+    // Same path and source length. Only a nested include changed.
+    change(41);
+    kernels.reload();
+    if (!run(41) || kernels.take_stats().compiled!=1) return false;
+    kernels.reload();
+    if (!run(41) || kernels.take_stats().reloadHits!=1) return false;
+    // The unused version has now aged out.
+    change(37);
+    kernels.reload();
+    return run(37) && kernels.take_stats().compiled==1;
+}
+}

@@ -67,13 +67,14 @@ void log_frame() {
            <<" sharedFiles="<<compute.fileShares<<" evictedFiles="<<compute.evictedFiles
            <<" released="<<compute.evictedBytes/MiB<<'\n';
     const auto perFrame=1.0/std::max(1u,frames);
-    if (compute.compiled || compute.shared || compute.precompiled || compute.decoded || rt->metrics.graphicsSetup.ns) {
+    if (compute.compiled || compute.shared || compute.precompiled || compute.reloadHits || compute.decoded || rt->metrics.graphicsSetup.ns) {
         rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled
                <<" shared="<<compute.shared<<" computePipelines="<<compute.pipelineNs/1e6
                <<" firstUse="<<compute.firstUseNs/1e6<<" precompiled="<<compute.precompiled
                <<" background="<<compute.backgroundNs/1e6
                <<" graphicsSetup="<<rt->metrics.graphicsSetup.per(1)<<" patch(included)="<<rt->metrics.patchCost.per(1)
-               <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
+               <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded
+               <<" reloadHits="<<compute.reloadHits<<std::endl;
     }
     auto &m=rt->metrics;
     if (m.customBuilt || m.customRejected || m.customDraws)

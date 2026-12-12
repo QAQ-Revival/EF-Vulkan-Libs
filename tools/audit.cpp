@@ -62,10 +62,33 @@ int wmain(int argc, wchar_t **argv) {
     }
     const auto mode=argc==3?std::wstring_view(argv[2]):std::wstring_view{};
     if (mode==L"--shader-probe") return ef::audit::shader_report(std::filesystem::absolute(argv[1]));
+#ifdef EF_GPU_TEST
+    if (mode==L"--reload-probe") {
+        Probe probe;
+        if (!probe.start()) return 3;
+        ef::Scripts scripts;
+        for (unsigned i=0;i<2;++i) {
+            auto start=std::chrono::steady_clock::now();
+            if (i) probe.kernels.reload();
+            scripts.load(argv[1]);
+            auto files=scripts.compute_files();
+            auto warm=std::chrono::steady_clock::now();
+            probe.kernels.prewarm(files);
+            probe.kernels.finish_prewarm();
+            auto end=std::chrono::steady_clock::now();
+            auto stats=probe.kernels.take_stats();
+            std::cout<<(i?"Reload":"Initial")<<" scripts="<<scripts.stats().files<<" paths="<<files.size()
+                     <<" built="<<stats.precompiled<<" reused="<<stats.reloadHits
+                     <<" load_ms="<<std::chrono::duration<double,std::milli>(warm-start).count()
+                     <<" warm_ms="<<std::chrono::duration<double,std::milli>(end-warm).count()<<'\n';
+        }
+        return 0;
+    }
+#endif
     const bool shadow=mode==L"--shadow-probe";
     const bool inspect=shadow || mode==L"--material-probe";
 #ifndef EF_GPU_TEST
-    if (inspect || mode==L"--warm-probe" || mode==L"--gpu-probe") {
+    if (inspect || mode==L"--warm-probe" || mode==L"--gpu-probe" || mode==L"--reload-probe") {
         std::cerr<<"Build ef_audit with EF_GPU_TEST=ON for GPU replay.\n";
         return 3;
     }

@@ -23,7 +23,7 @@ struct ComputeStats {
     uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
     uint64_t samples{},sampledWaitNs{};
     uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
-    uint64_t precompiled{},backgroundNs{},firstUseNs{};
+    uint64_t precompiled{},backgroundNs{},firstUseNs{},reloadHits{};
     uint64_t fileBytes{},peakFileBytes{},fileShares{},evictedFiles{},evictedBytes{};
     double sampledGpuNs{};
 };

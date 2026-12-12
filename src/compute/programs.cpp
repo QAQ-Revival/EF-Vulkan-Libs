@@ -63,6 +63,10 @@ Kernels::Impl::Kernel &Kernels::Impl::program(std::string source,bool background
     std::unique_lock lock(programMutex);
     auto [entry,added]=programs.try_emplace(std::move(source));
     auto &k=entry->second;
+    if (!k.current) {
+        k.current=true;
+        ++reloadHits;
+    }
     const auto &code=entry->first;
     lock.unlock();
     if (!background && !added) ++stats.shared;

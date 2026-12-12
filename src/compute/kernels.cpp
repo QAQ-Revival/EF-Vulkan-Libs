@@ -35,20 +35,29 @@ bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkG
     return false;
 }
 
-void Kernels::Impl::clear_cache() {
+void Kernels::Impl::clear_cache(bool reloading) {
     cancel_prewarm();
     recent.reset();
     files.clear();
     clear_sparse();
     paths.clear();
     reported.clear();
-    for (auto &[source,k]:programs) {
+    // The worker has stopped and the render thread owns the registry.
+    // Keep successful device pipelines for one more load. Paths and data
+    // are always re-resolved, including every transitive shader include.
+    for (auto it=programs.begin();it!=programs.end();) {
+        auto &k=it->second;
+        if (reloading && k.current && k.pipeline && k.error.empty()) {
+            k.current=false;
+            ++it;
+            continue;
+        }
         if (k.pipeline) DestroyPipeline(d,k.pipeline,nullptr);
         if (k.layout) DestroyPipelineLayout(d,k.layout,nullptr);
         if (k.pool) DestroyDescriptorPool(d,k.pool,nullptr);
         if (k.descriptors) DestroyDescriptorSetLayout(d,k.descriptors,nullptr);
+        it=programs.erase(it);
     }
-    programs.clear();
     for (auto &[path,input]:staticInputs) release_input(input);
     staticInputs.clear();
 }
@@ -81,7 +90,7 @@ void Kernels::Impl::setup_timestamps(PFN_vkGetDeviceProcAddr get,const ComputeQu
 Kernels::Kernels()=default;
 Kernels::~Kernels()=default;
 void Kernels::stop() {context.reset();}
-void Kernels::reload() {if(context) context->clear_cache();}
+void Kernels::reload() {if(context) context->clear_cache(true);}
 void Kernels::prewarm(std::vector<std::filesystem::path> files) {
     if (context) {
         try {context->warm(std::move(files));}
@@ -107,6 +116,7 @@ ComputeStats Kernels::take_stats() {
     result.evictedFiles=std::exchange(files.evicted,0ull);
     result.evictedBytes=std::exchange(files.freed,0ull);
     result.precompiled=context->precompiled.exchange(0);
+    result.reloadHits=context->reloadHits.exchange(0);
     result.backgroundNs=context->backgroundNs.exchange(0);
     return result;
 }

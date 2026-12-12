@@ -40,6 +40,7 @@ struct Kernels::Impl {
         VkDescriptorSet set{};
         Interface slots;
         u32 dispatches{};
+        bool current=true;
     };
     VkDevice d{};
     VkPhysicalDeviceMemoryProperties properties{};
@@ -83,7 +84,7 @@ struct Kernels::Impl {
     std::unordered_map<std::string,Kernel> programs;
     std::mutex programMutex;
     std::jthread worker;
-    std::atomic_uint64_t precompiled{},backgroundNs{};
+    std::atomic_uint64_t precompiled{},backgroundNs{},reloadHits{};
     std::ostream *log{};
     std::vector<u32> families;
     View blank,blankUint,discard;
@@ -98,7 +99,7 @@ struct Kernels::Impl {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
     }
 
-    void clear_cache();
+    void clear_cache(bool reloading=false);
     ~Impl();
     void setup_timestamps(PFN_vkGetDeviceProcAddr get,const ComputeQueue &info);
     void clear_views();
