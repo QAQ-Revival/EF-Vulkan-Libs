@@ -35,7 +35,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
         if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};
         return mapped_bytes(b,length);
     };
-    return {data,0,size_t(length),id};
+    return {data,0,size_t(length),int16_t(id)};
 }
 
 #include "sets.inl"

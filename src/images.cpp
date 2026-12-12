@@ -40,9 +40,40 @@ size_t image_bytes(VkFormat format,u32 w,u32 h) {
     return 0;
 }
 Texture::~Texture() {
+    if (alternate) destroyView(device,alternate,nullptr);
     if (view) destroyView(device,view,nullptr);
     if (image) destroy(device,image,nullptr);
     if (memory) freeMemory(device,memory,nullptr);
+}
+
+VkFormat paired_format(VkFormat format) {
+    switch (dxgi_format(format)) {
+    case 28:return image_format(29); case 29:return image_format(28);
+    case 71:return image_format(72); case 72:return image_format(71);
+    case 74:return image_format(75); case 75:return image_format(74);
+    case 77:return image_format(78); case 78:return image_format(77);
+    case 87:return image_format(91); case 91:return image_format(87);
+    case 98:return image_format(99); case 99:return image_format(98);
+    default:return VK_FORMAT_UNDEFINED;
+    }
+}
+VkImageView Texture::sampled(uint16_t requested) {
+    if (!requested || requested==27 || requested==dxgi_format(format)) return view;
+    const auto other=paired_format(format);
+    if (other==VK_FORMAT_UNDEFINED || dxgi_format(other)!=requested) return view;
+    if (alternate) return alternate;
+    // A storage image can be sampled through an sRGB view. Restrict the
+    // alternate view to sampling because sRGB does not support UAV writes.
+    VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    usage.usage=VK_IMAGE_USAGE_SAMPLED_BIT;
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    info.pNext=&usage;
+    info.image=image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;info.format=other;
+    info.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    VkImageView result{};
+    if (createView(device,&info,nullptr,&result)!=VK_SUCCESS) return {};
+    alternate=result;
+    return result;
 }
 
 static bool read_dds(std::ifstream &f,ImagePixels &out) {

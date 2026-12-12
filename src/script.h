@@ -38,7 +38,8 @@ struct Data {
 struct View {
     std::shared_ptr<Data> data;
     size_t offset{}, length{};
-    int original = -1;
+    int16_t original = -1;
+    uint16_t viewFormat{};
     float filter{};
     explicit operator bool() const { return data || original >= 0; }
     size_t size() const;

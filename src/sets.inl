@@ -18,7 +18,7 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
         image->identify_game_view(meta->second.serial);
         image->width=meta->second.width;image->height=meta->second.height;image->image=true;
         image->format="dxgi"+std::to_string(meta->second.format);
-        return {image,0,0,256+i};
+        return {image,0,0,int16_t(256+i)};
     }
     auto &b=entry->buffer;
     if (!b.buffer) return {};
@@ -89,7 +89,9 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
                 auto donor=set.values.find({b.binding,0});
                 if (donor==set.values.end()) return false;
                 recording.pins.push_back(texture);
-                images.push_back({donor->second.image.sampler,texture->view,VK_IMAGE_LAYOUT_GENERAL});
+                auto sampled=texture->sampled(v.viewFormat);
+                if (!sampled) return false;
+                images.push_back({donor->second.image.sampler,sampled,VK_IMAGE_LAYOUT_GENERAL});
                 VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
                 write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
                 write.descriptorType=b.descriptorType;write.pImageInfo=&images.back();
@@ -137,7 +139,9 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
         auto texture=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
         if (!texture) return;
         recording.pins.push_back(texture);
-        images[i]={nullptr,texture->view,VK_IMAGE_LAYOUT_GENERAL};
+        auto sampled=texture->sampled(v.viewFormat);
+        if (!sampled) return;
+        images[i]={nullptr,sampled,VK_IMAGE_LAYOUT_GENERAL};
     }
     auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(packet.params->data()),sizeof(*packet.params)});
     if (!data.buffer) return;

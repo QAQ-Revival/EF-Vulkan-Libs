@@ -64,6 +64,7 @@
         }
         if (!data->width || !data->height || data->width>16384 || data->height>16384) return {};
         auto t=std::make_shared<Texture>();
+        t->createView=CreateImageView;
         t->device=d;t->destroy=DestroyImage;t->destroyView=DestroyImageView;t->freeMemory=FreeMemory;
         t->width=data->width;t->height=data->height;
         t->format=old?old->format:fromFile?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
@@ -71,6 +72,7 @@
         const bool writable=t->format==VK_FORMAT_R8G8B8A8_UNORM;
         if (write && !writable) return {};
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        if (paired_format(t->format)!=VK_FORMAT_UNDEFINED) ci.flags|=VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         ci.imageType=VK_IMAGE_TYPE_2D;ci.extent={t->width,t->height,1};
         ci.format=t->format;ci.arrayLayers=1;ci.mipLevels=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
         ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -156,6 +158,7 @@
         if (!t) return false;
         if (r.uintImage!=(t->format==VK_FORMAT_R32_UINT || t->format==VK_FORMAT_R16_UINT ||
             t->format==VK_FORMAT_R8_UINT)) return false;
-        image.imageView=t->view;image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
-        return true;
+        image.imageView=write?t->view:t->sampled(v.viewFormat);
+        image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+        return image.imageView!=VK_NULL_HANDLE;
     }

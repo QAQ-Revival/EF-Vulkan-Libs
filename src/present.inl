@@ -231,7 +231,9 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
         if (api.AllocateDescriptorSets(d,&alloc,&set)!=VK_SUCCESS) break;
         recording.pins.push_back(texture);
         VkDescriptorBufferInfo buf{params.buffer,params.offset,sizeof(item.params)};
-        VkDescriptorImageInfo img{sc.sampler,texture->view,VK_IMAGE_LAYOUT_GENERAL};
+        auto sampled=texture->sampled(item.image.viewFormat);
+        if (!sampled) continue;
+        VkDescriptorImageInfo img{sc.sampler,sampled,VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet writes[3]{};
         const u32 regs[]={15,132,224};
         for(u32 i=0;i<3;++i) {

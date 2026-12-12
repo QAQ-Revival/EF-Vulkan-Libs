@@ -64,9 +64,11 @@ int main() {
         << "handling=skip\nps-cb0=copy vs-cb0\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
         << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n"
         << "[TextureOverrideTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+21,6)
-        << "\nmatch_index_count=3\nhandling=skip\nResourceMask=copy_desc ResourceLarge\nx0=0\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
+        << "\nmatch_index_count=3\nhandling=skip\nResourceMask=copy_desc ResourceLarge\nx0=0.502\nrun=CustomShaderMask\n"
+        << "ResourceSrgb=ref ResourceMask\nps-t0=ref ResourceSrgb\ndrawindexed=3,21,0\n"
         << "x0=1\nrun=CustomShaderMask\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
+        << "[ResourceSrgb]\ntype=Texture2D\nformat=R8G8B8A8_UNORM_SRGB\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
         << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
     std::ofstream("gpu-case/Mods/packed.hlsl") << R"(

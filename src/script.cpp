@@ -101,6 +101,7 @@ struct List {
 struct Decl {
     fs::path path;
     string fmt;
+    uint16_t viewFormat{};
     Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
     bool image{};
 };
@@ -392,6 +393,19 @@ static bool command_section(SV name) {
     return name.starts_with("commandlist") || name.starts_with("customshader") ||
         name=="present" || name=="constants" || name.starts_with("textureoverride");
 }
+static uint16_t format_code(SV name) {
+    static const std::map<SV,uint16_t> formats={
+        {"r32g32b32a32_float",2},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
+        {"r10g10b10a2_unorm",24},{"r11g11b10_float",26},{"r8g8b8a8_typeless",27},
+        {"r8g8b8a8_unorm",28},{"r8g8b8a8_unorm_srgb",29},{"r32_float",41},{"r32_uint",42},
+        {"r16_float",54},{"r16_unorm",56},{"r16_uint",57},{"bc1_unorm",71},{"bc1_unorm_srgb",72},
+        {"bc2_unorm",74},{"bc2_unorm_srgb",75},{"bc3_unorm",77},{"bc3_unorm_srgb",78},
+        {"bc5_unorm",83},{"b8g8r8a8_unorm",87},{"b8g8r8a8_unorm_srgb",91},
+        {"bc7_unorm",98},{"bc7_unorm_srgb",99}
+    };
+    const auto found=formats.find(name);
+    return found==formats.end()?0:found->second;
+}
 static bool inside(const fs::path &root, const fs::path &p) {
     auto rel=p.lexically_relative(root);
     return !rel.empty() && *rel.begin()!=".." && !rel.has_root_path();
@@ -579,7 +593,7 @@ void Scripts::Impl::load_file(const File &f) {
                 auto v=lower(raw);
                 try {
                     if (k=="filename") d.path=asset(root,f.dir,raw);
-                    else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;}
+                    else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;d.viewFormat=format_code(v);}
                     else if (k=="type") d.image=v.find("texture")!=string::npos;
                     else if (k=="array") d.array=expression(v);
                     else if (k=="stride") d.stride=expression(v);
@@ -654,11 +668,8 @@ void Scripts::Impl::load_file(const File &f) {
                 else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
                 else if (k=="match_priority") t.priority=number(v,0);
                 else if (k=="match_format") {
-                    static const std::map<string,u32> formats={{"bc7_unorm",98},{"bc7_unorm_srgb",99},{"bc5_unorm",83},
-                        {"r16_unorm",56},{"r32_float",41},{"r10g10b10a2_unorm",24}};
                     take(v,"dxgi_format_");
-                    auto found=formats.find(v);
-                    if (found!=formats.end()) t.format=found->second;
+                    t.format=format_code(v);
                 }
                 else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
                 else if (k=="handling" && v=="skip") t.indexRule=true;
@@ -941,8 +952,7 @@ float Scripts::Impl::read(Id id) {
     if (n=="ps") return input?input->pixelFilter:-1;
     if (n=="od") return input && input->depth?0.f:-0.f;
     if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i))?0.f:-0.f;
-    if (n=="dxgi_format_r11g11b10_float") return 26;
-    if (n=="dxgi_format_r32_float") return 41;
+    if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
     if (n=="draw_number") return float(serial);
     if (n=="draw_type") return input?4.f:0.f;
     if (n=="index_count") return input?float(input->count):0;
@@ -1054,12 +1064,9 @@ float Scripts::Impl::query(const Expr &e) {
     if (method=="height") return v.data?float(v.data->height):0;
     if (method=="format") {
         if (!v.data) return 0;
+        if (v.viewFormat) return float(v.viewFormat);
         if (v.data->format.starts_with("dxgi")) return float(number(SV(v.data->format).substr(4),0));
-        static const std::unordered_map<string,int> formats={{"r32_float",41},{"r32_uint",42},{"r16_uint",57},{"r16_float",54},
-            {"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},{"r32g32b32a32_float",2},{"r8g8b8a8_unorm",28},
-            {"bc7_unorm",98},{"bc7_unorm_srgb",99},{"bc5_unorm",83}};
-        auto found=formats.find(v.data->format);
-        return found==formats.end()?0:float(found->second);
+        return float(format_code(v.data->format));
     }
     if (method=="spatialhash") {
         auto bytes=v.read(); float scale=arg(3);
@@ -1237,6 +1244,13 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 symbols[to.name].name.starts_with("vb")) && symbols[transfer.from.name].name.starts_with("resource") &&
                 !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
             View &dst=view(to.name,to.index,true);
+            // REF aliases storage, but each declared resource may have its
+            // own interpretation of those bytes, including a sampled sRGB view.
+            if (value.data && value.data->image) {
+                auto it=declarations.find(target(to.name));
+                if (it!=declarations.end() && it->second.viewFormat)
+                    value.viewFormat=it->second.viewFormat;
+            }
             if (transfer.copy && value) {
                 value=value.copy();
                 if (!value) throw Fault{"unreadable copy"};

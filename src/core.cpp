@@ -121,7 +121,9 @@ View View::copy() const {
         auto clone=std::make_shared<Data>(*data);
         clone->recorded.reset();
         clone->identity=0;
-        return {std::move(clone)};
+        View result{std::move(clone)};
+        result.viewFormat=viewFormat;
+        return result;
     }
     auto src = read();
     if (src.empty()) return {};

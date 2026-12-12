@@ -291,6 +291,23 @@ endif
 type=Texture2D
 width=2
 height=2
+format=R8G8B8A8_TYPELESS
+[ResourceRead]
+type=Texture2D
+format=R8G8B8A8_UNORM_SRGB
+[ResourceWrite]
+type=RWTexture2D
+format=R8G8B8A8_UNORM
+[TextureOverrideViews]
+hash=62626262
+match_index_count=3
+ResourceWrite=ref ResourceMap
+ResourceRead=ref ResourceWrite
+ps-t5=ref ResourceRead
+cs-u2=ref ResourceWrite
+if ps-t5->Format==29 && cs-u2->Format==28 && ResourceMap->Format==27 && @ps-t5 === @cs-u2
+    $sameStorage=1
+endif
 [TextureOverrideWithoutFilter]
 hash=59595959
 [TextureOverrideExplicitZero]
@@ -354,4 +371,6 @@ $secondSlot=PoolActors[$b]->Index
     CHECK(!vm.execute(in).failed);
     CHECK(value("textureBound")==1 && value("computeBound")==1 && value("targets")==1 && value("cleared")==1);
     CHECK(vm.filter(0x59595959,3,0)==1 && vm.filter(0x60606060,3,0)==0);
+    in.hash=0x62626262;
+    CHECK(!vm.execute(in).failed && value("sameStorage")==1);
 }
