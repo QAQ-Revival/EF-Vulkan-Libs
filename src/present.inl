@@ -82,7 +82,7 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     if (api.CreateRenderPass(d,&rp,nullptr,&sc.pass)!=VK_SUCCESS) return false;
     const VkDescriptorSetLayoutBinding bindings[]={
         {15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
-        {132,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {132,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
         {224,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT}
     };
     VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -125,9 +125,13 @@ VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
     if (!added) return it->second;
     auto d=rt->device;
     auto make=[&](const fs::path &path,VkShaderStageFlagBits stage)->VkShaderModule {
-        std::ifstream input(path);
-        if (!input) return nullptr;
-        std::string src{std::istreambuf_iterator<char>(input),{}};
+        std::string src;
+        if (item.textInstances) src=ef::textShader;
+        else {
+            std::ifstream input(path);
+            if (!input) return nullptr;
+            src.assign(std::istreambuf_iterator<char>(input),{});
+        }
         if (src.starts_with("\xef\xbb\xbf")) src.erase(0,3);
         std::string error;
         auto words=ef::compile_hlsl(src,stage,error);
@@ -158,7 +162,7 @@ VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState blend{};
         blend.blendEnable=VK_TRUE;
-        blend.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.srcColorBlendFactor=item.textInstances?VK_BLEND_FACTOR_ONE:VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
         blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -246,7 +250,7 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
         api.UpdateDescriptorSets(d,3,writes,0,nullptr);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
-        api.CmdDraw(cmd,item.count,1,item.start,0);
+        api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:1,item.start,0);
     }
     api.CmdEndRenderPass(cmd);
     if (api.EndCommandBuffer(cmd)!=VK_SUCCESS || !bound || api.ResetFences(d,1,&slot.complete)!=VK_SUCCESS) return {};

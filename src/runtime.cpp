@@ -11,6 +11,7 @@
 #include "activity.h"
 #include "frame_clock.h"
 #include "mesh_cache.h"
+#include "text_shader.h"
 #include "upload_ranges.h"
 #include "patch.h"
 #include <array>

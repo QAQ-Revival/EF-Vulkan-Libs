@@ -129,6 +129,7 @@ struct OverlayItem {
     View image;
     std::array<float,1024> params;
     u32 count{},start{};
+    u32 textInstances{};
 };
 class Scripts {
     struct Impl;

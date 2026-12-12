@@ -1,5 +1,6 @@
 #include "shader.h"
 #include "images.h"
+#include "text_shader.h"
 #include "patch.h"
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,9 @@ int wmain(int argc,wchar_t **argv) {
             image.format!=(tag?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM)) return 7;
     }
     std::string error;
+    for (auto stage:{VK_SHADER_STAGE_VERTEX_BIT,VK_SHADER_STAGE_FRAGMENT_BIT}) {
+        if (ef::compile_hlsl(ef::textShader,stage,error).empty()) {std::cerr<<error;return 8;}
+    }
     auto test=[&](const std::string &src) {
         auto words=ef::compile_hlsl(src,VK_SHADER_STAGE_COMPUTE_BIT,error);
         if (words.empty()) {std::cerr << error.substr(0,180) << '\n';return false;}

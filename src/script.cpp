@@ -97,7 +97,7 @@ struct List {
     std::vector<Instruction> code;
     fs::path shader;
     fs::path vertex,pixel;
-    bool custom{},core{};
+    bool custom{},core{},textLayout{},textDraw{};
 };
 struct Decl {
     fs::path path;
@@ -392,6 +392,7 @@ struct Scripts::Impl {
     void texture_desc(Data &data,const Decl &decl);
     void emit(const Instruction &cmd);
     void capture(Packet &packet);
+    void draw_text(u32 count,u32 start);
     void check_texture(int i,unsigned depth);
     void record_fault(const string &reason) {
         ++stats.errors;
@@ -512,6 +513,10 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 auto file=pair_of(raw).second;
                 list.shader=asset(root,dir,file);
                 list.core=inside(root/"Core"/"EFMI"/"Shaders",list.shader);
+                list.textLayout=list.core && lower(utf(list.shader.filename()))=="textprinter.hlsl";
+            } else if (key=="gs" && value!="null" && list.custom) {
+                auto shader=asset(root,dir,pair_of(raw).second);
+                list.textDraw=inside(root/"Core"/"EFMI"/"Shaders",shader) && lower(utf(shader.filename()))=="textprinter.hlsl";
             } else if ((key=="vs" || key=="ps") && value!="null" && list.custom) {
                 auto &shader=key=="vs"?list.vertex:list.pixel;
                 shader=asset(root,dir,pair_of(raw).second);
@@ -1261,6 +1266,48 @@ void Scripts::Impl::emit(const Instruction &cmd) {
     }
 }
 
+// EFMI's text ABI supplies one line record per group of up to 64
+// characters. Expand each group into instanced quads, avoiding a geometry
+// shader feature requirement and depth clipping of packed D3D coordinates.
+void Scripts::Impl::draw_text(u32 count,u32 start) {
+    const auto layout=view(intern("gs-t112")).read();
+    const auto text=view(intern("gs-t113")).read();
+    const auto params=view(intern("gs-t114")).read();
+    if (layout.size()<32 || text.empty() || params.size()<18*4 || !slots.ps[100].data) return;
+    struct Line { u32 first,length;float x,y; };
+    auto line=[&](size_t i){Line result;memcpy(&result,layout.data()+i*sizeof(Line),sizeof(Line));return result;};
+    const auto size=line(0);
+    float p[18];
+    memcpy(p,params.data(),sizeof(p));
+    auto x=p[0],y=p[1],z=p[2],w=p[3];
+    const float scale=p[17]*std::max(1.f,cs.params[3]/120.f);
+    if (!(cs.params[0]>0 && cs.params[1]>0 && scale>0)) return;
+    const float cx=(x+z)/2,cy=(y+w)/2;
+    if (p[14]==1) z=x+size.x;
+    else if (p[14]==2) {x=cx-size.x/2;z=cx+size.x/2;}
+    else if (p[14]==3) x=z-size.x;
+    if (p[15]==1) w=y+size.y;
+    else if (p[15]==2) {y=cy-size.y/2;w=cy+size.y/2;}
+    else if (p[15]==3) y=w-size.y;
+    const auto shift=((z-x)-(p[2]-p[0]))*p[16]/2;
+    const auto end=std::min<size_t>(layout.size()/sizeof(Line),size_t(start)+count);
+    for (size_t i=std::max(1u,start);i<end && menu.size()<4096;++i) {
+        const auto row=line(i);
+        if (!row.length || row.first>=text.size()) break;
+        const auto n=std::min<size_t>({64,row.length,text.size()-row.first});
+        auto &item=menu.emplace_back();
+        item.vertex=drawing->vertex;item.pixel=drawing->pixel;
+        item.image=slots.ps[100].record();item.count=4;item.textInstances=u32(n+1);
+        auto &v=item.params;
+        std::copy_n(p+4,8,v.begin());
+        v[8]=x-p[12];v[9]=y+p[13];v[10]=z+p[12];v[11]=w-p[13];
+        v[12]=x+row.x+shift;v[13]=y+row.y;
+        v[14]=2*scale/cs.params[0];v[15]=2*scale/cs.params[1];
+        v[16]=float(i==1 && start==0);
+        for (size_t j=0;j<n;++j) v[20+j]=text[row.first+j];
+    }
+}
+
 void Scripts::Impl::check_texture(int i,unsigned depth) {
     if (!input || i<0 || i>=128 || !input->imageHashes[i]) return;
     const auto it=triggers.find(input->imageHashes[i]);
@@ -1407,6 +1454,21 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
                 if (done) break;
             }
+            if (list->second.textLayout && dispatch) {
+                // The formatter reads to the first zero. Vulkan texel buffer
+                // reads past the declared length need not return zero.
+                auto source=cs.inputs[113].read();
+                if (source.empty()) break;
+                auto data=std::make_shared<Data>();
+                data->stride=1;data->format="r8_uint";
+                data->bytes=std::make_shared<Bytes>(source.begin(),source.end());
+                data->bytes->push_back(0);
+                auto saved=std::exchange(cs.inputs[113],View{std::move(data)});
+                const bool ok=dispatch(path,cs);
+                cs.inputs[113]=std::move(saved);
+                if (ok) break;
+                throw Fault{"text layout"};
+            }
             if (!(dispatch && dispatch(path,cs)))
                 throw Fault{"compute "+utf(path.filename())};
             break;
@@ -1417,6 +1479,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {
                 auto &a=args[i.a];
                 auto count=positive(eval(a[0])),start=positive(eval(a[1]));
+                if (drawing->textDraw) {draw_text(count,start);break;}
                 if (count && count<=65536 && slots.ps[100].data)
                     menu.push_back({drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start});
             }

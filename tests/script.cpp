@@ -438,4 +438,55 @@ $secondSlot=PoolActors[$b]->Index
     CHECK(streams[1].data->stride==8 && streams[1].size()==sizeof(rows));
     CHECK(!std::memcmp(streams[1].read().data(),rows,sizeof(rows)));
     CHECK(streams[2].size()==4 && streams[2].read()[2]==0x34 && streams[2].read()[3]==0x12);
+    fs::create_directories("text-case/Core/EFMI");
+    fs::create_directories("text-case/Mods");
+    std::ofstream("text-case/Core/EFMI/text.ini") << R"([ResourceWords]
+type=Buffer
+data="ABCD"
+[ResourceStyle]
+type=StructuredBuffer
+array=1
+data=R32_FLOAT -1 1 1 -1   1 1 1 1   0 0 0 1  0 0  1 1  0 1
+[ResourceRuns]
+type=StructuredBuffer
+stride=16
+array=4
+[ResourceFont]
+filename=font.dds
+[Present]
+run=CustomShaderFormat
+run=CustomShaderLabel
+[CustomShaderFormat]
+cs=Shaders/TextPrinter.hlsl
+cs-t113=ref ResourceWords
+cs-u0=ref ResourceRuns
+dispatch=1,1,1
+[CustomShaderLabel]
+vs=Shaders/TextPrinter.hlsl
+gs=Shaders/TextPrinter.hlsl
+ps=Shaders/TextPrinter.hlsl
+gs-t112=ref ResourceRuns
+gs-t113=ref ResourceWords
+gs-t114=ref ResourceStyle
+ps-t100=ref ResourceFont
+x0=800
+y0=600
+w0=192
+draw=4096,0
+)";
+    vm.set_dispatch([](const auto &,ef::Compute &cs) {
+        const auto text=cs.inputs[113].read();
+        if (text.size()!=5 || text.back()!=0) return false;
+        struct Line {unsigned first,length;float x,y;};
+        const Line lines[]={{0,0,.5f,-.25f},{0,2,0,0},{2,3,0,-.125f}};
+        std::memcpy(cs.uav[0].write().data(),lines,sizeof(lines));
+        return true;
+    });
+    vm.load("text-case/Mods");
+    vm.present();
+    const auto &label=vm.overlay();
+    CHECK(vm.stats().errors==0 && label.size()==2);
+    CHECK(label[0].textInstances==3 && label[1].textInstances==3 && label[0].params[16]==1 && label[1].params[16]==0);
+    CHECK(label[0].params[20]=='A' && label[1].params[20]=='C' && label[1].params[13]==.875f);
+    CHECK(label[0].params[14]==2*(192.f/120.f)/800);
 }
