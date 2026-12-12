@@ -53,8 +53,12 @@
         auto old=data->texture;
         ImagePixels pixels;
         const bool fromFile=!old && !data->file.empty();
-        if (fromFile && !read_pixels(data->file,pixels)) return {};
         if (fromFile) {
+            const auto decoding=Clock::now();
+            const auto loaded=read_pixels(data->file,pixels);
+            stats.decodeNs+=elapsed(decoding);
+            if (!loaded) return {};
+            ++stats.decoded;
             data->image=true;
             data->width=pixels.width;data->height=pixels.height;
             data->mips=u32(pixels.levels.size());

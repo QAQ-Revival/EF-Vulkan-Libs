@@ -151,7 +151,7 @@ struct Runtime {
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
-    Timing lockWait;
+    Timing lockWait,graphicsSetup,patchCost;
     uint64_t lockStalls{},longestLockNs{};
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
@@ -300,6 +300,12 @@ void log_frame() {
     rt->log<<rt->scripts.diagnostics(5);
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
+    if (compute.compiled || compute.shared || compute.decoded || rt->graphicsSetup.ns) {
+        rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled
+               <<" shared="<<compute.shared<<" computePipelines="<<compute.pipelineNs/1e6
+               <<" graphicsSetup="<<rt->graphicsSetup.per(1)<<" patch(included)="<<rt->patchCost.per(1)
+               <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
+    }
     rt->log<<"draw lock waits="<<std::exchange(rt->lockStalls,0ull)<<" ms/frame="<<rt->lockWait.per(frames)
            <<" longestMs="<<std::exchange(rt->longestLockNs,0ull)/1e6<<std::endl;
     if (compute.samples) rt->log<<"compute samples="<<compute.samples
@@ -572,6 +578,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
     if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;
     std::unique_lock lock(rt->guard);
+    Timing::Measure setup{rt->graphicsSetup};
     for (u32 i = 0; i < count; ++i) {
         if (!out[i] || !info[i].pVertexInputState) continue;
         auto &input = *info[i].pVertexInputState;

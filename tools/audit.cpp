@@ -116,6 +116,8 @@ int wmain(int argc, wchar_t **argv) {
 #ifdef EF_GPU_TEST
     if (probe.d) {
         const auto t=probe.kernels.take_stats();
+        std::cout<<"Shaders compiled="<<t.compiled<<" shared="<<t.shared<<" compile ms="<<t.compileNs/1e6
+                 <<" pipeline ms="<<t.pipelineNs/1e6<<" decoded="<<t.decoded<<" decode ms="<<t.decodeNs/1e6<<"\n";
         if (t.samples) std::cout<<"Sampled "<<t.samples<<" dispatches, GPU "<<t.sampledGpuNs/t.samples/1000
             <<" us/sample, CPU fence "<<double(t.sampledWaitNs)/t.samples/1000<<" us/sample\n";
         std::cout<<"Compute totals: "<<t.dispatches<<" GPU, "<<t.images<<" images, "<<t.small<<" small kernels, "

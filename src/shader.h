@@ -39,6 +39,7 @@ struct ComputeStats {
     uint64_t staticUploads{},staticHits{},staticBytesSaved{};
     uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
     uint64_t samples{},sampledWaitNs{};
+    uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
     double sampledGpuNs{};
 };
 class Kernels {

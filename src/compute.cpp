@@ -125,7 +125,10 @@ struct Kernels::Impl {
     size_t staticBytes{};
     uint64_t serial{};
     std::vector<VkBufferView> views;
-    std::map<std::filesystem::path,Kernel> cache;
+    // A path resolves once per reload. Identical expanded source across
+    // different Mods can share one compiled kernel on this device.
+    std::map<std::filesystem::path,Kernel *> paths;
+    std::unordered_map<std::string,Kernel> programs;
     std::ostream *log{};
     std::vector<u32> families;
     View blank,blankUint,discard;
@@ -152,13 +155,15 @@ struct Kernels::Impl {
     }
     void clear_cache() {
         recent.reset();
-        for (auto &[path,k]:cache) {
+        paths.clear();
+        reported.clear();
+        for (auto &[source,k]:programs) {
             if (k.pipeline) DestroyPipeline(d,k.pipeline,nullptr);
             if (k.layout) DestroyPipelineLayout(d,k.layout,nullptr);
             if (k.pool) DestroyDescriptorPool(d,k.pool,nullptr);
             if (k.descriptors) DestroyDescriptorSetLayout(d,k.descriptors,nullptr);
         }
-        cache.clear();
+        programs.clear();
         for (auto &[path,input]:staticInputs) release_input(input);
         staticInputs.clear();
     }
@@ -248,12 +253,13 @@ struct Kernels::Impl {
         return input.buffer;
     }
 #include "image_upload.inl"
-    bool create(Kernel &k,const std::filesystem::path &path) {
-        std::string source;
-        if (!include_file(path,source,0)) return false;
+    bool create(Kernel &k,const std::string &source) {
         k.small=recognize_kernel(source);
         std::string error;
+        const auto compiling=Clock::now();
         auto words=compile_hlsl(source,VK_SHADER_STAGE_COMPUTE_BIT,error);
+        stats.compileNs+=elapsed(compiling);
+        ++stats.compiled;
         if (words.empty()) {
             *log<<"HLSL failed: "<<error.substr(0,250)<<std::endl;
             return false;
@@ -293,21 +299,33 @@ struct Kernels::Impl {
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,module,"main"};
         ci.layout=k.layout;
+        const auto building=Clock::now();
         auto result=CreateComputePipelines(d,nullptr,1,&ci,nullptr,&k.pipeline);
+        stats.pipelineNs+=elapsed(building);
         DestroyShaderModule(d,module,nullptr);
         return result==VK_SUCCESS;
     }
     bool dispatch(const std::filesystem::path &path,Compute &cs) {
         if (lost || !queue || path.empty()) return false;
         for (auto n:cs.groups) if (n>65535) return false;
-        auto [it,created]=cache.try_emplace(path);
-        auto &k=it->second;
-        if (created && !create(k,path)) {
-            *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
-            return false;
+        auto [it,created]=paths.try_emplace(path);
+        if (created) {
+            std::string source;
+            if (!include_file(path,source,0)) {
+                *log<<"Could not read compute shader "<<path.filename().string()<<std::endl;
+                return false;
+            }
+            auto [program,unique]=programs.try_emplace(std::move(source));
+            if (unique && !create(program->second,program->first)) {
+                *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
+                return false;
+            }
+            if (!unique) ++stats.shared;
+            it->second=&program->second;
         }
+        if (!it->second || !it->second->pipeline) return false;
+        auto &k=*it->second;
         if (k.small!=SmallKernel::None && run_small(k.small,cs)) {++stats.small;return true;}
-        if (!k.pipeline) return false;
         const auto &bindings=k.slots.bindings;
         std::vector<VkDescriptorImageInfo> images(bindings.size());
         for (size_t i=0;i<bindings.size();++i)

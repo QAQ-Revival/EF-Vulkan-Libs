@@ -241,8 +241,11 @@ void make_fx_pipeline(const VkGraphicsPipelineCreateInfo &original,VkPipelineCac
         auto [it,created]=fragment.variants.try_emplace(layout.layout->extras);
         if (created) {
             std::string error;
-            auto patch=ef::patch_fragment(fragment.original,layout.ps,layout.layout->extras,
+            auto patch=[&] {
+                Timing::Measure timer{rt->patchCost};
+                return ef::patch_fragment(fragment.original,layout.ps,layout.layout->extras,
                                           rt->scripts.shader_rules(),error);
+            }();
             if (patch.words.empty()) {
                 if (!error.empty() && ++rt->patchFailed<=10) rt->log<<"ShaderRegex: "<<error.substr(0,220)<<std::endl;
                 return;
