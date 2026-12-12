@@ -44,7 +44,7 @@ static bool srgb_png(IWICBitmapFrameDecode *frame) {
     return gamma;
 }
 
-bool open_image(const std::filesystem::path &file,std::ifstream &f,ImageFile &out,Bytes *pixels) {
+bool open_image(const std::filesystem::path &file,std::ifstream &f,ImageFile &out,const PixelDestination &pixels) {
     f.open(file,std::ios::binary);
     u32 magic{};
     if (!f.read(reinterpret_cast<char *>(&magic),4)) return false;
@@ -68,7 +68,7 @@ bool open_image(const std::filesystem::path &file,std::ifstream &f,ImageFile &ou
     if (FAILED(factory->CreateFormatConverter(&converter)) ||
         FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,
             nullptr,0,WICBitmapPaletteTypeCustom))) return false;
-    pixels->resize(size);
-    return SUCCEEDED(converter->CopyPixels(nullptr,out.width*4,static_cast<UINT>(size),pixels->data()));
+    const auto dst=pixels(size);
+    return dst.size()>=size && SUCCEEDED(converter->CopyPixels(nullptr,out.width*4,static_cast<UINT>(size),dst.data()));
 }
 }

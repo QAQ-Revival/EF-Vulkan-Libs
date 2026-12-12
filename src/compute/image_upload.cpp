@@ -25,7 +25,11 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     if (fromGame && !data->gamePixels(&pixels)) return {};
     if (fromFile) {
         const auto decoding=Clock::now();
-        const auto loaded=read_pixels(data->file,pixels);
+        // The private queue has completed its previous submission. Decode
+        // directly into its coherent upload buffer, including each DDS mip.
+        const auto loaded=read_pixels(data->file,pixels,[this](size_t size) {
+            return allocate(size)?std::span(mapped,size):std::span<unsigned char>{};
+        });
         stats.decodeNs+=elapsed(decoding);
         if (!loaded) return {};
         ++stats.decoded;
@@ -78,7 +82,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     vi.image=t->image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=t->format;vi.components=t->components;
     vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,t->mips,0,1};
     if (CreateImageView(d,&vi,nullptr,&t->view)!=VK_SUCCESS) return {};
-    if (fromFile || fromGame) {
+    if (fromGame) {
         if (!allocate(pixels.bytes.size())) return {};
         memcpy(mapped,pixels.bytes.data(),pixels.bytes.size());
     }

@@ -1,5 +1,4 @@
 #include "images.h"
-#include "efmi/image_file.h"
 #include <algorithm>
 #include <bit>
 
@@ -89,8 +88,8 @@ VkImageView Texture::storage() {
     return result;
 }
 
-bool plan_levels(ImagePixels &out,u32 count) {
-    if (!count || count>u32(std::bit_width(std::max(out.width,out.height)))) return false;
+static size_t layout_bytes(ImagePixels &out,u32 count) {
+    if (!count || count>u32(std::bit_width(std::max(out.width,out.height)))) return 0;
     size_t bytes=0;
     out.levels.resize(count);
     for (u32 i=0;i<count;++i) {
@@ -98,26 +97,41 @@ bool plan_levels(ImagePixels &out,u32 count) {
         level.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
         level.imageExtent={std::max(1u,out.width>>i),std::max(1u,out.height>>i),1};
         auto n=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
-        if (!n) return false;
+        if (!n) return 0;
         level.bufferOffset=(bytes+3)&~size_t(3);
         bytes=size_t(level.bufferOffset)+n;
     }
-    if (bytes>512ull*1024*1024) return false;
+    return bytes>512ull*1024*1024?0:bytes;
+}
+
+bool plan_levels(ImagePixels &out,u32 count) {
+    auto bytes=layout_bytes(out,count);
+    if (!bytes) return false;
     out.bytes.resize(bytes);
     return true;
 }
 
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
+    return read_pixels(file,out,[&](size_t size) {
+        out.bytes.resize(size);
+        return std::span(out.bytes);
+    });
+}
+
+bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelDestination &destination) {
     ImageFile source;
     std::ifstream f;
-    if (!open_image(file,f,source,&out.bytes)) return false;
+    if (!destination || !open_image(file,f,source,destination)) return false;
     out.width=source.width;out.height=source.height;
     out.format=image_format(source.dxgi);
-    if (!plan_levels(out,source.mips)) return false;
+    const auto bytes=layout_bytes(out,source.mips);
+    if (!bytes) return false;
     if (!source.dds) return true;
+    auto dst=destination(bytes);
+    if (dst.size()<bytes) return false;
     for (const auto &level:out.levels) {
         const auto size=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
-        if (!f.read(reinterpret_cast<char *>(out.bytes.data()+level.bufferOffset),size)) return false;
+        if (!f.read(reinterpret_cast<char *>(dst.data()+level.bufferOffset),size)) return false;
     }
     return true;
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "efmi/resources.h"
+#include "efmi/image_file.h"
 #include <vulkan/vulkan.h>
 
 namespace ef {
@@ -32,6 +32,7 @@ struct Texture {
 VkFormat paired_format(VkFormat format);
 bool plan_levels(ImagePixels &out,u32 count);
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out);
+bool read_pixels(const std::filesystem::path &file,ImagePixels &out,const PixelDestination &destination);
 VkFormat image_format(u32 dxgi);
 u32 dxgi_format(VkFormat format);
 size_t image_bytes(VkFormat format,u32 width,u32 height);

@@ -25,12 +25,34 @@ int wmain(int argc,wchar_t **argv) {
         ef::ImagePixels image;
         if (!ef::read_pixels("shader-case/sample.buf",image) || image.bytes!=ef::Bytes{128,128,128,255} ||
             image.format!=(tag?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM)) return 7;
+        ef::ImagePixels direct;
+        std::array<unsigned char,4> upload{};
+        if (!ef::read_pixels("shader-case/sample.buf",direct,[&](size_t) {return std::span(upload);}) ||
+            !direct.bytes.empty() || direct.format!=image.format ||
+            !std::equal(upload.begin(),upload.end(),image.bytes.begin())) return 41;
         ef::Data source;
         source.file="shader-case/sample.buf";
         source.image=true;
         source.dimensions();
         if (source.width!=image.width || source.height!=image.height ||
             source.format!="dxgi"+std::to_string(ef::dxgi_format(image.format))) return 11;
+    }
+    {
+        // R8, 3x2 followed by 1x1. The file is packed but the second
+        // Vulkan copy begins on a four-byte boundary.
+        const auto path="shader-case/levels.dds";
+        ef::u32 h[37]{};
+        h[0]=0x20534444;h[1]=124;h[3]=2;h[4]=3;h[7]=2;h[19]=32;
+        h[21]=0x30315844;h[32]=61;h[33]=3;h[35]=1;
+        std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char *>(h),sizeof(h)).write("abcdefg",7);
+        ef::ImagePixels image;
+        std::array<unsigned char,9> bytes{};
+        auto into=[&](size_t){return std::span(bytes);};
+        if (!ef::read_pixels(path,image,into) || !image.bytes.empty() ||
+            image.levels.size()!=2 || image.levels[1].bufferOffset!=8 || bytes[5]!='f' || bytes[8]!='g') return 42;
+        if (ef::read_pixels(path,image,[&](size_t){return std::span(bytes).first(8);})) return 43;
+        std::filesystem::resize_file(path,sizeof(h)+6);
+        if (ef::read_pixels(path,image,into)) return 44;
     }
     std::string error;
     for (auto stage:{VK_SHADER_STAGE_VERTEX_BIT,VK_SHADER_STAGE_FRAGMENT_BIT}) {
