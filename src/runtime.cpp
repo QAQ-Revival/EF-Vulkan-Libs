@@ -156,6 +156,7 @@ struct Runtime {
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
+    uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     Timing lockWait,graphicsSetup,patchCost;
     uint64_t lockStalls{},longestLockNs{};
@@ -184,6 +185,8 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
     it->second.setPools.clear();
+    it->second.effects={};
+    it->second.scratch.clear();
     it->second.pins.clear();
     it->second.snapshots.clear();
     for (auto &p:it->second.pages) {
@@ -354,6 +357,10 @@ void log_frame() {
     for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
         rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
     rt->reasons.clear();
+    if (rt->setsBuilt || rt->effectsBuilt)
+        rt->log<<"graphics sets built="<<std::exchange(rt->setsBuilt,0ull)
+            <<" reused="<<std::exchange(rt->setsReused,0ull)<<" FX built="<<std::exchange(rt->effectsBuilt,0ull)
+            <<" reused="<<std::exchange(rt->effectsReused,0ull)<<'\n';
     if (rt->desc.spanningWrites || rt->desc.spanningCopies || rt->desc.spanningTemplates)
         rt->log<<"cross-binding updates writes="<<std::exchange(rt->desc.spanningWrites,0u)
             <<" copies="<<std::exchange(rt->desc.spanningCopies,0u)

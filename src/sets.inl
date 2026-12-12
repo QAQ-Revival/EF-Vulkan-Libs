@@ -46,11 +46,55 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
     if (it==rt->desc.sets.end()) return false;
     auto &set=it->second;
     if (use.offsets.size()!=set.shape->dynamicCount) return false;
-    std::map<VkDescriptorType,u32> counts;
-    for(auto &b:set.shape->bindings) counts[b.descriptorType]+=b.descriptorCount;
     auto &recording=rt->recordings[cmd];
     auto &bank=recording.setPools[set.shape->replica];
+    auto &resolved=recording.scratch;
+    resolved.clear();
+    made.slot=index;made.original=use.set;made.offsets=use.offsets;
+    for (auto &[slot,change]:changes) {
+        auto b=set.shape->find(slot);
+        if (!b || b->descriptorCount!=1) return false;
+        auto v=*change.view;
+        auto &entry=resolved.emplace_back(slot,b->descriptorType);
+        if (b->descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            auto donor=set.values.find(b->first);
+            if (donor==set.values.end()) return false;
+            if (change.gameImage) {
+                entry.image=*change.gameImage;
+                entry.gameView=v.data->imageViewSerial;
+            } else {
+                auto texture=rt->kernels.image(v);
+                if (!texture) return false;
+                entry.image.imageView=texture->sampled(v.viewFormat);
+                if (!entry.image.imageView) return false;
+                entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+            }
+            entry.image.sampler=b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER?donor->second.image.sampler:nullptr;
+            continue;
+        }
+        if (!buffer_type(b->descriptorType)) return false;
+        const bool uniform=b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+            b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        if (uniform && change.minimum && v.size()>change.minimum) v.length=change.minimum;
+        const auto bytes=v.size();
+        if (!bytes) return false;
+        const auto before=rt->streamBytes;
+        auto buffer=snapshot(cmd,v,change.minimum);
+        if (!buffer.buffer) return false;
+        (uniform?rt->constantBytes:rt->storageBytes)+=rt->streamBytes-before;
+        entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
+        if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=0;
+    }
+    // Offsets belong to the bind command, not the set. Recompute them
+    // above even when both the donor and all uploaded ranges are unchanged.
+    if (bank.version==set.version && bank.last && bank.replacements==resolved) {
+        made.replacement=bank.last;
+        ++rt->setsReused;
+        return true;
+    }
     if (!bank.remaining) {
+        std::map<VkDescriptorType,u32> counts;
+        for(auto &b:set.shape->bindings) counts[b.descriptorType]+=b.descriptorCount;
         std::vector<VkDescriptorPoolSize> sizes;
         constexpr u32 page=32;
         for (auto [type,n]:counts) if (n) sizes.push_back({type,n*page});
@@ -67,74 +111,59 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
     alloc.descriptorPool=bank.pool;
     alloc.descriptorSetCount=1;
     alloc.pSetLayouts=&set.shape->replica;
-    made.slot=index;made.original=use.set;made.offsets=use.offsets;
     if (api.AllocateDescriptorSets(rt->device,&alloc,&made.replacement)!=VK_SUCCESS) return false;
     --bank.remaining;
     std::vector<VkCopyDescriptorSet> copies;
     std::vector<VkWriteDescriptorSet> writes;
-    std::vector<VkDescriptorBufferInfo> buffers;
-    std::vector<VkDescriptorImageInfo> images;
-    images.reserve(changes.size());
-    buffers.reserve(changes.size());
-    for(auto &b:set.shape->bindings) {
-        const auto change=changes.find(b.binding);
-        if (change==changes.end()) {
+    copies.reserve(set.shape->bindings.size()-resolved.size());
+    writes.reserve(resolved.size());
+    auto next=resolved.begin();
+    for (auto &b:set.shape->bindings) {
+        if (next==resolved.end() || next->binding!=b.binding) {
             VkCopyDescriptorSet copy{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
             copy.srcSet=use.set;copy.dstSet=made.replacement;
             copy.srcBinding=copy.dstBinding=b.binding;
             copy.descriptorCount=b.descriptorCount;
-            if (copy.descriptorCount) copies.push_back(copy);
-        } else {
-            if (b.descriptorCount!=1) return false;
-            auto v=*change->second.view;
-            if (b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-                auto donor=set.values.find(b.first);
-                if (donor==set.values.end()) return false;
-                VkDescriptorImageInfo image{};
-                if (change->second.gameImage) image=*change->second.gameImage;
-                else {
-                    auto texture=rt->kernels.image(v);
-                    if (!texture) return false;
-                    image.imageView=texture->sampled(v.viewFormat);
-                    if (!image.imageView) return false;
-                    image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
-                    recording.pins.push_back(texture);
-                }
-                image.sampler=donor->second.image.sampler;
-                images.push_back(image);
-                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
-                write.descriptorType=b.descriptorType;write.pImageInfo=&images.back();
-                writes.push_back(write);
-                continue;
-            }
-            if (!buffer_type(b.descriptorType)) return false;
-            const auto minimum=change->second.minimum;
-            if (minimum && (b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-                b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) && v.size()>minimum) v.length=minimum;
-            const auto bytes=v.size();
-            if (!bytes) return false;
-            const auto before=rt->streamBytes;
-            auto buffer=snapshot(cmd,v,minimum);
-            if (!buffer.buffer) return false;
-            auto &bytesWritten=(b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-                b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)?rt->constantBytes:rt->storageBytes;
-            bytesWritten+=rt->streamBytes-before;
-            buffers.push_back({buffer.buffer,buffer.offset,std::max<size_t>(minimum,bytes)});
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet=made.replacement; write.dstBinding=b.binding;write.descriptorCount=1;
-            write.descriptorType=b.descriptorType;write.pBufferInfo=&buffers.back();
-            writes.push_back(write);
-            if (dynamic(b.descriptorType)) made.offsets[b.dynamicFirst]=0;
+            copies.push_back(copy);
+            continue;
         }
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
+        write.descriptorType=b.descriptorType;
+        if (next->image.imageView) {
+            write.pImageInfo=&next->image;
+            if (!next->gameView) recording.pins.push_back(changes.at(b.binding).view->data->texture);
+        } else write.pBufferInfo=&next->buffer;
+        writes.push_back(write);
+        ++next;
     }
-    if (writes.size()!=changes.size()) return false;
     api.UpdateDescriptorSets(rt->device,u32(writes.size()),writes.data(),u32(copies.size()),copies.data());
+    bank.last=made.replacement;
+    bank.version=set.version;
+    bank.replacements.swap(resolved);
+    ++rt->setsBuilt;
     return true;
 }
 static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet &packet,BatchDraw &draw) {
     auto d=rt->device;
     auto &recording=rt->recordings[cmd];
+    std::array<std::shared_ptr<ef::Texture>,2> textures;
+    std::array<VkImageView,2> views;
+    for(u32 i=0;i<2;++i) {
+        auto &v=packet.slots.get(ef::DrawSlots::PixelViews,60+i);
+        // A missing glow map contributes nothing. A missing cutout mask
+        // must leave all pixels intact, including when only glow is bound.
+        textures[i]=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
+        if (!textures[i] || !(views[i]=textures[i]->sampled(v.viewFormat))) return;
+    }
+    const auto pipeline=draw.pipeline?layout.wideFx:layout.fx;
+    auto &last=recording.effects;
+    if (last.set && last.views==views && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params))) {
+        draw.extra=last.set;
+        draw.pipeline=pipeline;
+        ++rt->effectsReused;
+        return;
+    }
     auto &bank=recording.setPools[rt->fxLayout];
     if (!bank.remaining) {
         VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,32},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,64}};
@@ -146,15 +175,8 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
     }
     VkDescriptorImageInfo images[2]{};
     for(u32 i=0;i<2;++i) {
-        auto &v=packet.slots.get(ef::DrawSlots::PixelViews,60+i);
-        // A missing glow map contributes nothing. A missing cutout mask
-        // must leave all pixels intact, including when only glow is bound.
-        auto texture=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
-        if (!texture) return;
-        recording.pins.push_back(texture);
-        auto sampled=texture->sampled(v.viewFormat);
-        if (!sampled) return;
-        images[i]={nullptr,sampled,VK_IMAGE_LAYOUT_GENERAL};
+        recording.pins.push_back(std::move(textures[i]));
+        images[i]={nullptr,views[i],VK_IMAGE_LAYOUT_GENERAL};
     }
     auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(packet.params->data()),sizeof(*packet.params)});
     if (!data.buffer) return;
@@ -172,7 +194,9 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
         if(i) w.pImageInfo=&images[i-1];else w.pBufferInfo=&buffer;
     }
     api.UpdateDescriptorSets(d,3,writes,0,nullptr);
-    draw.pipeline=draw.pipeline?layout.wideFx:layout.fx;
+    draw.pipeline=pipeline;
+    last={packet.params,views,draw.extra};
+    ++rt->effectsBuilt;
 }
 
 static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout,const ef::DrawSlots &slots,BatchDraw &draw) {

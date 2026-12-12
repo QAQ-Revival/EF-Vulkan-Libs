@@ -92,7 +92,7 @@ VkResult VKAPI_CALL onAllocateDescriptorSets(VkDevice d,const VkDescriptorSetAll
         std::unique_lock lock(rt->guard);
         for(u32 i=0;i<ci->descriptorSetCount;++i) {
             auto it=rt->desc.shapes.find(ci->pSetLayouts[i]);
-            if (it!=rt->desc.shapes.end()) rt->desc.sets[sets[i]]={ci->descriptorPool,it->second};
+            if (it!=rt->desc.shapes.end()) rt->desc.sets[sets[i]]={ci->descriptorPool,it->second,++rt->desc.nextVersion};
         }
     }
     return r;
@@ -134,6 +134,7 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
         for(u32 i=0;i<writes;++i) {
             auto found=sets.find(w[i].dstSet);
             if (found==sets.end()) continue;
+            found->second.version=++rt->desc.nextVersion;
             auto binding=found->second.shape->find(w[i].dstBinding);
             if (!binding) continue;
             if (w[i].dstArrayElement+w[i].descriptorCount>binding->descriptorCount) ++rt->desc.spanningWrites;
@@ -150,6 +151,7 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
         for(u32 i=0;i<copies;++i) {
             auto from=sets.find(c[i].srcSet),to=sets.find(c[i].dstSet);
             if (to==sets.end()) continue;
+            to->second.version=++rt->desc.nextVersion;
             auto dst=to->second.shape->find(c[i].dstBinding);
             if (!dst) continue;
             auto src=from==sets.end()?nullptr:from->second.shape->find(c[i].srcBinding);
@@ -187,6 +189,7 @@ void onUpdateDescriptorSetWithTemplate(PFN_vkUpdateDescriptorSetWithTemplate nex
         auto &registry=rt->desc;
         auto found=registry.sets.find(set);
         auto pattern=registry.templates.find(t);
+        if (found!=registry.sets.end()) found->second.version=++registry.nextVersion;
         if (found!=registry.sets.end() && pattern!=registry.templates.end()) {
             for(auto &e:pattern->second) {
                 auto binding=found->second.shape->find(e.dstBinding);

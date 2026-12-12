@@ -26,6 +26,7 @@ struct Descriptor {
 struct GameSet {
     VkDescriptorPool pool{};
     std::shared_ptr<SetShape> shape;
+    uint64_t version{};
     std::map<u32,Descriptor> values;
 };
 struct UseSet {
@@ -43,6 +44,7 @@ struct Framebuffer {
     std::vector<VkImageView> views;
 };
 struct DescriptorState {
+    uint64_t nextVersion{};
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     struct Fragment {
         std::vector<u32> original;

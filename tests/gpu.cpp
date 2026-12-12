@@ -69,7 +69,7 @@ int main() {
         << "ResourceSrgb=ref ResourceMask\nps-t0=ref ResourceSrgb\ndrawindexed=3,21,0\n"
         << "x0=1\nrun=CustomShaderMask\n"
         << "[TextureOverrideReference]\nhash="<<std::setw(8)<<ef::crc32c(indices+33,6)
-        << "\nmatch_index_count=3\nmatch_first_index=33\nps-t0=ref ps-t1\n"
+        << "\nmatch_index_count=3\nmatch_first_index=33\nif first_instance\nps-t1=ref ps-t0\nelse\nps-t0=ref ps-t1\nendif\n"
         << "[TextureOverrideRebindVertex]\nhash="<<std::setw(8)<<ef::crc32c(indices+36,6)
         << "\nmatch_index_count=3\nmatch_first_index=36\nvb2=vb0\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
@@ -103,7 +103,7 @@ int main() {
     )";
     std::ofstream("gpu-case/Mods/fx.vkini") << std::hex << std::setfill('0')
         << "[TextureOverrideFX]\nhash="<<std::setw(8)<<ef::crc32c(indices+27,6)
-        << "\nmatch_index_count=3\nmatch_first_index=27\nhandling=skip\nx172=1\nps-t60=ResourceMask\ndrawindexed=3,27,0\n"
+        << "\nmatch_index_count=3\nmatch_first_index=27\nhandling=skip\nx172=1-first_instance\nps-t60=ResourceMask\ndrawindexed=3,27,0\n"
         << R"([ResourceMask]
 type=RWTexture2D
 format=R8G8B8A8_UNORM
@@ -219,6 +219,7 @@ ${end} = OpLabel\n
     memcpy(dst,indices,sizeof(indices));
     memcpy(static_cast<char*>(dst)+sizeof(indices),vertices,sizeof(vertices));
     memset(static_cast<char*>(dst)+sizeof(indices)+sizeof(vertices),0,sizeof(vertices));
+    *reinterpret_cast<float*>(static_cast<char*>(dst)+256)=0;
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType=VK_IMAGE_TYPE_2D;imageInfo.extent={1,1,1};imageInfo.arrayLayers=imageInfo.mipLevels=1;
@@ -355,7 +356,7 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=16;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=21;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -385,9 +386,14 @@ ${end} = OpLabel\n
             VkDeviceSize empty=sizeof(indices)+sizeof(vertices);
             CmdBindVertexBuffers(cmd,2,1,&b,&empty);
         }
-        if (i>=14) CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&sets[i-13],1,&dynamic);
+        if (i==14 || i==15) CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&sets[i-13],1,&dynamic);
+        if (i==19 || i==20) {
+            dynamic=i==19?256:512;
+            CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&sets[2],1,&dynamic);
+        }
+        const auto first=i<14?i*3:(i==16 || i==17)?27u:33u;
         vkCmdBeginQuery(cmd,qp,i,0);
-        CmdDrawIndexed(cmd,3,1,i>=14?33:i*3,0,0);
+        CmdDrawIndexed(cmd,3,1,first,0,i>=17?1:0);
         vkCmdEndQuery(cmd,qp,i);
     }
     vkCmdEndRenderPass(cmd);
@@ -398,12 +404,14 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
     CHECK(!samples[11] && samples[12]==samples[0] && samples[13]>0 && samples[13]<samples[0]);
     CHECK(!samples[14] && !samples[15]);
+    CHECK(!samples[16] && samples[17]==samples[13]);
+    CHECK(samples[18]==samples[13] && !samples[19] && samples[20]==samples[13]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
