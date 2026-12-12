@@ -1,0 +1,24 @@
+#pragma once
+#include <span>
+#include <string_view>
+
+namespace ef::uid {
+enum class Target : unsigned { Other=0, Watermark=1, Menu=2, Card=4 };
+
+// Unity object names only, starting at the text component's own node.
+Target identify(std::span<const std::u16string_view> leafToRoot) noexcept;
+
+struct Display {
+    int limit{};
+    bool culled{};
+};
+
+// One instance per live component. Discard it when the component expires.
+class Visibility {
+    int restoreLimit{};
+    bool restoreCull{};
+public:
+    Display update(Display current,bool hide) noexcept;
+    bool owned() const noexcept;
+};
+}

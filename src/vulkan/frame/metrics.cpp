@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "frame.h"
+#include "uid/service.h"
 #include <iomanip>
 #include <algorithm>
 #include <utility>
@@ -9,6 +10,7 @@ void log_frame() {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     if (now - rt->last < seconds(10)) return;
+    uid::report(rt->log);
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
     const auto secondsElapsed=duration<double>(now-rt->last).count();

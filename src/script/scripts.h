@@ -23,6 +23,7 @@ struct Input {
     u32 outputs{};
     bool depth{};
     int targetWidth{},targetHeight{};
+    unsigned uidControlled{};
     std::function<View(std::string_view)> resolve;
 };
 struct Glow {
@@ -51,6 +52,7 @@ struct MaterialFeatures {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{};
+    size_t uidLegacy{},uidConflicts{};
     MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };

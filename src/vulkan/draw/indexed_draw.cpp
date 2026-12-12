@@ -2,6 +2,7 @@
 #include "vulkan/hooks.h"
 #include "packet.h"
 #include "pose_sample.h"
+#include "uid/service.h"
 #include "vulkan/slot.h"
 #include "vulkan/frame/frame.h"
 #include <algorithm>
@@ -12,6 +13,7 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
+    if (rt->scripts.stats().uidLegacy) in.uidControlled=uid::controlled();
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
     const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
     in.outputs=targets.known?targets.colors:layout.ps.outputs;

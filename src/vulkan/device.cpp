@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "uid/service.h"
 
 namespace ef::vk {
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
@@ -60,6 +61,9 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->activity.configure(rt->scripts);
         rt->uiProbe.configure(rt->base,rt->log);
         const auto &stats=rt->scripts.stats();
+        uid::configure(rt->base,rt->log);
+        if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
+            <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
@@ -78,6 +82,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
     if (d && d == active.load()) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
+        uid::suspend();
         track_meshes.store(false);
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();

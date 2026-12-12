@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "uid/legacy.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -117,6 +118,13 @@ void Compiler::load_file(const File &f) {
     space=f.ns;
     native=f.native;
     if (native) ++program.stats.nativeEntries;
+    const auto uidPlan=uid::classify_legacy(f);
+    if (uidPlan.status==uid::LegacyStatus::Conflict) ++program.stats.uidConflicts;
+    if (uidPlan.status==uid::LegacyStatus::Verified) {
+        ++program.stats.uidLegacy;
+        for (const auto &skip:uidPlan.skips)
+            uidSkips.emplace(&f.sections[skip.section].lines[skip.line],unsigned(skip.field));
+    }
     load_shader_rules(f);
     for (const auto &s:f.sections) {
         ++program.stats.sections;
@@ -149,5 +157,6 @@ void Compiler::load_file(const File &f) {
             }
         }
     }
+    uidSkips.clear();
 }
 } // namespace ef::script

@@ -16,6 +16,7 @@ private:
     std::unordered_map<string,Id> locals;
     string space;
     bool native{};
+    std::unordered_map<const string *,unsigned> uidSkips;
     struct Parser;
     Id resolve(const string &n);
     Id expression(SV text);

@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "frame.h"
+#include "uid/service.h"
 #include "vulkan/slot.h"
 #include <Xinput.h>
 #include <algorithm>
@@ -80,6 +81,7 @@ static void present_scripts() {
     DWORD owner=0;
     if (hwnd) GetWindowThreadProcessId(hwnd,&owner);
     const bool focused=owner==GetCurrentProcessId();
+    if (focused) uid::on_frame();
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
     f.time=std::chrono::duration<float>(now-rt->started).count();
@@ -140,6 +142,9 @@ static void present_scripts() {
         rt->uploads.clear();
         rt->meshes={};
         auto &stats=rt->scripts.stats();
+        uid::configure(rt->base,rt->log);
+        if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
+            <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
                <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);

@@ -80,7 +80,12 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(material_command(key,std::move(value)));
             } else if (key=="run") {
                 code.push_back({Op::Call,resolve(value)});
-            } else if (key=="handling" && value=="skip") code.push_back({Op::Skip});
+            } else if (key=="handling" && value=="skip") {
+                // Annotate just the validated command in this file. Other
+                // Mods using the same geometry keep their own behaviour.
+                const auto found=uidSkips.find(&raw);
+                code.push_back({Op::Skip,found==uidSkips.end()?0u:found->second});
+            }
             else if (key=="draw" && value=="from_caller") code.push_back({Op::Caller});
             else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
                 const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;

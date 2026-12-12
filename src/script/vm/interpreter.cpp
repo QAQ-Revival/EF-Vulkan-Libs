@@ -124,7 +124,9 @@ void Machine::run(Id id,unsigned depth) {
             if (bytes.size()==dest.data->bytes->size()) dest.data->zeroFrom=0;
             break;
         }
-        case Op::Skip: if (out) out->skip=true; break;
+        case Op::Skip:
+            if (out && !(input->uidControlled&i.a)) out->skip=true;
+            break;
         case Op::Wide: slots.wideBlend=true;break;
         case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
             emit(i);break;

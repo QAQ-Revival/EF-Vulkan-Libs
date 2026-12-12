@@ -37,6 +37,11 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
+  src/uid/controller.cpp src/uid/controller.h
+  src/uid/settings.cpp src/uid/settings.h
+  src/uid/visibility.cpp src/uid/visibility.h
+  src/uid/legacy.cpp src/uid/legacy.h
+
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
   src/efmi/head_field.cpp src/efmi/head_field.h
   src/efmi/image_file.cpp src/efmi/image_file.h
@@ -75,6 +80,9 @@ target_link_libraries(efrules PRIVATE windowscodecs ole32)
 target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
+  src/uid/service.cpp src/uid/service.h
+  src/uid/unity.h src/uid/unity_api.cpp src/uid/unity_scene.cpp
+
   src/shader/cutout.cpp
   src/shader/discard.cpp src/shader/discard.h
   src/shader/fragment.cpp src/shader/fragment.h
@@ -169,6 +177,14 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller)
+  add_executable(${test}_tests tests/${test}.cpp)
+  target_link_libraries(${test}_tests PRIVATE efrules)
+  add_test(NAME ${test} COMMAND ${test}_tests)
+endforeach()
+add_executable(uid_unity_tests tests/uid_unity.cpp)
+target_link_libraries(uid_unity_tests PRIVATE efruntime)
+add_test(NAME uid_unity COMMAND uid_unity_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

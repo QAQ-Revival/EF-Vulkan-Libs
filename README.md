@@ -15,6 +15,7 @@ Independent NVIDIA Vulkan runtime for Endfield EFMI on Windows x64. Choose **Vul
 | Game resources | [resources](src/vulkan/resources) | Buffer mappings, index transfers, image tracking and descriptor sets |
 | Rendering | [draw](src/vulkan/draw/indexed_draw.cpp) | Pass selection, material bindings, replacement packets and game state restoration |
 | Frame and UI | [frame](src/vulkan/frame/frame.cpp) | Frame boundaries, input, swapchain surfaces, menu rendering and diagnostics |
+| UID | [controller](src/uid/controller.cpp) | Per-label visibility, Unity component lifetime and compatibility with legacy UID rules |
 
 To follow one replacement, start in [indexed_draw.cpp](src/vulkan/draw/indexed_draw.cpp).
 It builds an input for [the script VM](src/script/vm/draw.cpp), which captures a packet for each emitted draw.
@@ -53,6 +54,23 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 * When a Mod deforms an original mesh, sampling can follow the caller's mapped indices. The three vb3 counts show how often the fourth vertex binding kept the game stream, used the replacement position stream or used a separate replacement.
 
 This is an experimental backend. General DX11 ShaderRegex translation, arbitrary custom graphics pipelines, indirect draws, inaccessible GPU-only data and complex multi-pass rendering still have limitations. See the [roadmap](ROADMAP.md).
+
+## UID visibility
+
+From 0.1.0.89, the QAQR native Vulkan card can control the persistent UID, ESC menu number and profile card number independently. Each defaults to `inherit`. Saving a change writes `ef-vulkan-uid.ini` beside the active DLL. Press F10 after saving in a running session. Installing a new DLL still requires a game restart.
+
+```ini
+[uid]
+watermark=inherit
+menu=inherit
+card=inherit
+```
+
+* `inherit` leaves that label to the game and existing Mods. Selecting it for all three disables native visibility control.
+* `hide` limits visible characters and culls the matching text renderer. `show` releases those changes and lets the game draw the label. Neither mode reads the displayed number or changes nicknames, latency labels or HUD hotkeys.
+* The [legacy matcher](src/uid/legacy.cpp) only suspends the corresponding skip commands of the reviewed Hide UI＆UID script while the matching component is confirmed. Modified scripts and other Mods can still affect the result. The original files stay intact.
+
+Check each screen before sharing it. The runtime log reports the active component mask (1 for watermark, 2 for menu, 4 for card). A zero mask means no confirmed control. The [EFF compatibility plugin](https://github.com/BakaMai/EFF-EFMI-Compatibility-Plugin/blob/aa4b419740608eaa6769f7b0b5c3b637fc2fc638/src/hide_uid.c#L806-L884) provided the reference for the Unity node names.
 
 ## Optional UI diagnostics
 
