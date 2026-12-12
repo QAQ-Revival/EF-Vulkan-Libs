@@ -59,7 +59,9 @@ struct PoseSample {
             uint16_t bones[4];
             std::memcpy(bones,record+blendOffset,sizeof(bones));
             auto append=[&](u32 start,u32 &hash,u32 &count) {
-                if (start<1536) return;
+                // The replacement CB stores a base three rows before
+                // the first matrix. Instance zero therefore uses 1533.
+                if (start<1536-3) return;
                 for (auto bone:bones) {
                     const uint64_t offset=(uint64_t(start)+3+3*bone)*16;
                     if (offset+48>skeleton.size()) continue;

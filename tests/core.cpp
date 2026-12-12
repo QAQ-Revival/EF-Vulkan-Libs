@@ -129,6 +129,10 @@ int main() {
     const auto moved=sample();
     CHECK(moved.current!=firstPose.current && moved.previous==firstPose.previous);
     CHECK(moved.positions!=firstPose.positions && moved.history==firstPose.history);
+    word<unsigned>(model.vsCB[2],20)=1533;
+    CHECK(sample().matrices==4 && sample().current!=moved.current);
+    word<unsigned>(model.vsCB[2],20)=0;
+    CHECK(sample().matrices==0 && sample().oldMatrices==4);
     auto original=model.ib.read().subspan(2);
     ef::Slots deformed;
     deformed.vb[0]=model.vb[0];
