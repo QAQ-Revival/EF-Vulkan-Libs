@@ -26,7 +26,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1, 2,0,1, 2,0,1};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -70,6 +70,8 @@ int main() {
         << "x0=1\nrun=CustomShaderMask\n"
         << "[TextureOverrideReference]\nhash="<<std::setw(8)<<ef::crc32c(indices+33,6)
         << "\nmatch_index_count=3\nmatch_first_index=33\nps-t0=ref ps-t1\n"
+        << "[TextureOverrideRebindVertex]\nhash="<<std::setw(8)<<ef::crc32c(indices+36,6)
+        << "\nmatch_index_count=3\nmatch_first_index=36\nvb2=vb0\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
         << "[ResourceSrgb]\ntype=Texture2D\nformat=R8G8B8A8_UNORM_SRGB\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
@@ -215,6 +217,7 @@ ${end} = OpLabel\n
     VK(MapMemory(d,memory,0,bi.size,0,&dst));
     memcpy(dst,indices,sizeof(indices));
     memcpy(static_cast<char*>(dst)+sizeof(indices),vertices,sizeof(vertices));
+    memset(static_cast<char*>(dst)+sizeof(indices)+sizeof(vertices),0,sizeof(vertices));
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType=VK_IMAGE_TYPE_2D;imageInfo.extent={1,1,1};imageInfo.arrayLayers=imageInfo.mipLevels=1;
@@ -337,7 +340,7 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=12;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=14;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -363,6 +366,10 @@ ${end} = OpLabel\n
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
     for (u32 i=0;i<queries;++i) {
+        if (i==12) {
+            VkDeviceSize empty=sizeof(indices)+sizeof(vertices);
+            CmdBindVertexBuffers(cmd,2,1,&b,&empty);
+        }
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -375,11 +382,11 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
-    CHECK(!samples[11]);
+    CHECK(!samples[11] && samples[12]==samples[0] && samples[13]>0 && samples[13]<samples[0]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

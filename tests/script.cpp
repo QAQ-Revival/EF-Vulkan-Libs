@@ -380,6 +380,25 @@ $first=$PoolActors[$a]
 $second=$PoolActors[$b]
 $firstSlot=PoolActors[$a]->Index
 $secondSlot=PoolActors[$b]->Index
+[ResourceSnapshot]
+[ResourceLive]
+[ResourceInput]
+filename=seed.bin
+stride=4
+[TextureOverrideDefaults]
+hash=58595958
+match_index_count=3
+ResourceSnapshot=ResourceInput
+ResourceLive=ref ResourceInput
+vb0=ResourceSnapshot
+vb1=ResourceLive
+clear=ResourceInput
+drawindexed=3,0,0
+[TextureOverrideVertices]
+hash=58606058
+match_index_count=3
+vb1=vb0
+post vb1=null
 )";
     vm.load(dir);
     auto config=std::make_shared<ef::Data>();
@@ -407,6 +426,14 @@ $secondSlot=PoolActors[$b]->Index
     CHECK(!vm.execute(in).failed && value("first")==41 && value("second")==73);
     vm.present(frame);vm.present(frame);
     CHECK(!vm.execute(in).failed && value("first")==-1 && value("second")==-1);
+    in.hash=0x58595958;
+    auto defaults=vm.execute(in);
+    CHECK(!defaults.failed && defaults.draws.size()==1);
+    CHECK(defaults.draws[0].slots.vb[0].read()[0]=='A' && defaults.draws[0].slots.vb[1].read()[0]==0);
+    in.hash=0x58606058;
+    in.resolve=[&](std::string_view name)->ef::View {return name=="vb0"?ef::View{config,0,32,0}:ef::View{};};
+    auto redirect=vm.execute(in);
+    CHECK(!redirect.failed && redirect.skip && redirect.draws.size()==1 && redirect.draws[0].slots.vb[1].original==0);
     in.hash=0x58585858;
     in.outputs=1;in.depth=true;
     in.resolve=[&](std::string_view n)->ef::View {return n=="vs-cb0"?ef::View{config}:ef::View{};};

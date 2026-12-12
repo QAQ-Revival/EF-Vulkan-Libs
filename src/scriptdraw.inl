@@ -29,6 +29,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
     auto data=std::make_shared<ef::Data>();
     data->stride=stride;
     const auto serial=buf->second.serial;
+    data->bufferSerial=serial;data->bindingOffset=b.offset;
     data->identify_game_view(serial,b.offset,length);
     data->mapped=[b,length,serial] {
         auto current=rt->buffers.find(b.buffer);
@@ -73,7 +74,7 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
     const auto &slots=packet.slots;
     if (slots.wideBlend && layout.wide) draw.pipeline=layout.wide;
     if (slots.ib.original==-2) return false;
-    if (slots.ib.data && slots.ib.original<0) {
+    if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
         const auto &f=slots.ib.data->format;
         auto width=f=="r16_uint"?2u:f=="r32_uint"?4u:slots.ib.data->stride;
         if (width!=2 && width!=4) return false;
@@ -107,7 +108,7 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         const auto gameStride=strideAt(j);
         if (!gameStride && !v.data) continue;
         if (!s.vb[j].buffer) return false;
-        if (!v.data || v.original>=0) continue;
+        if (!v.data || (v.original==int(j) && !v.offset)) continue;
         if (layout.dynamicStride && (!s.dynamicStride[j] || !s.bindVertices2)) return false;
         auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
         auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
@@ -119,7 +120,15 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         }
         if (!stride || draw.maxVertex>=int64_t(v.size()/stride)) return false;
         if (layout.dynamicStride) draw.stride[j]=stride;
-        draw.vb[j]=geometry(cmd,v);
+        if (v.original>=0 && size_t(v.original)<s.vb.size() && v.data->bufferSerial) {
+            // Keep the reference on the original stream, including its
+            // bound offset. Do not upload an entire mapped game buffer.
+            const auto source=s.vb[v.original];
+            auto found=rt->buffers.find(source.buffer);
+            if (found==rt->buffers.end() || found->second.serial!=v.data->bufferSerial ||
+                source.offset!=v.data->bindingOffset || source.offset+v.offset>=found->second.size) return false;
+            draw.vb[j]={source.buffer,source.offset+v.offset};
+        } else draw.vb[j]=geometry(cmd,v);
         if (!draw.vb[j].buffer) return false;
     }
     // Some passes split attributes of the same stream across bindings.

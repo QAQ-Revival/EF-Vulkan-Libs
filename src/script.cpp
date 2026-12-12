@@ -412,6 +412,25 @@ static bool command_section(SV name) {
     return name.starts_with("commandlist") || name.starts_with("customshader") ||
         name=="present" || name=="constants" || name.starts_with("textureoverride");
 }
+static bool implicit_copy(SV dst,SV src) {
+    // Unqualified assignments follow the same ownership rules as the
+    // D3D command lists: fetch into private storage, bind it by reference.
+    if (src.empty() || src=="null") return false;
+    if (dst.starts_with("resource") || dst.starts_with("pool")) return true;
+    if (src.starts_with("resource") || dst=="o0" || dst=="o1") return false;
+    auto category=[](SV name) {
+        if (name.starts_with("vb")) return SV("vb");
+        if (name.size()>3 && name[2]=='-') {
+            if (name.substr(3).starts_with("cb")) return SV("cb");
+            if (name[3]=='t') return SV("srv");
+            if (name[3]=='u') return SV("uav");
+        }
+        return name;
+    };
+    const auto type=category(dst);
+    if (type=="srv" && (src=="iniparams" || src=="cursor_mask" || src=="cursor_color")) return false;
+    return type!=category(src);
+}
 static uint16_t format_code(SV name) {
     static const std::map<SV,uint16_t> formats={
         {"r32g32b32a32_float",2},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
@@ -537,12 +556,13 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key=="o0" || key=="o1" || key=="od") {
-                bool copy=take(value,"copy ");
-                bool description=take(value,"copy_desc ");
-                if (!take(value,"ref ")) take(value,"reference ");
                 bool unlessNull=take(value,"unless_null ");
-                if (unlessNull) take(value,"ref ");
+                bool copy=take(value,"copy ");
+                const bool description=take(value,"copy_desc ");
+                const bool reference=take(value,"ref ") || take(value,"reference ");
+                unlessNull=take(value,"unless_null ") || unlessNull;
                 if (value.ends_with(" unless_null")) {value.resize(value.size()-12);unlessNull=true;}
+                if (!copy && !description && !reference) copy=implicit_copy(key,value);
                 auto dst=address(key), src=address(value);
                 transfers.push_back({dst,src,copy,description,unlessNull});
                 code.push_back({Op::Bind,Id(transfers.size()-1)});
@@ -1660,10 +1680,14 @@ Output Scripts::execute(const Input &draw) {
                     if (DrawSlots::changed(slots[i],stage,i)) return true;
                 return false;
             };
+            bool verticesChanged=false;
+            for (size_t i=0;i<m.slots.vb.size();++i) {
+                const auto &v=m.slots.vb[i];
+                if (v.data && (v.original!=int(i) || v.offset)) {verticesChanged=true;break;}
+            }
             if (changed(m.slots.vsCB,DrawSlots::VertexConstants) || changed(m.slots.psCB,DrawSlots::PixelConstants)
                 || changed(m.slots.vs,DrawSlots::VertexViews) || changed(m.slots.ps,DrawSlots::PixelViews)
-                || std::any_of(m.slots.vb.begin(),m.slots.vb.end(),[](auto &v){return v.data && v.original<0;})
-                || (m.slots.ib.data && m.slots.ib.original<0)) {
+                || verticesChanged || (m.slots.ib.data && (m.slots.ib.original!=16 || m.slots.ib.offset))) {
                 auto &packet=result.draws.emplace_back(m.slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
                 m.capture(packet);
                 result.skip=true;

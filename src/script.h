@@ -30,6 +30,7 @@ struct Data {
     std::function<float()> filterLookup;
     u32 identity{};
     uint64_t imageViewSerial{};
+    uint64_t bufferSerial{},bindingOffset{};
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
