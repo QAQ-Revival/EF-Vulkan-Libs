@@ -6,6 +6,9 @@ struct SurfaceSlot {
     VkCommandBuffer command{};
     VkSemaphore ready{};
     VkFence complete{};
+    VkDescriptorPool descriptorPool{};
+    std::vector<VkDescriptorSet> sets;
+    u32 recordedFrame{};
     bool submitted{};
 };
 struct Surface {

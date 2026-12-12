@@ -32,6 +32,7 @@ void close_surface(Surface &sc) {
     for (auto &slot:sc.slots) {
         if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
         if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);
+        if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
         if (slot.command) reset_recording(slot.command,true);
         if (slot.ready) api.DestroySemaphore(d,slot.ready,nullptr);
         if (slot.complete) api.DestroyFence(d,slot.complete,nullptr);
@@ -178,9 +179,12 @@ VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
     return it->second;
 }
 
+static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::OverlayItem> &items);
+
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     const auto &items=rt->scripts.overlay();
     if (items.empty()) return {};
+    Timing::Measure timer{rt->menuCost};
     auto surface=rt->surfaces.find(present.pSwapchains[0]);
     auto q=rt->queues.find(queue);
     if (surface==rt->surfaces.end() || q==rt->queues.end() || q->second>=rt->families.size() ||
@@ -189,8 +193,10 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     auto d=rt->device;
     if (rt->reloadUI.exchange(false)) {
         for (auto &[_,target]:rt->surfaces) {
-            for (auto &slot:target.slots) if (slot.submitted)
-                api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
+            for (auto &slot:target.slots) {
+                if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
+                slot.recordedFrame=0;
+            }
             for (auto &[_,pipeline]:target.pipelines) if (pipeline) api.DestroyPipeline(d,pipeline,nullptr);
             target.pipelines.clear();
         }
@@ -204,36 +210,74 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     auto &slot=sc.slots[present.pImageIndices[0]];
     if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
     slot.submitted=false;
+    // Each swapchain image has its own framebuffer, uniform page and
+    // descriptor sets. Extra presents for one game frame can use the same
+    // commands after that specific image's previous submission completed.
+    if (slot.recordedFrame!=rt->frame || !slot.recordedFrame) {
+        slot.recordedFrame=0;
+        if (!record_menu(sc,slot,items)) return {};
+        slot.recordedFrame=rt->frame;
+        ++rt->menuRecordings;
+    } else {
+        ++rt->menuReplays;
+        if (!rt->replayedOnce) {
+            rt->log<<"Menu commands reused"<<std::endl;
+            rt->replayedOnce=true;
+        }
+    }
+    if (api.ResetFences(d,1,&slot.complete)!=VK_SUCCESS) return {};
+    std::vector<VkPipelineStageFlags> waits(present.waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.waitSemaphoreCount=present.waitSemaphoreCount;submit.pWaitSemaphores=present.pWaitSemaphores;
+    submit.pWaitDstStageMask=waits.data();submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
+    submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&slot.ready;
+    if (api.QueueSubmit(queue,1,&submit,slot.complete)!=VK_SUCCESS) return {};
+    slot.submitted=true;
+    if (rt->traceMenu) rt->log<<"Menu present frame="<<rt->frame<<" submitted"<<std::endl;
+    return slot.ready;
+}
+
+static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::OverlayItem> &items) {
+    auto d=rt->device;
     auto cmd=slot.command;
-    if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return {};
+    if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return false;
     reset_recording(cmd,false);
     auto &recording=rt->recordings[cmd];
-    const u32 n=u32(items.size());
-    const VkDescriptorPoolSize poolSizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,n},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,n},{VK_DESCRIPTOR_TYPE_SAMPLER,n}};
-    VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pci.maxSets=n;pci.poolSizeCount=3;pci.pPoolSizes=poolSizes;
-    VkDescriptorPool pool;
-    if (api.CreateDescriptorPool(d,&pci,nullptr,&pool)!=VK_SUCCESS) return {};
-    recording.descriptors.push_back(pool);
+    constexpr VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,VK_DESCRIPTOR_TYPE_SAMPLER};
+    if (slot.sets.size()<items.size()) {
+        const auto n=std::bit_ceil(u32(items.size()));
+        const VkDescriptorPoolSize sizes[]={{types[0],n},{types[1],n},{types[2],n}};
+        VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pci.maxSets=n;pci.poolSizeCount=3;pci.pPoolSizes=sizes;
+        std::vector<VkDescriptorSetLayout> layouts(n,sc.descriptors);
+        std::vector<VkDescriptorSet> sets(n);
+        VkDescriptorPool pool{};
+        if (api.CreateDescriptorPool(d,&pci,nullptr,&pool)!=VK_SUCCESS) return false;
+        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        alloc.descriptorPool=pool;alloc.descriptorSetCount=n;alloc.pSetLayouts=layouts.data();
+        if (api.AllocateDescriptorSets(d,&alloc,sets.data())!=VK_SUCCESS) {
+            api.DestroyDescriptorPool(d,pool,nullptr);
+            return false;
+        }
+        if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
+        slot.descriptorPool=pool;
+        slot.sets=std::move(sets);
+    }
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (api.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS) return {};
+    if (api.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS) return false;
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rp.renderPass=sc.pass;rp.framebuffer=slot.framebuffer;rp.renderArea.extent=sc.extent;
     api.CmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
     VkPipeline bound{};
-    for(auto &item:items) {
+    size_t index=0;
+    for(const auto &item:items) {
         auto pipeline=menu_pipeline(sc,item);
         if (!pipeline) continue;
         auto texture=rt->kernels.image(item.image);
         if (!texture) continue;
         auto params=stream(cmd,{reinterpret_cast<const unsigned char*>(item.params.data()),sizeof(item.params)});
         if (!params.buffer) continue;
-        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        alloc.descriptorPool=pool;alloc.descriptorSetCount=1;alloc.pSetLayouts=&sc.descriptors;
-        VkDescriptorSet set;
-        if (api.AllocateDescriptorSets(d,&alloc,&set)!=VK_SUCCESS) break;
+        auto set=slot.sets[index++];
         recording.pins.push_back(texture);
         VkDescriptorBufferInfo buf{params.buffer,params.offset,sizeof(item.params)};
         auto sampled=texture->sampled(item.image.viewFormat);
@@ -245,7 +289,7 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
             auto &w=writes[i];
             w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w.dstSet=set;w.dstBinding=regs[i];w.descriptorCount=1;
-            w.descriptorType=poolSizes[i].type;w.pBufferInfo=&buf;w.pImageInfo=&img;
+            w.descriptorType=types[i];w.pBufferInfo=&buf;w.pImageInfo=&img;
         }
         api.UpdateDescriptorSets(d,3,writes,0,nullptr);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
@@ -253,14 +297,5 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
         api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:1,item.start,0);
     }
     api.CmdEndRenderPass(cmd);
-    if (api.EndCommandBuffer(cmd)!=VK_SUCCESS || !bound || api.ResetFences(d,1,&slot.complete)!=VK_SUCCESS) return {};
-    std::vector<VkPipelineStageFlags> waits(present.waitSemaphoreCount,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.waitSemaphoreCount=present.waitSemaphoreCount;submit.pWaitSemaphores=present.pWaitSemaphores;
-    submit.pWaitDstStageMask=waits.data();submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
-    submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&slot.ready;
-    if (api.QueueSubmit(queue,1,&submit,slot.complete)!=VK_SUCCESS) return {};
-    slot.submitted=true;
-    if (rt->traceMenu) rt->log<<"Menu present frame="<<rt->frame<<" submitted"<<std::endl;
-    return slot.ready;
+    return api.EndCommandBuffer(cmd)==VK_SUCCESS && bound;
 }

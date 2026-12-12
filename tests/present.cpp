@@ -211,6 +211,7 @@ void main(V v,out float4 c:SV_Target0){
     std::string lines{std::istreambuf_iterator<char>(log),{}};
     std::cout<<lines;
     CHECK(lines.find("Menu submitted")!=std::string::npos);
+    CHECK(lines.find("Menu commands reused")!=std::string::npos);
     vkDestroySemaphore(device,acquire,nullptr);vkDestroySemaphore(device,ready,nullptr);
     vkDestroyCommandPool(device,pool,nullptr);
     DestroySwapchainKHR(device,swap,nullptr);

@@ -16,6 +16,7 @@
 #include "patch.h"
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -138,7 +139,7 @@ struct Runtime {
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;
     std::unordered_map<VkQueue,u32> queues;
     std::vector<VkQueueFamilyProperties> families;
-    uint64_t painted{};
+    uint64_t painted{},menuRecordings{},menuReplays{};
     std::atomic_bool reloadUI{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
@@ -149,7 +150,7 @@ struct Runtime {
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
-    Timing hashCost,scriptCost,bindCost,gpuCost,uiCost;
+    Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
     std::atomic_uint64_t unmapped{};
@@ -162,7 +163,7 @@ struct Runtime {
     ef::MenuKey slash;
     uint64_t lastKeySample{};
     u32 traceMenu{};
-    bool reloadKey{}, paintedOnce{};
+    bool reloadKey{}, paintedOnce{},replayedOnce{};
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -285,7 +286,8 @@ void log_frame() {
            <<" constantKB="<<std::exchange(rt->constantBytes,0ull)/1024/std::max(1u,frames)
            <<" storageKB="<<std::exchange(rt->storageBytes,0ull)/1024/std::max(1u,frames)
            <<" reusedZeroKB="<<std::exchange(rt->reusedZeros,0ull)/1024/std::max(1u,frames)
-           <<" menus="<<std::exchange(rt->painted,0ull)<<std::endl;
+           <<" menus="<<std::exchange(rt->painted,0ull)<<" menuCPU="<<rt->menuCost.per(frames)
+           <<" recorded="<<std::exchange(rt->menuRecordings,0ull)<<" replayed="<<std::exchange(rt->menuReplays,0ull)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
