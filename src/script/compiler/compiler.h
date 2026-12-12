@@ -1,5 +1,6 @@
 #pragma once
 #include "script/program.h"
+#include <stop_token>
 
 namespace ef::script {
 struct Section { string name; std::vector<string> lines; };
@@ -10,7 +11,7 @@ std::optional<VertexSignature> vertex_signature(SV pattern);
 class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
-    void load(const fs::path &mods);
+    void load(const fs::path &mods,std::stop_token stop={});
     static string check_native(const fs::path &root,const std::vector<fs::path> &paths,MaterialFeatures features);
 private:
     Program &program;

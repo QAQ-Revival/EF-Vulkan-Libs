@@ -4,13 +4,45 @@
 namespace ef {
 namespace fs = std::filesystem;
 
-void script::Machine::initialize(const fs::path &root) {
+bool script::Machine::LegacyValues::current(const fs::path &file) const {
+    std::error_code ec;
+    return fs::last_write_time(file,ec)==modified && !ec && fs::file_size(file,ec)==size && !ec;
+}
+
+// The shared legacy file can be many megabytes. Parse only declared
+// persistent variables, retaining file order and the last assignment.
+std::optional<script::Machine::LegacyValues> script::Machine::preload_legacy(const fs::path &root) const {
+    const auto file=root/"d3dx_user.ini";
+    std::error_code ec;
+    LegacyValues out;
+    out.modified=fs::last_write_time(file,ec);
+    if (ec) return {};
+    out.size=fs::file_size(file,ec);
+    if (ec) return {};
+    std::ifstream input(file);
+    for (string line;std::getline(input,line);) {
+        auto [key,value]=pair_of(line);
+        auto it=program.names.find(key);
+        if (it==program.names.end() || !program.symbols[it->second].persist) continue;
+        float num;
+        if (std::from_chars(value.data(),value.data()+value.size(),num).ec==std::errc{} && std::isfinite(num))
+            out.values.emplace_back(it->second,num);
+    }
+    if (!input.eof() || !out.current(file)) return {};
+    return out;
+}
+
+void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy) {
     for (auto id:program.constants) {
         budget=500000;
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}
     }
     for(auto file:{root/"d3dx_user.ini",root/"ef-vulkan-user.ini"}) {
         const bool native=file.filename()=="ef-vulkan-user.ini";
+        if (!native && legacy && legacy->current(file)) {
+            for (auto [id,value]:legacy->values) program.symbols[id].val=value;
+            continue;
+        }
         if (native) for(auto &s:program.symbols) if (s.persist) s.persistBase=s.val;
         std::ifstream f(file);
         for (string line;std::getline(f,line);) {

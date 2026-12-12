@@ -101,7 +101,7 @@ void Compiler::find_compute_inputs() {
     }
 }
 
-void Compiler::load(const fs::path &mods) {
+void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     auto core=scan_entries(root/"Core"/"EFMI",false);
     auto entries=scan_entries(fs::absolute(mods));
@@ -111,7 +111,7 @@ void Compiler::load(const fs::path &mods) {
     // active bridge list rather than scanning state for disabled Mods.
     std::set<std::wstring> loaded;
     auto include=[&](auto &&self,fs::path path,unsigned depth)->void {
-        if (depth>48 || !inside(root,path)) return;
+        if (stop.stop_requested() || depth>48 || !inside(root,path)) return;
         if (depth && lower(utf(path.extension()))==".efvk") return;
         path=entries.select(path);
         std::error_code ec;
@@ -137,7 +137,10 @@ void Compiler::load(const fs::path &mods) {
     };
     include(include,root/"d3dx.ini",0);
     for (auto *set:{&core,&entries})
-        for (const auto &path:set->files) include(include,path,0);
+        for (const auto &path:set->files) {
+            if (stop.stop_requested()) return;
+            include(include,path,0);
+        }
     find_compute_inputs();
     std::stable_sort(program.predicates.begin(),program.predicates.end(),
         [](const auto &a,const auto &b){return a.name<b.name;});

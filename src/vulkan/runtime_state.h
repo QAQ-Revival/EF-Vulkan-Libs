@@ -1,6 +1,7 @@
 #pragma once
 #include "api.h"
 #include "shader/graphics.h"
+#include "script/reload.h"
 #include "analysis/hunting.h"
 #include "compute/kernels.h"
 #include "draw/mesh_cache.h"
@@ -30,6 +31,7 @@ struct Runtime {
     VkPhysicalDeviceMemoryProperties memory{};
     MemoryBudget budget;
     ef::Scripts scripts;
+    ef::ScriptReload scriptReload;
     ef::Activity activity;
     UiProbe uiProbe;
     Hunting hunting;

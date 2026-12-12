@@ -59,6 +59,7 @@ add_library(efrules STATIC
   src/script/program.h
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
+  src/script/reload.cpp src/script/reload.h
   src/script/syntax.h
 
   src/script/compiler/compile_commands.cpp
@@ -167,7 +168,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/state.h
 
   src/vulkan/frame/activity.h
-  src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h
+  src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h src/vulkan/frame/reload.cpp
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
@@ -259,6 +260,10 @@ add_test(NAME head_field COMMAND head_field_tests)
 add_executable(script_tests tests/script.cpp)
 target_link_libraries(script_tests PRIVATE efrules)
 add_test(NAME script COMMAND script_tests)
+add_executable(script_reload_tests tests/script_reload.cpp)
+target_link_libraries(script_reload_tests PRIVATE efrules)
+add_test(NAME script_reload COMMAND script_reload_tests)
+set_tests_properties(script_reload PROPERTIES TIMEOUT 20)
 add_executable(material_tests tests/materials.cpp)
 target_link_libraries(material_tests PRIVATE efrules)
 add_test(NAME materials COMMAND material_tests)

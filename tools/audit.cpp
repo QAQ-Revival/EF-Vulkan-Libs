@@ -5,6 +5,7 @@
 #include <iostream>
 #ifdef EF_GPU_TEST
 #include "compute/kernels.h"
+#include "reload_report.h"
 struct Probe {
     VkInstance instance{};
     VkDevice d{};
@@ -66,23 +67,7 @@ int wmain(int argc, wchar_t **argv) {
     if (mode==L"--reload-probe") {
         Probe probe;
         if (!probe.start()) return 3;
-        ef::Scripts scripts;
-        for (unsigned i=0;i<2;++i) {
-            auto start=std::chrono::steady_clock::now();
-            if (i) probe.kernels.reload();
-            scripts.load(argv[1]);
-            auto files=scripts.compute_files();
-            auto warm=std::chrono::steady_clock::now();
-            probe.kernels.prewarm(files);
-            probe.kernels.finish_prewarm();
-            auto end=std::chrono::steady_clock::now();
-            auto stats=probe.kernels.take_stats();
-            std::cout<<(i?"Reload":"Initial")<<" scripts="<<scripts.stats().files<<" paths="<<files.size()
-                     <<" built="<<stats.precompiled<<" reused="<<stats.reloadHits
-                     <<" load_ms="<<std::chrono::duration<double,std::milli>(warm-start).count()
-                     <<" warm_ms="<<std::chrono::duration<double,std::milli>(end-warm).count()<<'\n';
-        }
-        return 0;
+        return ef::audit::reload_report(argv[1],probe.kernels);
     }
 #endif
     const bool shadow=mode==L"--shadow-probe";

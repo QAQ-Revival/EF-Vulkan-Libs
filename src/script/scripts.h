@@ -86,6 +86,7 @@ struct OverlayItem {
 };
 namespace script { struct Machine; }
 class Scripts {
+    friend class ScriptReload;
     std::unique_ptr<script::Machine> impl;
 public:
     Scripts();

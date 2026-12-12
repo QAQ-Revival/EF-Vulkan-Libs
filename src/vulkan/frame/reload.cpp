@@ -1,0 +1,54 @@
+#include "frame.h"
+#include "vulkan/runtime_state.h"
+#include "uid/service.h"
+
+namespace ef::vk {
+void reload_scripts(bool pressed) {
+    const bool edge=pressed && !rt->reloadKey;
+    rt->reloadKey=pressed;
+    auto &reload=rt->scriptReload;
+    if (!edge && !reload.active()) return;
+    if (edge) rt->log<<"F10 preparing scripts in background"<<std::endl;
+    const auto status=reload.poll(rt->base/"Mods",edge);
+    if (status==ScriptReload::Status::Failed) {
+        rt->log<<"F10 kept current scripts because background loading failed"<<std::endl;
+        return;
+    }
+    if (status!=ScriptReload::Status::Ready) return;
+    const auto start=std::chrono::steady_clock::now();
+    if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
+        reload.discard();
+        rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
+        return;
+    }
+    ScriptReload::Build build;
+    rt->kernels.reload();
+    if (!reload.activate(rt->scripts,build)) {
+        rt->log<<"F10 kept current scripts because initialization failed"<<std::endl;
+        return;
+    }
+    rt->kernels.prewarm(std::move(build.shaders));
+    rt->graphicsSources.clear();
+    for (auto &[_,pipeline]:rt->pipelines) {
+        pipeline.custom.clear();
+        pipeline.shaderMatches.reset();
+    }
+    rt->reloadUI.store(true);
+    rt->activity.configure(rt->scripts);
+    rt->uiProbe.configure(rt->base,rt->log);
+    rt->hunting.configure(rt->base,rt->log);
+    // Every buffer already recorded remains pinned to its own command buffer.
+    rt->uploads.clear();
+    rt->meshes={};
+    const auto &stats=rt->scripts.stats();
+    uid::configure(rt->base,rt->log);
+    if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
+        <<" unrecognised="<<stats.uidConflicts<<'\n';
+    rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
+           <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+    if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (depth copy unavailable)\n";
+    if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
+    const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    rt->log<<"F10 ms background="<<build.backgroundMs<<" switch="<<elapsed<<std::endl;
+}
+}

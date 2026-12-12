@@ -1,0 +1,86 @@
+#include "script/reload.h"
+#include <fstream>
+#include <iostream>
+#include <thread>
+
+using namespace ef;
+namespace fs=std::filesystem;
+#define CHECK(x) do {if (!(x)) {std::cerr<<"Failure line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
+
+int main() {
+    using Status=ScriptReload::Status;
+    using namespace std::chrono_literals;
+    const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"ef-vulkan-user.ini";
+    fs::create_directories(mods);
+    std::ofstream(values)<<"[Constants]\n";
+    std::ofstream(root/"d3dx_user.ini")<<"[Constants]\n$\\case\\fallback=8\n$\\case\\fallback=9\n";
+    auto write=[&](int version) {
+        std::ofstream(mods/"version.ini")<<"namespace=Case\n[Constants]\nglobal $version="<<version<<R"(
+global persist $choice=2
+global persist $fallback=1
+[TextureOverrideDraw]
+hash=12345678
+handling=skip
+$choice=$choice+1
+drawindexed=3,$version,0
+[CustomShaderPrewarm]
+cs=sample.hlsl
+dispatch=1,1,1
+)";
+    };
+    Scripts vm;
+    ScriptReload reload;
+    ScriptReload::Build build;
+    auto wait=[&](fs::path folder) {
+        auto end=std::chrono::steady_clock::now()+5s;
+        while (std::chrono::steady_clock::now()<end) {
+            auto status=reload.poll(folder,false);
+            if (status!=Status::Working) return status;
+            std::this_thread::sleep_for(1ms);
+        }
+        return Status::Working;
+    };
+    auto draw=[&] {
+        auto result=vm.execute(Input{0x12345678,3});
+        return result.skip && !result.failed && result.draws.size()==1?result.draws[0].draw.first:0u;
+    };
+    write(10);
+    vm.load(mods);
+    CHECK(!reload.active() && reload.poll(mods,false)==Status::Idle);
+    CHECK(!reload.activate(vm,build));
+    write(20);
+    CHECK(reload.poll(mods,true)==Status::Working);
+    CHECK(draw()==10 && wait(mods)==Status::Ready);
+    // A new key press supersedes even a fully prepared but unpublished build.
+    write(30);
+    CHECK(reload.poll(mods,true)==Status::Working);
+    CHECK(wait(mods)==Status::Ready && draw()==10);
+    CHECK(vm.value("$\\case\\choice")==4 && vm.persist(values));
+    CHECK(reload.activate(vm,build));
+    CHECK(build.shaders.size()==1 && build.shaders.front().filename()=="sample.hlsl");
+    CHECK(vm.value("$\\case\\choice")==4 && draw()==30);
+    CHECK(vm.value("$\\case\\fallback")==9);
+    CHECK(wait(mods)==Status::Idle);
+    CHECK(reload.poll(mods,true)==Status::Working && wait(mods)==Status::Ready);
+    std::ofstream(root/"d3dx_user.ini")<<"[Constants]\n$\\case\\fallback=11\n";
+    CHECK(reload.activate(vm,build) && vm.value("$\\case\\fallback")==11);
+    CHECK(wait(mods)==Status::Idle);
+
+    // A failed scan and a failed save both leave the live VM untouched.
+    auto missing=root/"missing";
+    CHECK(reload.poll(missing,true)==Status::Working);
+    CHECK(wait(missing)==Status::Failed && !reload.activate(vm,build));
+    CHECK(draw()==30);
+    write(40);
+    CHECK(reload.poll(mods,true)==Status::Working);
+    CHECK(wait(mods)==Status::Ready && !vm.persist(missing/"no.ini"));
+    reload.discard();
+    CHECK(!reload.activate(vm,build) && draw()==30);
+    CHECK(reload.poll(mods,true)==Status::Working);
+    reload.close();
+    CHECK(!reload.active() && draw()==30);
+    // Shutdown also wakes a worker waiting for the frame boundary.
+    CHECK(reload.poll(mods,true)==Status::Working && wait(mods)==Status::Ready);
+    reload.close();
+    CHECK(!reload.active() && draw()==30);
+}

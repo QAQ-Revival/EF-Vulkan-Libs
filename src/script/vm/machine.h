@@ -92,7 +92,14 @@ struct Machine {
     std::array<float,1024> savedParams;
     bool paramsSaved{};
 
-    void initialize(const fs::path &root);
+    struct LegacyValues {
+        std::vector<std::pair<Id,float>> values;
+        fs::file_time_type modified{};
+        std::uintmax_t size{};
+        bool current(const fs::path &file) const;
+    };
+    std::optional<LegacyValues> preload_legacy(const fs::path &root) const;
+    void initialize(const fs::path &root,const LegacyValues *legacy=nullptr);
     bool omit_unavailable_texture();
     void remember_value(Id id);
     void finish_draw(bool failed);

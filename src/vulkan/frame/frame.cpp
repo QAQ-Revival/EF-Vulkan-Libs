@@ -134,34 +134,7 @@ static void present_scripts() {
         const bool control=focused && pressed(VK_CONTROL);
         rt->hunting.advance(rt->frame-1,rt->log,focused,control && pressed(VK_F8),control && pressed(VK_F9));
     }
-    if (reload && !rt->reloadKey && !rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
-        rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
-    } else if (reload && !rt->reloadKey) {
-        rt->kernels.reload();
-        rt->graphicsSources.clear();
-        for (auto &[_,pipeline]:rt->pipelines) {
-            pipeline.custom.clear();
-            pipeline.shaderMatches.reset();
-        }
-        rt->reloadUI.store(true);
-        rt->scripts.load(rt->base/"Mods");
-        rt->kernels.prewarm(rt->scripts.compute_files());
-        rt->activity.configure(rt->scripts);
-        rt->uiProbe.configure(rt->base,rt->log);
-        rt->hunting.configure(rt->base,rt->log);
-        // Every buffer already recorded remains pinned to its own command buffer.
-        rt->uploads.clear();
-        rt->meshes={};
-        auto &stats=rt->scripts.stats();
-        uid::configure(rt->base,rt->log);
-        if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
-            <<" unrecognised="<<stats.uidConflicts<<'\n';
-        rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
-               <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
-        if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (depth copy unavailable)\n";
-        if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
-    }
-    rt->reloadKey=reload;
+    reload_scripts(reload);
     const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
     if (menuEdge) {
