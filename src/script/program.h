@@ -25,7 +25,7 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade
+    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent
 };
 struct Instruction {
     Op op;
@@ -155,6 +155,7 @@ struct Program {
     std::vector<ShaderPredicate> predicates;
     std::vector<NativeMenu> menus;
     std::vector<MaterialRule> materials;
+    struct { Id mask{},alpha{},channel{},invert{},kind{}; } translucency;
 
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));

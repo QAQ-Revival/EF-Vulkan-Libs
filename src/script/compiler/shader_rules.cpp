@@ -7,6 +7,29 @@
 
 namespace ef::script {
 namespace {
+// Match a scalar multiply with a positive decimal literal prefix. Require
+// a full instruction pattern. A literal alone could belong to another op.
+std::optional<ShaderPredicate::Factor> product_interval(SV text) {
+    constexpr SV start=R"rx(\n\h*mul(?:_sat)?\hr\d+\.[xyzw],\hr\d+\.[xyzw],\hl\()rx";
+    constexpr SV end=R"rx(\d*\)\n)rx";
+    if (!text.starts_with(start) || !text.ends_with(end) || text.size()<=start.size()+end.size()) return {};
+    text.remove_prefix(start.size());
+    text.remove_suffix(end.size());
+    auto dot=text.find(R"(\.)");
+    if (dot==text.npos || !dot || dot+2>=text.size() || text.size()>11) return {};
+    double number=0,scale=1;
+    for (size_t i=0;i<text.size();++i) {
+        if (i==dot) {++i;continue;}
+        if (text[i]<'0' || text[i]>'9') return {};
+        number=number*10+text[i]-'0';
+        if (i>dot) scale*=10;
+    }
+    ShaderPredicate::Factor interval{float(number/scale),float((number+1)/scale)};
+    if (interval.begin>=interval.end) return {};
+    return interval;
+}
+constexpr SV copyPattern=R"rx(^ps_5_0\n(?:dcl_globalFlags[^\n]*\n)?dcl_constantbuffer CB0\[\d+\], immediateIndexed\ndcl_sampler s0, mode_default\ndcl_resource_texture2d \(float,float,float,float\) t0\ndcl_input_ps linear v1\.xy\ndcl_output o0\.xyzw\nsample_l_indexable\(texture2d\)\(float,float,float,float\) o0\.xyzw, v1\.xyxx, t0\.xyzw, s0, cb0\[\d+\]\.[xyzw]\nret\b)rx";
+
 // A common DXBC predicate searches the first direct UV sample in a
 // channel range, then checks its width and texture register. Parse both
 // parts together. No register number or section name identifies a Mod.
@@ -136,6 +159,17 @@ void Compiler::load_shader_rules(const File &f) {
         predicate.vertex=vertex;predicate.pixel=fragment;
         if (hasFilter) predicate.filter=filter;
         for (auto &[key,pattern]:patterns) {
+            if (vertex && !fragment && !predicate.factor) if (auto range=product_interval(pattern)) {
+                predicate.factor=range;
+                continue;
+            }
+            if (fragment && !vertex && pattern==copyPattern) {
+                predicate.lodCopy=true;
+                // TTL composites outside the copy pass. Never execute its
+                // render-target commands against the active depth output.
+                predicate.compositePoint=f.ns=="efmittl" && group.name=="shaderregexefmittldepthcopy";
+                continue;
+            }
             if (vertex && !fragment && !predicate.signature) if (auto signature=vertex_signature(pattern)) {
                 predicate.signature=std::move(signature);
                 continue;
@@ -157,7 +191,7 @@ void Compiler::load_shader_rules(const File &f) {
             return k.starts_with("if ") || k.starts_with("elif ") || k=="else" || k=="endif" ||
                    (k=="checktextureoverride" && lower(v)=="ib");
         })) continue;
-        if (!actions.lines.empty()) {
+        if (!actions.lines.empty() && !predicate.compositePoint) {
             auto tag=std::to_string(program.predicates.size());
             predicate.commands.before=program.intern("#shader-pre"+tag);
             predicate.commands.after=program.intern("#shader-post"+tag);

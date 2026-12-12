@@ -14,13 +14,13 @@ bool contains(const Section &section,std::initializer_list<SV> sequence) {
 }
 
 // TTL normally spends one frame waiting for its depth-copy callback before
-// choosing its own opaque path. An unsupported callback cannot arrive here.
+// choosing its own opaque path. The copy may occur in a different recording.
 // Seed only its nonpersistent default. Leave draw/alpha checks, bindings,
 // cleanup and all later frame resets under the script's control.
 void Compiler::init_translucency(const File &file) {
     if (file.native || file.ns!="efmittl") return;
     for (const auto &rule:program.predicates)
-        if (rule.name=="shaderregexefmittldepthcopy") return;
+        if (rule.name=="shaderregexefmittldepthcopy" && !rule.compositePoint) return;
     auto has=[&](SV name,std::initializer_list<SV> sequence) {
         return std::any_of(file.sections.begin(),file.sections.end(),[&](const auto &s) {
             return s.name==name && contains(s,sequence);
@@ -36,5 +36,12 @@ void Compiler::init_translucency(const File &file) {
     compile(id,{"constants",{"$fallback=1"}},file.dir);
     program.constants.push_back(id);
     program.stats.opaqueTranslucency=true;
+    // Tag the existing indexed command only. Alpha zero, absent masks and
+    // wrapper cleanup continue to use the original script's control flow.
+    auto &draw=program.lists.at(resolve("commandlistdrawopaque")).code;
+    if (draw.empty() || draw.front().op!=Op::Draw) return;
+    draw.front().op=Op::Translucent;
+    program.translucency={resolve("resourcemask"),resolve("$alpha"),resolve("$mask_channel"),
+                          resolve("$mask_invert"),resolve("$vs_kind")};
 }
 } // namespace ef::script

@@ -154,6 +154,7 @@ static void present_scripts() {
 }
 
 void end_frame(char boundary) {
+    rt->watchDepthCopy.store(false,std::memory_order_relaxed);
     const auto now=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     const auto last=rt->frameTimes.last;

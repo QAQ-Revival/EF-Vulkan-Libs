@@ -1,4 +1,6 @@
 #include "shader.h"
+#include "predicates.h"
+#include <bit>
 #include <spirv_reflect.h>
 #include <algorithm>
 
@@ -117,6 +119,7 @@ Interface reflect(std::span<const u32> words) {
     std::unordered_map<u32,u32> source;
     std::vector<u32> samples;
     Accesses access;
+    u32 scalarFloat=0;
     for (size_t pos=5;pos<words.size();) {
         auto n=words[pos]>>16;
         if (!n || n>words.size()-pos) break;
@@ -126,6 +129,16 @@ Interface reflect(std::span<const u32> words) {
         // back to its descriptor variable. Shader declarations alone
         // include resources never used by the current game pass.
         const u32 op=words[pos]&65535;
+        if (out.stage==VK_SHADER_STAGE_VERTEX_BIT) {
+            if (op==SpvOpTypeFloat && n==3 && words[pos+2]==32) scalarFloat=words[pos+1];
+            if (op==SpvOpFMul && n==5 && words[pos+1]==scalarFloat) {
+                auto left=access.constants.find(words[pos+3]),right=access.constants.find(words[pos+4]);
+                if ((left==access.constants.end())!=(right==access.constants.end())) {
+                    auto factor=(left==access.constants.end()?right:left)->second;
+                    out.scalarProducts.push_back(std::bit_cast<float>(factor));
+                }
+            }
+        }
         if ((op==SpvOpDecorate && n>=4 && words[pos+2]==SpvDecorationBuiltIn && words[pos+3]==SpvBuiltInDrawIndex) ||
             (op==SpvOpMemberDecorate && n>=5 && words[pos+3]==SpvDecorationBuiltIn && words[pos+4]==SpvBuiltInDrawIndex))
             out.drawIndex=true;
@@ -198,6 +211,8 @@ Interface reflect(std::span<const u32> words) {
         out.replayable=deterministic && writable==1;
     }
     spvReflectDestroyShaderModule(&module);
+    if (out.stage==VK_SHADER_STAGE_FRAGMENT_BIT && out.outputs==1 && out.t.size()==1)
+        out.lodCopy=direct_lod_copy(words,out);
     return out;
 }
 } // namespace ef

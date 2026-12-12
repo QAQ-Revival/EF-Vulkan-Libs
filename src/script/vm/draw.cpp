@@ -116,6 +116,15 @@ void Machine::emit(const Instruction &cmd) {
     if (instances && d.count) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         capture(packet);
+        if (cmd.op==Op::Translucent && (input->outputs&1) && !(input->outputs&4)) {
+            const auto &fields=program.translucency;
+            auto mask=view(fields.mask);
+            const float alpha=read(fields.alpha),channel=read(fields.channel);
+            if (alpha>0 && std::isfinite(alpha) && std::isfinite(channel) && (alpha<1 || mask.data)) {
+                packet.opacity=std::make_shared<Opacity>(Opacity{mask.record(),alpha,
+                    unsigned(std::clamp(channel,0.f,3.f)),read(fields.invert)!=0,read(fields.kind)==1});
+            }
+        }
     }
 }
 

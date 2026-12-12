@@ -7,9 +7,11 @@ struct TextureSample {
     u32 slot{},channels{};
 };
 std::vector<TextureSample> direct_samples(std::span<const u32> words,const Interface &ps);
+bool direct_lod_copy(std::span<const u32> words,const Interface &ps);
 struct ShaderMatches {
     std::optional<float> vertex,pixel;
     std::vector<ShaderCommands> commands;
+    bool compositePoint{};
 };
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
                                  std::span<const TextureSample> samples={});

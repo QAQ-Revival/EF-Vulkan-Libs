@@ -13,7 +13,9 @@ VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const
         std::unique_lock lock(rt->guard);
         auto &entry=rt->desc.images[*image];
         entry={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
-        entry.sampledUpload=info->arrayLayers==1 && info->samples==VK_SAMPLE_COUNT_1_BIT &&
+        entry.layers=info->arrayLayers;
+        entry.singleSample=info->samples==VK_SAMPLE_COUNT_1_BIT;
+        entry.sampledUpload=info->arrayLayers==1 && entry.singleSample &&
             (info->usage&VK_IMAGE_USAGE_SAMPLED_BIT) && !(info->usage&(VK_IMAGE_USAGE_STORAGE_BIT |
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
     }

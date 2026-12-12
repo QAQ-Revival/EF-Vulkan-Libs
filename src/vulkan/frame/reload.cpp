@@ -46,7 +46,7 @@ void reload_scripts(bool pressed) {
         <<" unrecognised="<<stats.uidConflicts<<'\n';
     rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
            <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
-    if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (depth copy unavailable)\n";
+    if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
     const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     rt->log<<"F10 ms background="<<build.backgroundMs<<" switch="<<elapsed<<std::endl;

@@ -29,6 +29,9 @@ struct ShaderPredicate {
     std::vector<std::string> patterns;
     std::vector<SampleCondition> samples;
     std::optional<VertexSignature> signature;
+    struct Factor {float begin,end;};
+    std::optional<Factor> factor;
+    bool lodCopy{},compositePoint{};
     ShaderCommands commands;
 };
 } // namespace ef

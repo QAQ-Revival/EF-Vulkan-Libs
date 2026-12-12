@@ -36,6 +36,12 @@ struct GraphicsPass {
     std::vector<std::pair<std::string,std::string>> states;
     bool redirected{},unsupported{};
 };
+struct Opacity {
+    View mask;
+    float alpha{};
+    unsigned channel{};
+    bool invert{},lit{};
+};
 struct Packet {
     DrawSlots slots;
     Draw draw;
@@ -45,6 +51,7 @@ struct Packet {
     std::shared_ptr<const GraphicsPass> graphics;
     View cutout,rainSample;
     bool namedMaterial{},noFade{};
+    std::shared_ptr<const Opacity> opacity;
 };
 struct Output {
     std::vector<Packet> draws;

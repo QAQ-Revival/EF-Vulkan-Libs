@@ -34,6 +34,8 @@ struct Interface {
     std::array<VkFormat,16> inputFormat{},outputFormat{};
     bool complexIO{};
     bool instanceIndex{},position{};
+    bool lodCopy{};
+    std::vector<float> scalarProducts;
 };
 bool include_file(const std::filesystem::path &path,std::string &out,unsigned nesting=0);
 Interface reflect(std::span<const u32> words);

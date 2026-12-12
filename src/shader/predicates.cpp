@@ -77,6 +77,9 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
             if (rule.signature && !matches(shader,*rule.signature)) continue;
+            if (rule.lodCopy && !shader.lodCopy) continue;
+            if (rule.factor && std::none_of(shader.scalarProducts.begin(),shader.scalarProducts.end(),
+                [&](float c){return c>=rule.factor->begin && c<rule.factor->end;})) continue;
             if (!std::all_of(rule.samples.begin(),rule.samples.end(),[&](const SampleCondition &condition) {
                 for (auto sample:samples) {
                     if (sample.slot>=24) continue;
@@ -92,6 +95,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
                 return apply_pattern(evidence,pattern,{});
             })) continue;
             if (rule.filter && !filter) filter=rule.filter;
+            if (rule.compositePoint) {result.compositePoint=true;continue;}
             if (rule.commands.before || rule.commands.after) result.commands.push_back(rule.commands);
         }
     }

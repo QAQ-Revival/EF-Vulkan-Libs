@@ -139,7 +139,7 @@ void Machine::run(Id id,unsigned depth) {
         case Op::ImportSkeleton: import_skeleton(i.a);break;
         case Op::Shape: apply_shape(i.a);break;
         case Op::Proportions: apply_proportions(i.a);break;
-        case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
+        case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
             emit(i);break;
         case Op::Dispatch: dispatch_shader(list->second,i.a);break;
         case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth);break;

@@ -97,10 +97,16 @@ bool Hunting::consider(const CommandState &s,const DrawEvent &e) {
 }
 
 void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start) {
-    if (active.load() && count && instances && rt->hunting.nonindexed()) {
+    if (active.load() && count && instances) {
+        const bool watch=count==3 && instances==1 && !first && !start && rt->watchDepthCopy.load(std::memory_order_relaxed);
+        const bool hunt=rt->hunting.nonindexed();
+        if (!watch && !hunt) {next(cmd,count,instances,first,start);return;}
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);
-        if (state!=rt->commands.end() && rt->hunting.consider(state->second,{count,instances,first,start})) return;
+        if (state!=rt->commands.end()) {
+            if (hunt && rt->hunting.consider(state->second,{count,instances,first,start})) return;
+            if (watch) observe_depth_copy(state->second);
+        }
     }
     next(cmd,count,instances,first,start);
 }

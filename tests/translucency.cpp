@@ -39,6 +39,10 @@ endif
 global $fallback=0
 global $count=27
 global $first=12
+global $alpha=0.5
+global $mask_channel=3
+global $mask_invert=1
+global $vs_kind=1
 global $forward_seen=1
 global $lit_seen=1
 global $copy_after_lit=0
@@ -96,11 +100,14 @@ drawindexed = $count, $first, 0
     bad=vs;bad.outputFormat[2]=VK_FORMAT_R32_SFLOAT;CHECK(rejects(bad));
     bad=vs;bad.outputFormat[1]=VK_FORMAT_R32G32_SFLOAT;CHECK(rejects(bad));
     Input input{0x11112222,96};
+    input.outputs=3;input.depth=true;
     input.shaderCommands=matched.commands;
     for (int i=0;i<2;++i) {
         auto out=vm.execute(input);
         CHECK(out.skip && !out.failed && out.draws.size()==1);
         CHECK(out.draws[0].draw.count==27 && out.draws[0].draw.first==12);
+        auto opacity=out.draws[0].opacity;
+        CHECK(opacity && opacity->lit && opacity->alpha==.5f && opacity->channel==3 && opacity->invert);
         vm.present();
     }
     input.start=1;

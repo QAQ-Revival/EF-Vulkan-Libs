@@ -90,6 +90,8 @@ struct DescriptorState {
             std::weak_ptr<const ef::Bytes> retained;
         };
         bool sampledUpload{};
+        bool singleSample{};
+        u32 layers{};
         uint64_t revision{};
         std::vector<Level> uploads;
     };

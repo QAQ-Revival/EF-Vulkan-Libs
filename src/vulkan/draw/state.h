@@ -2,6 +2,7 @@
 #include "vulkan/resources/descriptors.h"
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
+#include "vulkan/ttl/sequence.h"
 #include "shader/predicates.h"
 
 namespace ef {struct GraphicsPass;}
@@ -17,6 +18,7 @@ struct CommandState {
     std::unique_ptr<IndexCommands> indices;
     uint64_t lastScript{};
     ef::SampledDepth depth;
+    ef::ttl::Sequence transparency;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
     std::shared_ptr<Framebuffer> framebuffer;

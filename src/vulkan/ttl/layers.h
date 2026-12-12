@@ -1,0 +1,52 @@
+#pragma once
+#include "capture.h"
+#include <array>
+
+namespace ef::ttl {
+struct LayerBudget;
+
+// A recording that references any of these views keeps a shared_ptr<LayerFrame>
+// until it can no longer be submitted or executed. Record on one graphics queue.
+class LayerFrame {
+    friend class LayerPool;
+    std::shared_ptr<LayerBudget> budget;
+    std::array<std::unique_ptr<Layer>,maxPairs> slots;
+    std::array<Pair,maxPairs> views{};
+    std::uint64_t frame{};
+    VkExtent2D size{};
+    VkDeviceSize bytes{};
+    std::uint32_t count{},used{};
+    bool retired{};
+    LayerFrame(std::shared_ptr<LayerBudget> owner,std::uint64_t id,VkExtent2D extent);
+public:
+    ~LayerFrame();
+    // Total captures in this batch, not additional layers. Reserve the whole
+    // batch before suppressing its opaque draws when the total is known.
+    VkResult reserve(std::uint32_t calls);
+    const Layer *compatible() const {return slots[0].get();}
+    VkResult record(const Capture &capture,VkCommandBuffer cmd,VkDescriptorPool pool,
+                    const CaptureDraw &draw);
+    std::span<const Pair> samples() const {return {views.data(),used};}
+    std::uint32_t allocated() const {return count;}
+    VkDeviceSize allocatedBytes() const {return bytes;}
+    void consumed() {used=0;} // Only after successful composition or explicit abandonment.
+};
+
+class LayerPool {
+    std::shared_ptr<LayerBudget> budget;
+    std::shared_ptr<LayerFrame> current;
+public:
+    LayerPool(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceMemoryProperties &memory,
+              VkDeviceSize maxBytes,std::uint32_t layerLimit=maxPairs);
+    ~LayerPool();
+    LayerPool(const LayerPool &)=delete;
+    LayerPool &operator=(const LayerPool &)=delete;
+    std::shared_ptr<LayerFrame> begin(std::uint64_t frame,VkExtent2D extent);
+    void release();
+    VkDeviceSize residentBytes() const;
+    // Replace only on a fresh driver budget sample. Successful allocations
+    // spend this allowance until refreshed, even if a retired slot is freed.
+    void setHeadroom(VkDeviceSize available);
+    static VkDeviceSize nominalBytes(VkExtent2D extent,std::uint32_t calls);
+};
+}
