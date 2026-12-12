@@ -18,6 +18,7 @@ std::wstring key(fs::path path) {
 using NativeFiles=std::map<std::wstring,fs::path>;
 struct Manifest {
     std::vector<fs::path> scripts;
+    bool glow{};
     string read(const fs::path &path,const NativeFiles &available) {
         std::ifstream in(path);
         bool version=false,requiresTextures=false;
@@ -28,8 +29,13 @@ struct Manifest {
             if (line.empty()) continue;
             const auto [field,value]=pair_of(line);
             if (field=="version" && !version && value=="1") version=true;
-            else if (field=="requires" && !requiresTextures && lower(value)=="base-textures") requiresTextures=true;
-            else if (field=="entry") {
+            else if (field=="requires" && !requiresTextures) {
+                for (const auto &feature:split(lower(value))) {
+                    if (feature=="base-textures" && !requiresTextures) requiresTextures=true;
+                    else if (feature=="glow" && !glow) glow=true;
+                    else return "unsupported capability "+feature;
+                }
+            } else if (field=="entry") {
                 auto logical=asset(path.parent_path(),path.parent_path(),value);
                 if (lower(utf(logical.extension()))!=".ini") return "invalid entry";
                 auto id=key(logical.replace_extension(".efvk"));
@@ -87,7 +93,7 @@ Entries scan_entries(const fs::path &directory,bool native) {
                 parent=parent.parent_path();
             }
         }
-        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts);
+        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts,package.glow);
         if (!reason.empty()) {
             result.warnings.push_back(utf(path.lexically_relative(directory))+": "+reason);
             continue;

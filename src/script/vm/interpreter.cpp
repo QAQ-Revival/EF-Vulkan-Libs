@@ -100,24 +100,9 @@ void Machine::run(Id id,unsigned depth) {
             break;
         }
         case Op::Bind: bind(program.transfers[i.a]);break;
-        case Op::MaterialTexture: {
-            if (!input) throw Fault{"material outside a draw"};
-            if (!native) native.emplace();
-            auto texture=source({i.b,i.c});
-            if (texture.data && !texture.data->image) throw Fault{"expected a 2D texture"};
-            native->pending[i.a]=std::move(texture);
-            break;
-        }
-        case Op::ApplyTextures:
-            if (!input) throw Fault{"material outside a draw"};
-            if (!native) native.emplace();
-            native->active=std::exchange(native->pending,{});
-            native->applied=true;
-            break;
-        case Op::ClearMaterial:
-            if (!input) throw Fault{"material outside a draw"};
-            native.emplace().applied=true;
-            break;
+        case Op::MaterialTexture: case Op::ApplyTextures: case Op::ClearMaterial:
+        case Op::GlowTexture: case Op::GlowParameter: case Op::ApplyEffects:
+            set_material(i);break;
         case Op::Store: {
             auto &src=view(i.b);
             auto data=src.read();

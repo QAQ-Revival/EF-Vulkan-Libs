@@ -117,6 +117,13 @@ int wmain(int argc,wchar_t **argv) {
     extra.steps.push_back({R"(^%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input$)",""});
     extra.steps.push_back({"^@zz_globals$",R"(${flag} = OpConstant %zz_int 1\n@zz_globals)"});
     auto layout=ef::reflect(fragment);
+    auto glow=ef::glow_fragment(fragment,2,error);
+    if (glow.words.empty() || !glow.glow || glow.mask) {
+        std::cerr<<"Native glow variant: "<<error<<"\n";return 17;
+    }
+    auto material=ef::reflect(glow.words);
+    if (material.outputs!=layout.outputs || material.cb.size()!=1 || material.cb[0].size!=16 ||
+        material.cb[0].set!=2 || material.t.size()!=1 || material.t[0].set!=2) return 18;
     auto textureProgram=ef::compile_hlsl(R"(
         Texture2D<float4> diffuse : register(t0);
         Texture2D<float4> lightmap : register(t1);

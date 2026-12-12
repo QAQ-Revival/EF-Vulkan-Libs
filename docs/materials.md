@@ -1,6 +1,6 @@
 # Native material entries
 
-Version 1 supports diffuse, light and normal textures. The runtime reads `ef-vulkan.mod` in an enabled Mod directory. Keep the existing scripts beside their native counterparts when distributing a Mod for multiple backends.
+Version 1 supports diffuse, light and normal textures with optional emission. The runtime reads `ef-vulkan.mod` in an enabled Mod directory. Keep the existing scripts beside their native counterparts when distributing a Mod for multiple backends.
 
 ```ini
 version = 1
@@ -34,8 +34,33 @@ All three fields accept a resource, pool element, game pixel texture or `null`. 
 
 Applying textures replaces the previous selection and empties the pending fields. The second draw above uses just the trim override. An emitted draw keeps its own resource versions. Clearing the material discards pending and active overrides. The caller's next indexed draw starts empty, including after a script failure.
 
+## Emission
+
+Declare `requires = base-textures, glow` for a package that uses emission. Each value accepts a script expression. The following example completes a hue cycle in six seconds and reads the strength from a menu variable.
+
+```ini
+material.glow = ResourceEmissive
+material.hue = time * 60
+material.intensity = $strength
+material = effects
+drawindexed = 300, 0, 0
+material = effects
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `glow` | `null` | Colour texture with coverage in alpha |
+| `hue` | 0 | Rotation in degrees |
+| `saturation`, `value` | 0 | Additive HSV offsets in percentage points |
+| `mix` | 1 | Fraction of the three HSV offsets to apply, clamped to 0–1 |
+| `intensity` | 1 | Linear emission multiplier |
+
+`material = effects` snapshots the pending map and parameters, then resets them to their defaults. Applying again with no pending map turns emission off. Base textures remain active. A captured packet uses a dedicated SPIR-V variant with a 16-byte parameter block. Legacy draws can still select their own ShaderRegex pipeline in the same scene.
+
+The main two-target pass needs a two- or four-component floating-point UV at location zero and a four-component colour output at location zero. The variant reads the first mip at repeating UVs. On covered pixels it writes the adjusted RGB multiplied by coverage and intensity, preserving game alpha and other outputs. Zero coverage preserves the original pixel. Unsupported shaders keep their original shading. Restart the game when first enabling glow so existing pipelines can acquire the variant.
+
 ## Checking a package
 
 Run `ef_audit.exe <Mods> --material-probe` on a trusted fixture built with GPU tests enabled. The probe runs compute shaders and counts texture bindings in emitted packets using synthetic main-pass slots. Compare the same fixture with and without its manifest. The probe cannot verify the game's slot assignment or final pixels.
 
-This first capability covers base textures only. Keep packages that need other effects on their complete legacy entry until those capabilities are available.
+Rain and cutout maps still require separate support. Keep packages that need those effects on their complete legacy entry until the native equivalents are available.

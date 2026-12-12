@@ -30,7 +30,7 @@ static File read_file(const fs::path &path, const fs::path &base) {
 
 // Compile into a temporary symbol table before replacing any legacy
 // entry. This pass never runs constants, shaders or file-backed resources.
-string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &paths) {
+string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &paths,bool glow) {
     Program candidate;
     Compiler check(candidate);
     check.root=base;
@@ -39,6 +39,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             auto file=read_file(path,base);
             if (file.sections.empty()) return "empty "+utf(path.filename());
             check.load_file(file);
+            if (candidate.stats.nativeGlow && !glow) return "missing glow capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }

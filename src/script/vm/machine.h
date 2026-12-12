@@ -15,6 +15,10 @@ struct Machine {
     const MaterialRule *material{};
     struct NativeMaterial {
         std::array<View,3> pending,active;
+        View glow;
+        std::array<float,5> parameters{0,0,0,1,1};
+        std::shared_ptr<const Glow> effects;
+        void apply_effects();
         bool applied{};
         bool bind(const Input &input,DrawSlots *slots) const;
     };
@@ -57,6 +61,7 @@ struct Machine {
     }
     Output execute(const Input &draw);
     void run(Id id, unsigned depth=0);
+    void set_material(const Instruction &instruction);
     void bind(const Transfer &transfer);
     void dispatch_shader(const List &list,Id arguments);
     void present_frame(const Frame &f);

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "efmi/rules.h"
 #include "vulkan/runtime.h"
+#include "glow_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -212,6 +213,8 @@ OpKill\n
 ${end} = OpLabel\n
 @zz_entry
 )";
+    GlowFixture glow;
+    glow.write(ef::crc32c(indices+9,6));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -382,7 +385,7 @@ ${end} = OpLabel\n
     VkAttachmentDescription attachments[2]{};
     VkAttachmentReference refs[2]{};
     imageInfo.extent={32,32,1};
-    imageInfo.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    imageInfo.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     for (u32 i=0;i<2;++i) {
         VK(vkCreateImage(d,&imageInfo,nullptr,&targets[i]));
         vkGetImageMemoryRequirements(d,targets[i],&requirements);
@@ -397,7 +400,7 @@ ${end} = OpLabel\n
         attachments[i].format=imageInfo.format;
         attachments[i].samples=VK_SAMPLE_COUNT_1_BIT;
         attachments[i].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         attachments[i].finalLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
     VkSubpassDescription subpass{};
@@ -542,13 +545,17 @@ ${end} = OpLabel\n
         CmdDrawIndexed(cmd,3,1,0,0,i-(queries-2)+1);
         vkCmdEndQuery(cmd,qp,i);
     }
+    CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    CmdDrawIndexed(cmd,3,1,9,0,3);
     vkCmdEndRenderPass(cmd);
+    CHECK(glow.record(d,mem,cmd,targets[0]));
     VK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     submit.signalSemaphoreCount=0;
     submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&ready;submit.pWaitDstStageMask=&wait;
     VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
+    CHECK(glow.check(d));
     vkDestroySemaphore(d,ready,nullptr);
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));

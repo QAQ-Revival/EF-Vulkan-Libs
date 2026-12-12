@@ -62,20 +62,10 @@ void Machine::finish_draw(bool failed) {
     input=nullptr;out=nullptr;
 }
 
-bool Machine::NativeMaterial::bind(const Input &input,DrawSlots *slots) const {
-    bool changed=false;
-    for (size_t i=0;i<active.size();++i) {
-        const auto dst=input.materials[i];
-        if (!active[i].data || dst<0 || size_t(dst)>=input.pixelViews || dst>=128) continue;
-        if (slots) slots->bind(DrawSlots::PixelViews,dst,active[i]);
-        changed=true;
-    }
-    return changed;
-}
-
 void Machine::capture(Packet &packet) {
     if (native && native->applied) {
         native->bind(*input,&packet.slots);
+        if (input->outputs==3) packet.glow=native->effects;
         return;
     }
     if (!program.patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))

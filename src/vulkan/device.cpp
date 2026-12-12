@@ -91,8 +91,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->mapped.clear();
         rt->commands.clear();
         rt->pools.clear();
-        for(auto &[_,p]:rt->pipelines)
-            for (auto extra:{p.wide,p.fx,p.wideFx}) if (extra) api.DestroyPipeline(d,extra,nullptr);
+        for(auto &[_,p]:rt->pipelines) p.release_variants(d);
         for(auto &[_,shader]:rt->desc.fragments)
             for (auto &[_,module]:shader.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
         rt->pipelines.clear();

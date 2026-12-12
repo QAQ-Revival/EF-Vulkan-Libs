@@ -23,11 +23,16 @@ struct Input {
     int targetWidth{},targetHeight{};
     std::function<View(std::string_view)> resolve;
 };
+struct Glow {
+    View texture;
+    std::array<float,4> shift{0,0,0,1};
+};
 struct Packet {
     DrawSlots slots;
     Draw draw;
     u32 instances{}, start{};
     std::shared_ptr<std::array<float,1024>> params;
+    std::shared_ptr<const Glow> glow;
 };
 struct Output {
     std::vector<Packet> draws;
@@ -38,6 +43,7 @@ struct Output {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{};
+    bool nativeGlow{};
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
 struct Frame {

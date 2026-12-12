@@ -122,24 +122,29 @@ int wmain(int argc, wchar_t **argv) {
         for (unsigned pass=0;pass<4;++pass) {
             size_t errors=0, changed=0, emitted=0, skips=0;
             std::array<size_t,3> maps{};
+            size_t nativeGlow=0,legacyGlow=0;
             for(auto &[hash,selectors]:p.pending) for(auto &t:selectors) {
                 input.hash=hash; input.count=t.count; input.first=t.first.value_or(0);
                 auto plan=vm.execute(input);
                 errors+=plan.failed;
                 skips+=plan.skip && plan.draws.empty();
                 emitted+=plan.draws.size();
-                if (mode==L"--material-probe") for (const auto &packet:plan.draws)
+                if (mode==L"--material-probe") for (const auto &packet:plan.draws) {
+                    nativeGlow+=bool(packet.glow);
+                    legacyGlow+=packet.params && packet.slots.get(ef::DrawSlots::PixelViews,60).data;
                     for (size_t j=0;j<maps.size();++j) {
                         const auto &view=packet.slots.get(ef::DrawSlots::PixelViews,input.materials[j]);
                         maps[j]+=view.data && view.data->image;
                     }
+                }
                 changed+=std::any_of(plan.draws.begin(),plan.draws.end(),[](auto &d){return d.slots.ib.data && !d.slots.ib.data->file.empty();});
             }
             vm.present();
             std::cout << "Simulated pass " << pass << ": " << emitted << " draws, " << changed << " custom IB plans, "
                       << skips << " skips, " << errors << " failed\n";
             if (mode==L"--material-probe") std::cout<<"Packet textures diffuse="<<maps[0]
-                <<" lightmap="<<maps[1]<<" normal="<<maps[2]<<"\n";
+                <<" lightmap="<<maps[1]<<" normal="<<maps[2]<<" nativeGlow="<<nativeGlow
+                <<" legacyGlow="<<legacyGlow<<"\n";
         }
     }
     auto &s=vm.stats();

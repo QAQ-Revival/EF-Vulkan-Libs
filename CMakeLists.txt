@@ -53,6 +53,7 @@ add_library(efrules STATIC
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
+  src/script/compiler/material.cpp
   src/script/compiler/parser.cpp
   src/script/compiler/sections.cpp
   src/script/compiler/shader_rules.cpp
@@ -62,6 +63,7 @@ add_library(efrules STATIC
   src/script/vm/evaluate.cpp
   src/script/vm/interpreter.cpp
   src/script/vm/machine.h
+  src/script/vm/material.cpp
   src/script/vm/overlay.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
@@ -71,6 +73,8 @@ target_link_libraries(efrules PRIVATE windowscodecs ole32)
 target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
+  src/shader/fragment.cpp src/shader/fragment.h
+  src/shader/glow.cpp
   src/shader/hlsl.cpp
   src/shader/patch.cpp src/shader/patch.h
   src/shader/reflection.cpp
@@ -181,7 +185,7 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE efruntime Vulkan::Vulkan)
-  add_executable(gpu_tests tests/gpu.cpp)
+  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD

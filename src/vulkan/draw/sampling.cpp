@@ -43,7 +43,9 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
             }
             row<<",";
         }
-        row<<" fx="<<bool(packet.params)<<"/"<<bool(slots.wideBlend && layout.wide?layout.wideFx:layout.fx);
+        row<<" fx="<<bool(packet.params || packet.glow)<<"/"
+           <<bool(layout.effect(bool(packet.glow),slots.wideBlend && layout.wide));
+        if (packet.glow) row<<" nativeGlow=1";
         const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
         const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
         row<<" extent="<<extent.width<<"x"<<extent.height<<" depth="<<in.depth;

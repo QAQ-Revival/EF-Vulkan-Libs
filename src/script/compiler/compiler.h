@@ -9,7 +9,7 @@ class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
     void load(const fs::path &mods);
-    static string check_native(const fs::path &root,const std::vector<fs::path> &paths);
+    static string check_native(const fs::path &root,const std::vector<fs::path> &paths,bool glow);
 private:
     Program &program;
     fs::path root;
@@ -21,6 +21,7 @@ private:
     Id expression(SV text);
     Address address(string text);
     Id arguments(SV text);
+    Instruction material_command(SV key,string value);
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void load_file(const File &file);
     void load_shader_rules(const File &file);

@@ -99,4 +99,40 @@ material=textures
     vm.load(mods);
     CHECK(vm.stats().nativeEntries==1 && vm.stats().fallbackPacks==1 && vm.interested(0x22,3,0));
     fs::remove(dir/"misc/ef-vulkan.mod");
+    // A script using a newer effect must declare it. Replaying two
+    // materials must preserve the first set of parameters through cleanup.
+    std::ofstream(dir/"misc/face.efvk")<<R"([TextureOverrideLight]
+hash=bb112233
+match_index_count=3
+handling=skip
+material.glow=ResourceColor
+material.hue=first_instance*120
+material.mix=0.5
+material.saturation=-20
+material.value=40
+material.intensity=2
+material=effects
+drawindexed=3,0,0
+material.glow=ResourceColor
+material=effects
+drawindexed=3,3,0
+material=effects
+drawindexed=3,6,0
+[ResourceColor]
+filename=glow.dds
+)";
+    std::ofstream(manifest)<<valid;
+    CHECK(fallback());
+    std::ofstream(manifest)<<"version=1\nrequires=base-textures, glow\nentry=body.ini\nentry=misc/face.ini\n";
+    vm.load(mods);
+    CHECK(vm.stats().nativeGlow && vm.shader_rules().empty());
+    in.hash=0xbb112233;in.outputs=3;in.start=3;
+    auto lit=vm.execute(in);
+    CHECK(!lit.failed && lit.draws.size()==3 && lit.draws[0].glow && lit.draws[1].glow && !lit.draws[2].glow);
+    CHECK((lit.draws[0].glow->shift==std::array<float,4>{.5f,-.1f,.2f,2}));
+    CHECK((lit.draws[1].glow->shift==std::array<float,4>{0,0,0,1}));
+    CHECK(!lit.draws[0].params && lit.draws[0].slots.bindings.empty());
+    in.outputs=31;
+    auto shadow=vm.execute(in);
+    CHECK(shadow.draws.size()==3 && !shadow.draws[0].glow && !shadow.draws[1].glow);
 }

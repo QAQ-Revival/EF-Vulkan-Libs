@@ -56,7 +56,8 @@ struct DescriptorState {
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     struct Fragment {
         std::vector<u32> original;
-        std::map<u32,VkShaderModule> variants;
+        // The same fragment can be used by legacy and native characters.
+        std::map<std::pair<u32,bool>,VkShaderModule> variants;
     };
     std::unordered_map<VkShaderModule,Fragment> fragments;
     struct ImageInfo {

@@ -38,6 +38,15 @@ struct GraphicsPipeline {
     VkPipeline wide{};
     u32 blendOffset=UINT32_MAX;
     VkPipeline fx{},wideFx{};
+    VkPipeline glow{},wideGlow{};
+    VkPipeline effect(bool native,bool widened) const {
+        if (native) return widened?wideGlow:glow;
+        return widened?wideFx:fx;
+    }
+    void release_variants(VkDevice device) const {
+        for (auto handle:{wide,fx,wideFx,glow,wideGlow})
+            if (handle) api.DestroyPipeline(device,handle,nullptr);
+    }
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};
     bool dynamicStride{};
