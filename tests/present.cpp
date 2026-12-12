@@ -1,0 +1,157 @@
+#define VK_USE_PLATFORM_WIN32_KHR
+#include <windows.h>
+#include <vulkan/vulkan.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <vector>
+#include <algorithm>
+
+bool start_runtime(HMODULE,const std::filesystem::path &);
+namespace fs=std::filesystem;
+#define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
+#define VK(x) CHECK((x)==VK_SUCCESS)
+#define API(x) auto x=reinterpret_cast<PFN_vk##x>(get(device,"vk" #x)); CHECK(x)
+using u32=uint32_t;
+int main() {
+    fs::path root="menu-case";
+    fs::create_directories(root/"Mods");
+    std::ofstream(root/"Mods/menu.ini")<<R"([Present]
+run=CustomShaderUI
+[CustomShaderUI]
+vs=ui.hlsl
+ps=ui.hlsl
+x87=0.75
+ps-t100=ResourceIcon
+draw=4,0
+[ResourceIcon]
+filename=icon.dds
+)";
+    std::ofstream(root/"Mods/ui.hlsl")<<R"(
+Texture1D<float4> IniParams : register(t120);
+struct V { float4 pos:SV_Position; float2 uv:TEXCOORD0; };
+#ifdef VERTEX_SHADER
+void main(out V o,uint i:SV_VertexID) {
+    o.uv=float2(i & 1, i >> 1);
+    o.pos=float4(o.uv*2-1,0,1);
+}
+#endif
+#ifdef PIXEL_SHADER
+Texture2D<float4> tex : register(t100);
+void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;}
+#endif
+)";
+    u32 dds[33]{};
+    dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=1;dds[19]=32;dds[22]=32;dds[23]=255;dds[32]=0xff11dd22;
+    std::ofstream(root/"Mods/icon.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
+    HINSTANCE appHandle=GetModuleHandleW(nullptr);
+    HWND window=CreateWindowExW(0,L"STATIC",L"EF Vulkan presentation test",WS_POPUP,0,0,128,128,nullptr,nullptr,appHandle,nullptr);
+    CHECK(window);
+    CHECK(start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion=VK_API_VERSION_1_2;
+    const char *instanceExtensions[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ii.pApplicationInfo=&app;ii.enabledExtensionCount=2;ii.ppEnabledExtensionNames=instanceExtensions;
+    VkInstance instance;
+    VK(vkCreateInstance(&ii,nullptr,&instance));
+    VkWin32SurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+    ci.hinstance=appHandle;ci.hwnd=window;
+    VkSurfaceKHR surface;
+    VK(vkCreateWin32SurfaceKHR(instance,&ci,nullptr,&surface));
+    u32 n=0;
+    VK(vkEnumeratePhysicalDevices(instance,&n,nullptr));
+    std::vector<VkPhysicalDevice> devices(n);
+    VK(vkEnumeratePhysicalDevices(instance,&n,devices.data()));
+    VkPhysicalDevice gpu{};
+    for(auto candidate:devices) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(candidate,&p);
+        if(p.vendorID==0x10de) {gpu=candidate;break;}
+    }
+    CHECK(gpu);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,nullptr);
+    std::vector<VkQueueFamilyProperties> families(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,families.data());
+    u32 family=0;
+    for(;family<n;++family) {
+        VkBool32 supported=VK_FALSE;
+        VK(vkGetPhysicalDeviceSurfaceSupportKHR(gpu,family,surface,&supported));
+        if ((families[family].queueFlags&VK_QUEUE_GRAPHICS_BIT) && supported) break;
+    }
+    CHECK(family<n);
+    VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    float priority=1;
+    queueInfo.queueFamilyIndex=family;queueInfo.queueCount=1;queueInfo.pQueuePriorities=&priority;
+    const char *ext=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    di.pQueueCreateInfos=&queueInfo;di.queueCreateInfoCount=1;di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&ext;
+    VkDevice device;
+    auto create=reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(instance,"vkCreateDevice"));
+    VK(create(gpu,&di,nullptr,&device));
+    auto get=reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
+    API(GetDeviceQueue);API(CreateSwapchainKHR);API(QueuePresentKHR);API(DestroySwapchainKHR);API(DestroyDevice);
+    VkQueue q;
+    GetDeviceQueue(device,family,0,&q);
+    VkSurfaceCapabilitiesKHR caps{};
+    VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,surface,&caps));
+    VK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&n,nullptr));
+    std::vector<VkSurfaceFormatKHR> formats(n);
+    VK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&n,formats.data()));
+    auto format=formats.front();
+    VkSwapchainCreateInfoKHR si{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    si.surface=surface;si.minImageCount=caps.minImageCount;si.imageFormat=format.format;si.imageColorSpace=format.colorSpace;
+    si.imageExtent=caps.currentExtent;si.imageArrayLayers=1;si.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    si.preTransform=caps.currentTransform;si.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    si.presentMode=VK_PRESENT_MODE_FIFO_KHR;si.clipped=VK_TRUE;
+    VkSwapchainKHR swap;
+    VK(CreateSwapchainKHR(device,&si,nullptr,&swap));
+    VK(vkGetSwapchainImagesKHR(device,swap,&n,nullptr));
+    std::vector<VkImage> images(n);
+    VK(vkGetSwapchainImagesKHR(device,swap,&n,images.data()));
+    VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pc.queueFamilyIndex=family;
+    VkCommandPool pool;
+    VK(vkCreateCommandPool(device,&pc,nullptr,&pool));
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandBufferCount=1;ai.commandPool=pool;
+    VkCommandBuffer cmd;
+    VK(vkAllocateCommandBuffers(device,&ai,&cmd));
+    VkSemaphoreCreateInfo createSem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphore acquire{},ready{};
+    VK(vkCreateSemaphore(device,&createSem,nullptr,&acquire)); VK(vkCreateSemaphore(device,&createSem,nullptr,&ready));
+    for(u32 i=0;i<n+3;++i) {
+        u32 index=0;
+        VK(vkAcquireNextImageKHR(device,swap,5000000000ull,acquire,nullptr,&index));
+        VK(vkResetCommandPool(device,pool,0));
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        VK(vkBeginCommandBuffer(cmd,&begin));
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        b.image=images[index];b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+        VK(vkEndCommandBuffer(cmd));
+        VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&acquire;sub.pWaitDstStageMask=&wait;
+        sub.commandBufferCount=1;sub.pCommandBuffers=&cmd;sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&ready;
+        VK(vkQueueSubmit(q,1,&sub,nullptr));
+        VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        pi.swapchainCount=1;pi.pSwapchains=&swap;pi.pImageIndices=&index;
+        pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ready;
+        VK(QueuePresentKHR(q,&pi));
+        VK(vkQueueWaitIdle(q));
+    }
+    std::ifstream log(root/"ef-vulkan.log");
+    std::string lines{std::istreambuf_iterator<char>(log),{}};
+    std::cout<<lines;
+    CHECK(lines.find("Menu submitted")!=std::string::npos);
+    vkDestroySemaphore(device,acquire,nullptr);vkDestroySemaphore(device,ready,nullptr);
+    vkDestroyCommandPool(device,pool,nullptr);
+    DestroySwapchainKHR(device,swap,nullptr);
+    DestroyDevice(device,nullptr);
+    vkDestroySurfaceKHR(instance,surface,nullptr);
+    vkDestroyInstance(instance,nullptr);
+    DestroyWindow(window);
+}

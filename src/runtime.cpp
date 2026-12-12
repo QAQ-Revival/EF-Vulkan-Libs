@@ -127,7 +127,7 @@ struct Runtime {
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
-    bool drew{}, reloadKey{};
+    bool drew=true, reloadKey{}, paintedOnce{};
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -658,6 +658,10 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
                 display.waitSemaphoreCount=1;
                 display.pWaitSemaphores=&done;
                 ++rt->painted;
+                if (!rt->paintedOnce) {
+                    rt->paintedOnce=true;
+                    rt->log<<"Menu submitted"<<std::endl;
+                }
             }
         }
         log_frame();
