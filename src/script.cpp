@@ -775,7 +775,7 @@ void Scripts::Impl::init_view(Id id) {
     if (!data->image && data->file.empty() && d.array) {
         auto bytes=uint64_t(positive(eval(d.array)))*data->stride;
         if (bytes>256ull*1024*1024) throw Fault{"allocation too large"};
-        data->bytes.resize(bytes);
+        data->bytes=std::make_shared<Bytes>(bytes);
     }
     s.resource={std::move(data)};
 }
@@ -1049,6 +1049,7 @@ void Scripts::Impl::emit(const Instruction &cmd) {
             auto n=input->materials[i];
             if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.ps[n]=slots.ps[70+i];
         }
+        packet.slots.record();
     }
 }
 
@@ -1127,7 +1128,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 if (!d->image) {
                     auto size=value.size();
                     if (!size || size>256ull*1024*1024) throw Fault{"copy_desc bounds"};
-                    d->bytes.resize(size);
+                    d->bytes=std::make_shared<Bytes>(size);
                 }
                 value=View{std::move(d)};
             }
@@ -1148,10 +1149,9 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 size_t start=positive(eval(to.offset)), count=positive(eval(to.length));
                 const auto src=value.read();
                 if (!dst.data || dst.data->mapped || start>dst.size() || count>dst.size()-start || count>src.size()) throw Fault{"copy range"};
-                auto bytes=dst.read();
+                auto bytes=dst.write();
                 if (bytes.size()<start+count) throw Fault{"copy destination"};
-                memmove(dst.data->bytes.data()+dst.offset+start,src.data(),count);
-                ++dst.data->revision;
+                memmove(bytes.data()+start,src.data(),count);
             } else {
                 if (!value) value.original=-2;
                 dst=std::move(value);
@@ -1169,11 +1169,10 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         }
         case Op::Clear: {
-            auto &v=view(i.a);
-            const auto size=v.read().size();
-            if (!size || v.data->mapped) throw Fault{"clear target"};
-            std::memset(v.data->bytes.data()+v.offset,0,size);
-            ++v.data->revision;break;
+            auto bytes=view(i.a).write();
+            if (bytes.empty()) throw Fault{"clear target"};
+            std::memset(bytes.data(),0,bytes.size());
+            break;
         }
         case Op::Skip: if (out) out->skip=true; break;
         case Op::Wide: slots.wideBlend=true;break;
@@ -1195,7 +1194,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 auto &a=args[i.a];
                 auto count=positive(eval(a[0])),start=positive(eval(a[1]));
                 if (count && count<=65536 && slots.ps[100].data)
-                    menu.push_back({drawing->vertex,drawing->pixel,slots.ps[100],cs.params,count,start});
+                    menu.push_back({drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start});
             }
             break;
         case Op::Invalid: throw Fault{symbols[i.a].name};
@@ -1334,6 +1333,7 @@ Output Scripts::execute(const Input &draw) {
             if (changed(m.slots.vsCB) || changed(m.slots.psCB) || changed(m.slots.vs) || changed(m.slots.ps)
                 || changed(m.slots.vb) || (m.slots.ib.data && m.slots.ib.original<0)) {
                 result.draws.push_back({m.slots,{draw.count,draw.first,draw.base},draw.instances,draw.start});
+                result.draws.back().slots.record();
                 result.skip=true;
             }
         }

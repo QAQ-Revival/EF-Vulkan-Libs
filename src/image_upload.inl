@@ -43,6 +43,7 @@
     }
     std::shared_ptr<Texture> ensure_image(std::shared_ptr<Data> data,bool write) {
         if (!data || !data->image || !queue || lost) return {};
+        if (write) data->before_write();
         if (data->texture && (!write || data->texture.use_count()==1)) return data->texture;
         auto old=data->texture;
         ImagePixels pixels;

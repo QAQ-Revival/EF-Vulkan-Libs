@@ -286,8 +286,9 @@ struct Kernels::Impl {
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
         if (!finish()) return false;
         for (auto &o:outputs) {
-            memcpy(o.target.data->bytes.data()+o.target.offset,mapped+o.offset,o.size);
-            ++o.target.data->revision;
+            auto dst=o.target.write();
+            if (dst.size()!=o.size) return false;
+            memcpy(dst.data(),mapped+o.offset,o.size);
         }
         return true;
     }

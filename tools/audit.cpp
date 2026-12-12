@@ -71,13 +71,13 @@ int wmain(int argc, wchar_t **argv) {
     if (argc==3 && (std::wstring_view(argv[2])==L"--probe" || std::wstring_view(argv[2])==L"--gpu-probe")) {
         auto make=[](int bytes,ef::u32 stride) {
             ef::View v{std::make_shared<ef::Data>()};
-            v.data->bytes.resize(bytes);
+            v.data->bytes=std::make_shared<ef::Bytes>(bytes);
             v.data->stride=stride;
             v.original=0;
             return v;
         };
         const auto cb=make(65536,16), bones=make(262144,16);
-        auto words=reinterpret_cast<ef::u32 *>(cb.data->bytes.data());
+        auto words=reinterpret_cast<ef::u32 *>(cb.write().data());
         words[20]=1536; words[21]=4096;
         ef::Input input;
         input.width=1920; input.height=1080; input.vsSize[2]=4091;

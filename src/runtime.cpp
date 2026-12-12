@@ -215,14 +215,13 @@ Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum=0) {
     if (!v.data || bytes.empty() || v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
     auto &record=rt->recordings[cmd];
     auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum);
-    if (auto found=record.snapshots.find(key);found!=record.snapshots.end()) {
+    if (auto found=record.snapshots.find(key);found!=record.snapshots.end() && !found->second.source.expired()) {
         ++rt->cacheHits;
-        return found->second;
+        return found->second.bound;
     }
     auto bound=stream(cmd,bytes,minimum);
     if (bound.buffer) {
-        record.snapshots.emplace(key,bound);
-        record.pins.push_back(v.data);
+        record.snapshots[key]={v.data,bound};
     }
     return bound;
 }

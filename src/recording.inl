@@ -7,7 +7,8 @@ struct Page {
     size_t capacity{}, used{};
 };
 struct Recording {
-    std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t>,Bound> snapshots;
+    struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};
+    std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t>,Snapshot> snapshots;
     struct Bank {VkDescriptorPool pool{};u32 remaining{};};
     std::unordered_map<VkDescriptorSetLayout,Bank> setPools;
     std::vector<std::shared_ptr<void>> pins;

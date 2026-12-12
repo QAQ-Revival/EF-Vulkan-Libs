@@ -16,7 +16,10 @@ struct Texture;
 struct Data {
     std::shared_ptr<Texture> texture;
     std::filesystem::path file;
-    Bytes bytes;
+    // Script aliases follow this object. Draws pin one snapshot per version,
+    // sharing its backing storage until the next write through any alias.
+    std::shared_ptr<Bytes> bytes;
+    std::shared_ptr<Data> recorded;
     std::string format;
     // Borrow mapped bytes under the recording registry lock. No pointer
     // to game memory is retained when that lock is released.
@@ -28,6 +31,7 @@ struct Data {
     bool image{},opaqueBlank{};
     bool load();
     void dimensions();
+    void before_write();
 };
 struct View {
     std::shared_ptr<Data> data;
@@ -37,7 +41,9 @@ struct View {
     explicit operator bool() const { return data || original >= 0; }
     size_t size() const;
     std::span<const unsigned char> read() const;
+    std::span<unsigned char> write() const;
     View copy() const;
+    View record() const;
     View repack(u32 stride) const;
     bool operator==(const View &) const = default;
 };
@@ -46,6 +52,7 @@ struct Slots {
     std::array<View, 16> vb{}, vsCB{}, psCB{};
     std::array<View, 128> vs{}, ps{};
     bool wideBlend{};
+    void record();
 };
 struct Compute {
     std::array<View, 16> cb{}, uav{};

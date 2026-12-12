@@ -152,4 +152,45 @@ post vs-cb2=null
         CHECK(result.draws[0].instances==2 && result.draws[0].start==4);
     }
     CHECK(vm.value("$\\test\\builds")==1);
+    std::ofstream(dir/"seed.bin",std::ios::binary).write("ABCDEFGH",8);
+    std::ofstream(dir/"versions.ini") << R"([ResourceSeed]
+filename=seed.bin
+stride=4
+[ResourceValues]
+[ResourceAlias]
+[TextureOverrideVersions]
+hash=55555555
+match_index_count=3
+handling=skip
+ResourceValues=copy ResourceSeed
+ResourceAlias=ref ResourceValues
+vb0=ref ResourceValues
+vb1=ref ResourceAlias->Region(4,4)
+drawindexedinstanced=3,1,0,0,0
+clear=ResourceAlias
+drawindexedinstanced=3,1,0,0,1
+ResourceValues->Region(4,4)=copy ResourceSeed->Region(0,4)
+drawindexedinstanced=3,1,0,0,2
+run=CustomShaderWrite
+drawindexedinstanced=3,1,0,0,3
+[CustomShaderWrite]
+cs=write.hlsl
+cs-u0=ref ResourceValues
+dispatch=1,1,1
+)";
+    vm.set_dispatch([](const auto &,ef::Compute &cs) {
+        cs.uav[0].write()[4]='Z';
+        return true;
+    });
+    vm.load(dir);
+    in.hash=0x55555555;
+    auto versions=vm.execute(in);
+    CHECK(!versions.failed && versions.draws.size()==4);
+    auto byte=[&](size_t i,int slot) {return versions.draws[i].slots.vb[slot].read()[0];};
+    CHECK(byte(0,0)=='A' && byte(1,0)==0);
+    CHECK(byte(0,1)=='E' && byte(1,1)==0 && byte(2,1)=='A' && byte(3,1)=='Z');
+    CHECK(versions.draws[3].start==3 && versions.draws[2].slots.vb[0].read()[4]=='A');
+    CHECK(versions.draws[0].slots.vb[0].data==versions.draws[0].slots.vb[1].data);
+    vm.execute(in);
+    CHECK(byte(0,1)=='E' && byte(3,1)=='Z');
 }

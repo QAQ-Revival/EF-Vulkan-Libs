@@ -40,7 +40,7 @@ bool run_small(SmallKernel kernel,Compute &cs) {
     auto &output=cs.uav[owner?6:0];
     if (!output.data || output.data->mapped || output.read().empty()) return false;
     if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
-    auto *dst=output.data->bytes.data()+output.offset;
+    auto *dst=output.write().data();
     auto size=output.size()/16;
     const auto *p=cs.params.data();
     if (kernel==SmallKernel::Hide) {
@@ -99,7 +99,6 @@ bool run_small(SmallKernel kernel,Compute &cs) {
             }
         }
     }
-    ++output.data->revision;
     return true;
 }
 }

@@ -7,11 +7,11 @@
 
 static ef::View allocate(size_t bytes) {
     ef::View v{std::make_shared<ef::Data>()};
-    v.data->bytes.resize(bytes);
+    v.data->bytes=std::make_shared<ef::Bytes>(bytes);
     return v;
 }
 template<class T> T &word(ef::View &v, size_t i) {
-    return reinterpret_cast<T *>(v.data->bytes.data())[i];
+    return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
     ef::FrameClock clock;
@@ -31,8 +31,12 @@ int main() {
     word<unsigned>(uv,2)=42;
     auto padded=uv.repack(12);
     CHECK(padded.size()==24 && word<unsigned>(padded,2)==0 && word<unsigned>(padded,3)==42);
-    CHECK(uv.repack(12).data==padded.data && padded.repack(8).data->bytes==uv.data->bytes);
+    CHECK(uv.repack(12).data==padded.data && *padded.repack(8).data->bytes==*uv.data->bytes);
     CHECK(uv.repack(20).size()==40);
+    auto saved=uv.record(), copy=uv.copy();
+    CHECK(saved.data==uv.record().data && saved.read().data()==uv.read().data());
+    uv.write()[8]=17;
+    CHECK(saved.read()[8]==42 && copy.read()[8]==42 && uv.repack(12).read()[12]==17);
     ef::Compute cs;
     cs.groups = {8,1,1};
     cs.uav[0] = allocate(1600*16);
@@ -92,6 +96,22 @@ int main() {
     cs.params={0,1,4,3};
     CHECK(ef::core_dispatch("ShapeKeyedPositionCopier.hlsl",cs));
     CHECK(word<float>(cs.uav[0],1)==.5f);
+    // Two keys affect the same vertex after an earlier draw captured it.
+    cs.inputs[0]=allocate(35*16);
+    cs.inputs[1]=allocate(8);
+    cs.inputs[2]=allocate(6*4);
+    word<float>(cs.inputs[0],0)=1;
+    word<unsigned>(cs.inputs[0],13)=1;
+    for (int j=14;j<140;++j) word<unsigned>(cs.inputs[0],j)=2;
+    word<float>(cs.inputs[2],0)=6;
+    word<float>(cs.inputs[2],3)=8;
+    word<float>(cs.uav[3],1)=1;
+    cs.uav[0]=allocate(12);
+    auto prior=cs.uav[0].record();
+    auto weights=cs.uav[3].record();
+    CHECK(ef::core_dispatch("ShapeKeyLoader.hlsl",cs));
+    CHECK(word<unsigned>(cs.uav[0],0)==11 && word<unsigned>(prior,0)==0);
+    CHECK(cs.uav[3].record().data==weights.data);
     cs.uav[0]=allocate(4);
     CHECK(!ef::core_dispatch("ShapeKeyedPositionCopier.hlsl",cs));
     cs.inputs[0]=allocate(1024*1024);

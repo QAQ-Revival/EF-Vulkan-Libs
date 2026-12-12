@@ -42,6 +42,7 @@ int main() {
         << "[TextureOverrideScript]\nhash="<<std::setw(8)<<ef::crc32c(indices+12,6)
         << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4\nrun=CommandListTriangle\nendif\n"
         << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
+        << "clear=ResourceOutput\ndrawindexed=3,0,0\n"
         << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
         << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n"
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
@@ -49,12 +50,14 @@ int main() {
         << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
         << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n"
         << "[TextureOverrideTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+21,6)
-        << "\nmatch_index_count=3\nhandling=skip\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
+        << "\nmatch_index_count=3\nhandling=skip\nx0=0\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
+        << "x0=1\nrun=CustomShaderMask\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
         << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
     std::ofstream("gpu-case/Mods/mask.hlsl") <<
+        "Texture1D<float4> IniParams : register(t120);\n"
         "RWTexture2D<float4> outputMask : register(u0);\n"
-        "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { outputMask[id.xy] = float4(0,1,0,1); }\n";
+        "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { outputMask[id.xy] = float4(IniParams[0].x,1,0,1); }\n";
     std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
         Texture1D<float4> IniParams : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);

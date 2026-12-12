@@ -18,20 +18,20 @@ void Data::dimensions() {
     }
 }
 bool Data::load() {
-    if (!bytes.empty()) return true;
+    if (bytes) return !bytes->empty();
     if (file.empty() || image) return false;
     std::ifstream f(file, std::ios::binary | std::ios::ate);
     auto length = f.tellg();
     if (length <= 0 || length > 256ll*1024*1024) return false;
-    bytes.resize(size_t(length));
+    bytes=std::make_shared<Bytes>(size_t(length));
     f.seekg(0);
-    if (!f.read(reinterpret_cast<char *>(bytes.data()), length)) { bytes.clear(); return false; }
+    if (!f.read(reinterpret_cast<char *>(bytes->data()), length)) { bytes.reset(); return false; }
     return true;
 }
 size_t View::size() const {
     if (length) return length;
-    if (!data || !data->load() || offset > data->bytes.size()) return 0;
-    return data->bytes.size()-offset;
+    if (!data || !data->load() || offset > data->bytes->size()) return 0;
+    return data->bytes->size()-offset;
 }
 std::span<const unsigned char> View::read() const {
     if (data && data->mapped) {
@@ -39,8 +39,40 @@ std::span<const unsigned char> View::read() const {
         if (offset>bytes.size() || length>bytes.size()-offset) return {};
         return bytes.subspan(offset,length);
     }
-    if (!data || !data->load() || offset > data->bytes.size() || size() > data->bytes.size()-offset) return {};
-    return {data->bytes.data()+offset,size()};
+    if (!data || !data->load() || offset>data->bytes->size() || length>data->bytes->size()-offset) return {};
+    return {data->bytes->data()+offset,length?length:data->bytes->size()-offset};
+}
+
+void Data::before_write() {
+    recorded.reset();
+    converted.clear();
+    ++revision;
+}
+std::span<unsigned char> View::write() const {
+    if (!data || data->mapped) return {};
+    const auto n=read().size();
+    if (!n) return {};
+    data->before_write();
+    if (data->bytes.use_count()>1) data->bytes=std::make_shared<Bytes>(*data->bytes);
+    return {data->bytes->data()+offset,n};
+}
+View View::record() const {
+    if (!data || data->mapped || original>=0) return *this;
+    if (!data->recorded) {
+        auto saved=std::make_shared<Data>(*data);
+        saved->converted.clear();
+        data->recorded=std::move(saved);
+    }
+    auto v=*this;
+    v.data=data->recorded;
+    return v;
+}
+void Slots::record() {
+    ib=ib.record();
+    auto preserve=[](auto &range) {
+        for (auto &v:range) if (v.data) v=v.record();
+    };
+    preserve(vb);preserve(vsCB);preserve(psCB);preserve(vs);preserve(ps);
 }
 View View::repack(u32 stride) const {
     if (!data || !data->stride || !stride || stride>256 || !size() || size()%data->stride) return {};
@@ -56,20 +88,26 @@ View View::repack(u32 stride) const {
     }
     auto result=std::make_shared<Data>();
     result->revision=data->revision;result->stride=stride;result->sourceStride=data->stride;
-    result->bytes.resize(count*stride);
+    result->bytes=std::make_shared<Bytes>(count*stride);
     for (size_t i=0;i<count;++i)
-        memcpy(result->bytes.data()+i*stride,source.data()+i*data->stride,std::min(stride,data->stride));
+        memcpy(result->bytes->data()+i*stride,source.data()+i*data->stride,std::min(stride,data->stride));
     if (cacheable) data->converted[stride]=result;
     return {result};
 }
 View View::copy() const {
-    if (data && data->image) return {std::make_shared<Data>(*data)};
+    if (data && data->image) {
+        auto clone=std::make_shared<Data>(*data);
+        clone->recorded.reset();
+        return {std::move(clone)};
+    }
     auto src = read();
     if (src.empty()) return {};
     View result{std::make_shared<Data>()};
-    result.data->bytes.resize(src.size());
-    if (data->mapped) copy_mapped(result.data->bytes.data(),src.data(),src.size());
-    else std::memcpy(result.data->bytes.data(),src.data(),src.size());
+    if (data->mapped) {
+        result.data->bytes=std::make_shared<Bytes>(src.size());
+        copy_mapped(result.data->bytes->data(),src.data(),src.size());
+    } else if (src.size()==data->bytes->size()) result.data->bytes=data->bytes;
+    else result.data->bytes=std::make_shared<Bytes>(src.begin(),src.end());
     result.data->format = data->format;
     result.data->stride = data->stride;
     result.data->sourceStride = data->sourceStride ? data->sourceStride : data->stride;
@@ -81,8 +119,13 @@ struct Invalid {};
 struct Buffer {
     const View &v;
     std::span<const unsigned char> bytes;
-    bool write;
-    explicit Buffer(const View &view, bool rw = false): v(view), bytes(v.read()), write(rw) {}
+    std::span<unsigned char> output;
+    explicit Buffer(const View &view, bool rw = false): v(view) {
+        // ShapeKeyLoader accumulates several deltas into the same vertex.
+        // Detach once before taking either span so reads see prior writes.
+        if (rw) { output=v.write(); bytes=output; }
+        else bytes=v.read();
+    }
     template<class T> T at(size_t i) const {
         if (i >= bytes.size()/sizeof(T)) throw Invalid{};
         T value;
@@ -90,8 +133,8 @@ struct Buffer {
         return value;
     }
     template<class T> void put(size_t i, T value) {
-        if (!write || !v.data || v.data->mapped || i >= bytes.size()/sizeof(T)) throw Invalid{};
-        memcpy(v.data->bytes.data()+v.offset+i*sizeof(T),&value,sizeof(T));
+        if (i>=output.size()/sizeof(T)) throw Invalid{};
+        memcpy(output.data()+i*sizeof(T),&value,sizeof(T));
     }
     u32 index(size_t i) const {
         if (v.data && (v.data->format == "r16_uint" || v.data->stride == 2)) return at<uint16_t>(i);
@@ -188,7 +231,6 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
                 dst.put<float>(i*x(3)+k,v);
             }
         } else return false;
-        for (auto &u:c.uav) if (u.data) ++u.data->revision;
         return true;
     } catch (Invalid) { return false; }
 }
