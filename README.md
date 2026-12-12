@@ -11,3 +11,13 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+Run `node build.cjs` to produce the QAQ-Revival package. The version uses the first-parent commit count in this repository. For the offscreen Vulkan test, install the Vulkan SDK and use `node build.cjs --gpu`. This test submits real indexed draws on NVIDIA hardware and checks occlusion query results.
+
+## Preview scope
+
+The launcher loads `d3d11.dll` from the importer directory. The filename is its existing entry slot. This build only instruments Vulkan procedure lookups in Endfield.exe and uses the NVIDIA device that the application creates. No Direct3D device, driver setting change or system layer registration is needed. Startup and counters go to `ef-vulkan.log` beside the library.
+
+The preview recognises indexed draws with a readable mapped 16-bit or 32-bit index region. A static TextureOverride can match its CRC32C, optionally qualified by match_index_count and match_first_index. It supports handling=skip alone, or one explicit drawindexed with a local index file and matching fixed-stride vertex files for the game's existing pipeline. The smoke test in tests/gpu.cpp contains a minimal example. If files, layouts or ranges do not match, the original draw runs.
+
+Changing files requires a restart. Scripted controls, texture overrides by image, GPU-only index buffers, custom shaders, merged skeletons, ShapeKeys, menus and hot reload are pending. Use the existing Vulkan over DX12 backend for those Mods.
