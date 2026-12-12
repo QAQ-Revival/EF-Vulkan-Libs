@@ -21,3 +21,7 @@ The launcher loads `d3d11.dll` from the importer directory. The filename is its 
 The preview recognises indexed draws with a readable mapped 16-bit or 32-bit index region. A static TextureOverride can match its CRC32C, optionally qualified by match_index_count and match_first_index. It supports handling=skip alone, or one explicit drawindexed with a local index file and matching fixed-stride vertex files for the game's existing pipeline. The smoke test in tests/gpu.cpp contains a minimal example. If files, layouts or ranges do not match, the original draw runs.
 
 Changing files requires a restart. Scripted controls, texture overrides by image, GPU-only index buffers, custom shaders, merged skeletons, ShapeKeys, menus and hot reload are pending. Use the existing Vulkan over DX12 backend for those Mods.
+
+Build the optional `ef_audit` target to count supported static sections with `build/Release/ef_audit.exe <Mods>`. It scans the directory without writing any files. A parsed section still needs a matching indexed draw, accessible data and a compatible layout at runtime.
+
+For unsupported scripts, literal index counts, hashes and optional first indices are indexed separately. The log reports matching draws in `pending_draws`, including EFMI callback candidates in `callback_draws`. These are potential matches before script conditions. A pending match always leaves the game draw intact.

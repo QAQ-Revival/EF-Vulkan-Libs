@@ -13,6 +13,8 @@ enable_testing()
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)
+add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp)
+target_link_libraries(ef_audit PRIVATE efrules)
 
 set(REVISION 0 CACHE STRING "Number of commits on main")
 set(REV_COMMIT local CACHE STRING "Build revision")

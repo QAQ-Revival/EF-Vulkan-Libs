@@ -27,15 +27,24 @@ struct Rule {
     bool skip{};
 };
 
+// A candidate is a draw filter, not permission to run any of the section.
+struct Candidate {
+    u32 count;
+    std::optional<u32> first;
+    bool callback;
+};
+
 // Only represent fully understood actions. Never extract a skip from a
 // conditional, a command list or a replacement we cannot draw.
 struct Program {
     std::unordered_map<u32, std::vector<Rule>> by_hash;
+    std::unordered_map<u32, std::vector<Candidate>> pending;
     std::unordered_set<u32> counts;
     bool any_count{};
     size_t ignored{};
     bool interested(u32 count) const { return any_count || counts.contains(count); }
     const Rule *match(u32 hash, u32 count, u32 first) const;
+    const Candidate *pending_match(u32 hash, u32 count, u32 first) const;
 };
 
 u32 crc32c(const void *data, size_t length);

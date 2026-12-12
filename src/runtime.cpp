@@ -71,12 +71,14 @@ struct Runtime {
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, Layout> pipelines;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
+    std::atomic_uint64_t candidates{}, callbacks{}, unmapped{};
     fs::path base;
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
+std::atomic_bool track_meshes{};
 
 void log_frame() {
     using namespace std::chrono;
@@ -85,7 +87,9 @@ void log_frame() {
     rt->last = now;
     rt->log << "presents=" << rt->presents.exchange(0) << " indexed=" << rt->draws.exchange(0)
         << " hashed=" << rt->tested.exchange(0) << " skipped=" << rt->skipped.exchange(0)
-        << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0) << std::endl;
+        << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
+        << " unmapped=" << rt->unmapped.exchange(0) << " pending_draws=" << rt->candidates.exchange(0)
+        << " callback_draws=" << rt->callbacks.exchange(0) << std::endl;
 }
 
 void release(Upload &u) {
@@ -181,12 +185,13 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             if (prepare(rule, m)) rt->meshes.emplace(&rule, m);
         }
         rt->log << p.deviceName << " hashes=" << rt->rules.by_hash.size() << " meshes=" << rt->meshes.size()
-            << " ignored=" << rt->rules.ignored << std::endl;
+            << " unsupported=" << rt->rules.ignored << " pending_hashes=" << rt->rules.pending.size() << std::endl;
     } catch (...) {
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
         rt->rules = {};
     }
     rt->last = std::chrono::steady_clock::now();
+    track_meshes.store(!rt->meshes.empty());
     active.store(*device);
     return result;
 }
@@ -195,6 +200,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
     if (d && d == active.load()) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
+        track_meshes.store(false);
         for (auto &[file, u] : rt->uploads) release(u);
         rt->uploads.clear();
         rt->buffers.clear();
@@ -285,7 +291,7 @@ void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCal
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
-    if (d != active.load() || r != VK_SUCCESS) return r;
+    if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;
     std::unique_lock lock(rt->guard);
     for (u32 i = 0; i < count; ++i) {
         if (!out[i] || !info[i].pVertexInputState) continue;
@@ -307,7 +313,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
     return r;
 }
 void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) {
-    if (d == active.load()) {
+    if (track_meshes.load() && d == active.load()) {
         std::unique_lock lock(rt->guard);
         rt->pipelines.erase(p);
     }
@@ -352,7 +358,7 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
     return r;
 }
 void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline p) {
-    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && active.load()) {
+    if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         rt->commands[cmd].pipeline = p;
     }
@@ -375,7 +381,7 @@ void VKAPI_CALL onCmdBindIndexBuffer2(VkCommandBuffer cmd, VkBuffer b, VkDeviceS
     api.CmdBindIndexBuffer2(cmd, b, off, size, type);
 }
 void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, const VkBuffer *b, const VkDeviceSize *o) {
-    if (active.load()) {
+    if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         auto &s = rt->commands[cmd];
         for (u32 i = 0; i < n && i + first < s.vb.size(); ++i) s.vb[first+i] = {b[i], o[i]};
@@ -384,7 +390,7 @@ void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, co
 }
 void VKAPI_CALL onCmdBindVertexBuffers2(VkCommandBuffer cmd, u32 first, u32 n, const VkBuffer *b,
         const VkDeviceSize *off, const VkDeviceSize *sizes, const VkDeviceSize *strides) {
-    if (active.load()) {
+    if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         rt->commands[cmd].dynamicBindings = true;
     }
@@ -401,14 +407,20 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, u32 start
     auto ib = rt->buffers.find(s.ib.buffer);
     if (!width || ib == rt->buffers.end()) return false;
     auto mapping = rt->mapped.find(ib->second.memory);
-    if (mapping == rt->mapped.end()) return false;
+    if (mapping == rt->mapped.end()) { ++rt->unmapped; return false; }
     const auto &m = mapping->second;
     const auto offset = s.ib.offset + uint64_t(first) * width, bytes = uint64_t(count) * width;
     if (offset > ib->second.size || bytes > ib->second.size - offset || ib->second.offset + offset < m.offset) return false;
     const auto pos = ib->second.offset + offset - m.offset;
     if (pos > m.size || bytes > m.size - pos) return false;
     ++rt->tested;
-    auto *rule = rt->rules.match(ef::crc32c(m.data + pos, bytes), count, first);
+    const auto hash = ef::crc32c(m.data + pos, bytes);
+    if (auto *test = rt->rules.pending_match(hash, count, first)) {
+        ++rt->candidates;
+        if (test->callback) ++rt->callbacks;
+        return false;
+    }
+    auto *rule = rt->rules.match(hash, count, first);
     if (!rule) return false;
     if (!rule->replacement) { ++rt->skipped; return true; }
     auto mesh = rt->meshes.find(rule);

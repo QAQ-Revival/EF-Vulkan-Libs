@@ -37,6 +37,18 @@ const Rule *Program::match(u32 hash, u32 count, u32 first) const {
     return matched;
 }
 
+const Candidate *Program::pending_match(u32 hash, u32 count, u32 first) const {
+    const auto it = pending.find(hash);
+    if (it == pending.end()) return nullptr;
+    const Candidate *candidate = nullptr;
+    for (const auto &test : it->second) {
+        if (test.count != count || (test.first && *test.first != first)) continue;
+        if (test.callback) return &test;
+        candidate = &test;
+    }
+    return candidate;
+}
+
 static string lower(string value) {
     for (auto &c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     return value;
@@ -161,7 +173,22 @@ Program load(const fs::path &mods) {
         auto dir = fs::canonical(path.parent_path());
         for (auto &s : sections) if (s.name.starts_with("textureoverride")) {
             Rule r;
-            if (!compile(dir, sections, s, r)) { ++result.ignored; continue; }
+            if (!compile(dir, sections, s, r)) {
+                ++result.ignored;
+                // Index only literal IB selectors. In particular, an unknown
+                // texture section must not turn on hashing for every draw.
+                u32 hash, count, first;
+                if (s.get("hash").size() != 8 || !parse(s.get("hash"), hash, 16) ||
+                    !parse(s.get("match_index_count"), count) || !count) continue;
+                Candidate test{count, {}, s.values.contains("commandlist\\efmiv1\\callback_component_drawcustom")};
+                if (s.values.contains("match_first_index")) {
+                    if (!parse(s.get("match_first_index"), first)) continue;
+                    test.first = first;
+                }
+                result.pending[hash].push_back(test);
+                result.counts.insert(count);
+                continue;
+            }
             if (r.count) result.counts.insert(*r.count);
             else result.any_count = true;
             result.by_hash[r.hash].push_back(std::move(r));
