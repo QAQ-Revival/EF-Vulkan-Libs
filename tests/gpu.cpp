@@ -34,6 +34,8 @@ int main() {
     const u32 faces[]{1,2,3, 4,5,6, 7,8,9};
     float records[30]{};
     records[10]=11;records[20]=22;records[29]=99;
+    const float factor=1;
+    std::ofstream("gpu-case/Mods/field.bin",std::ios::binary).seekp(524288-4).write(reinterpret_cast<const char*>(&factor),4);
     std::ofstream("gpu-case/Mods/faces.bin",std::ios::binary).write(reinterpret_cast<const char*>(faces),sizeof(faces));
     std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
@@ -49,13 +51,14 @@ int main() {
         << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPacked\n"
         << "store=$second,ResourceRecords,10\nstore=$third,ResourceRecords,20\nstore=$tail,ResourceRecords,29\n"
         << "if $second == 16 && $third == 30 && $tail == 99\n"
-        << "run=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
-        << "clear=ResourceOutput\ndrawindexed=3,0,0\nendif\n"
+        << "run=CustomShaderPosition\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
+        << "clear=ResourceField\nrun=CustomShaderPosition\ndrawindexed=3,0,0\nendif\n"
+        << "[ResourceField]\ntype=StructuredBuffer\nstride=4\nfilename=field.bin\n"
         << "[ResourceFaces]\ntype=StructuredBuffer\nfilename=faces.bin\nstride=12\n"
         << "[ResourceRecords]\ntype=RWStructuredBuffer\nfilename=records.bin\nstride=40\n"
         << "[CustomShaderPacked]\ncs=packed.hlsl\ncs-t1=ref ResourceFaces\ncs-u5=ref ResourceRecords\ndispatch=3,1,1\n"
         << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
-        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n"
+        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\ncs-t2=ref ResourceField\nx0=1\ndispatch=3,1,1\n"
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
         << "\nmatch_index_count=3\nif vs->cb_size(0)==1 && vs-cb0->Size==16\n"
         << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
@@ -84,8 +87,9 @@ int main() {
         Texture1D<float4> IniParams : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);
         StructuredBuffer<float2> Base : register(t0);
+        StructuredBuffer<float> Field : register(t2);
         [numthreads(1,1,1)]
-        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x;}
+        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x*Field[131071];}
     )";
     std::ofstream("gpu-case/Mods/fx.vkini") << std::hex << std::setfill('0')
         << "[TextureOverrideFX]\nhash="<<std::setw(8)<<ef::crc32c(indices+27,6)
@@ -351,7 +355,7 @@ ${end} = OpLabel\n
     std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
-    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
+    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

@@ -104,6 +104,15 @@ struct Kernels::Impl {
     VkDeviceMemory memory{};
     unsigned char *mapped{};
     size_t capacity{};
+    struct StaticInput {
+        VkBuffer buffer{};
+        VkDeviceMemory memory{};
+        size_t bytes{};
+        uint64_t lastUse{};
+    };
+    std::map<std::filesystem::path,StaticInput> staticInputs;
+    size_t staticBytes{};
+    uint64_t serial{};
     std::vector<VkBufferView> views;
     std::map<std::filesystem::path,Kernel> cache;
     std::ostream *log{};
@@ -137,6 +146,8 @@ struct Kernels::Impl {
             if (k.descriptors) DestroyDescriptorSetLayout(d,k.descriptors,nullptr);
         }
         cache.clear();
+        for (auto &[path,input]:staticInputs) release_input(input);
+        staticInputs.clear();
     }
     ~Impl() {
         if (!d) return;
@@ -146,6 +157,27 @@ struct Kernels::Impl {
         if (fence) DestroyFence(d,fence,nullptr);
         clear_cache();clear_buffer();
     }
+    bool host_buffer(const VkBufferCreateInfo &bi,VkMemoryPropertyFlags preferred,
+                     VkBuffer &buffer,VkDeviceMemory &allocation,unsigned char *&ptr) {
+        if (CreateBuffer(d,&bi,nullptr,&buffer)!=VK_SUCCESS) return false;
+        VkMemoryRequirements r{};
+        GetBufferMemoryRequirements(d,buffer,&r);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize=r.size;
+        constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        for (u32 pass=0;pass<2;++pass) for (u32 i=0;i<properties.memoryTypeCount;++i) {
+            auto flags=properties.memoryTypes[i].propertyFlags;
+            if (!(r.memoryTypeBits&(1u<<i)) || (flags&host)!=host || (!pass && !(flags&preferred))) continue;
+            ai.memoryTypeIndex=i;
+            VkDeviceMemory result{};
+            if (AllocateMemory(d,&ai,nullptr,&result)!=VK_SUCCESS) continue;
+            allocation=result;
+            if (BindBufferMemory(d,buffer,allocation,0)!=VK_SUCCESS ||
+                MapMemory(d,allocation,0,bi.size,0,reinterpret_cast<void **>(&ptr))!=VK_SUCCESS) return false;
+            return true;
+        }
+        return false;
+    }
     bool allocate(size_t size) {
         if (size<=capacity) return true;
         if (size>512ull*1024*1024) return false;
@@ -154,23 +186,51 @@ struct Kernels::Impl {
         bi.size=std::max<size_t>((size+65535)&~size_t(65535),1<<20);
         bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|
             VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
-        if (CreateBuffer(d,&bi,nullptr,&scratch)!=VK_SUCCESS) return false;
-        VkMemoryRequirements r{};
-        GetBufferMemoryRequirements(d,scratch,&r);
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        ai.allocationSize=r.size;
-        constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        for (u32 pass=0;pass<2;++pass) for (u32 i=0;i<properties.memoryTypeCount;++i) {
-            auto flags=properties.memoryTypes[i].propertyFlags;
-            if (!(r.memoryTypeBits&(1u<<i)) || (flags&host)!=host || (!pass && !(flags&VK_MEMORY_PROPERTY_HOST_CACHED_BIT))) continue;
-            ai.memoryTypeIndex=i;
-            if (AllocateMemory(d,&ai,nullptr,&memory)!=VK_SUCCESS) continue;
-            if (BindBufferMemory(d,scratch,memory,0)!=VK_SUCCESS ||
-                MapMemory(d,memory,0,bi.size,0,reinterpret_cast<void **>(&mapped))!=VK_SUCCESS) return false;
-            capacity=size_t(bi.size);
-            return true;
+        if (!host_buffer(bi,VK_MEMORY_PROPERTY_HOST_CACHED_BIT,scratch,memory,mapped)) return false;
+        capacity=size_t(bi.size);
+        return true;
+    }
+    void release_input(StaticInput &input) {
+        if (input.buffer) DestroyBuffer(d,input.buffer,nullptr);
+        if (input.memory) FreeMemory(d,input.memory,nullptr);
+        staticBytes-=input.bytes;
+    }
+    VkBuffer resident(const View &v,std::span<const unsigned char> bytes) {
+        constexpr size_t limit=128ull<<20;
+        if (!v.data || v.data->file.empty() || v.offset || v.length || v.data->mapped || v.data->revision ||
+            bytes.size()<(512u<<10) || bytes.size()>limit) return {};
+        if (auto found=staticInputs.find(v.data->file); found!=staticInputs.end()) {
+            if (found->second.bytes!=bytes.size()) return {};
+            found->second.lastUse=serial;
+            ++stats.staticHits;
+            stats.staticBytesSaved+=bytes.size();
+            return found->second.buffer;
         }
-        return false;
+        // The previous dispatch completed at its fence. Inputs selected
+        // earlier for this dispatch must live until the next fence.
+        while (staticBytes+bytes.size()>limit) {
+            auto oldest=std::min_element(staticInputs.begin(),staticInputs.end(),
+                [](const auto &a,const auto &b){return a.second.lastUse<b.second.lastUse;});
+            if (oldest==staticInputs.end() || oldest->second.lastUse==serial) return {};
+            release_input(oldest->second);
+            staticInputs.erase(oldest);
+        }
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size=bytes.size();bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        auto &input=staticInputs[v.data->file];
+        unsigned char *ptr{};
+        if (!host_buffer(bi,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,input.buffer,input.memory,ptr)) {
+            release_input(input);
+            staticInputs.erase(v.data->file);
+            return {};
+        }
+        memcpy(ptr,bytes.data(),bytes.size());
+        UnmapMemory(d,input.memory);
+        input.bytes=bytes.size();
+        input.lastUse=serial;
+        staticBytes+=bytes.size();
+        ++stats.staticUploads;
+        return input.buffer;
     }
 #include "image_upload.inl"
     bool create(Kernel &k,const std::filesystem::path &path) {
@@ -244,6 +304,7 @@ struct Kernels::Impl {
         std::vector<VkDescriptorBufferInfo> infos;
         std::vector<InputRange> inputs;
         std::vector<OutputRange> outputs;
+        ++serial;
         size_t cursor=0;
         for (auto &r:bindings) {
             if (texture_type(r.type)) {infos.emplace_back();inputs.emplace_back();continue;}
@@ -263,6 +324,14 @@ struct Kernels::Impl {
             }
             if (!length) length=std::max<size_t>(16,r.stride);
             if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
+            if (!packed && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.binding>=32 && r.binding<160 &&
+                length==data.size()) {
+                if (auto buffer=resident(v,data)) {
+                    infos.push_back({buffer,0,length});
+                    inputs.emplace_back();
+                    continue;
+                }
+            }
             infos.push_back({nullptr,cursor,length});
             inputs.push_back({data,packed});
             if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
@@ -280,6 +349,11 @@ struct Kernels::Impl {
                 w.pImageInfo=&images[i];writes.push_back(w);continue;
             }
             auto &info=infos[i];
+            if (info.buffer) {
+                w.pBufferInfo=&info;
+                writes.push_back(w);
+                continue;
+            }
             info.buffer=scratch;
             auto *dst=mapped+info.offset;
             const auto &[bytes,packed]=inputs[i];

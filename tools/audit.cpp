@@ -107,6 +107,7 @@ int wmain(int argc, wchar_t **argv) {
         const auto t=probe.kernels.take_stats();
         std::cout<<"Compute totals: "<<t.dispatches<<" GPU, "<<t.images<<" images, "<<t.small<<" small kernels, "
                  <<t.repacked<<" repacked bindings, "
+                 <<t.staticUploads<<" static uploads, "<<t.staticHits<<" hits ("<<t.staticBytesSaved<<" bytes saved), "
                  <<t.submitNs/1e6<<" ms submit, "<<t.waitNs/1e6<<" ms fence, "<<t.imageWaitNs/1e6
                  <<" ms image fence, "<<t.readbackNs/1e6<<" ms readback ("<<t.readbackBytes<<" bytes)\n";
     }

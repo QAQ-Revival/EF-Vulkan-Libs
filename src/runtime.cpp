@@ -276,7 +276,8 @@ void log_frame() {
            <<" core="<<(coreNs-std::min(coreNs,previous))*perFrame/1e6
            <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
            <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
-           <<" repacked="<<compute.repacked<<std::endl;
+           <<" repacked="<<compute.repacked<<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
+           <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024<<std::endl;
     std::vector<std::pair<uint64_t,std::string>> costs;
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
     std::sort(costs.rbegin(),costs.rend());

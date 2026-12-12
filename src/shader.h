@@ -33,6 +33,7 @@ struct ComputeQueue {
 // uses that same queue but can also happen outside a compute dispatch.
 struct ComputeStats {
     uint64_t small{},dispatches{},images{},repacked{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
+    uint64_t staticUploads{},staticHits{},staticBytesSaved{};
 };
 class Kernels {
     struct Impl;
