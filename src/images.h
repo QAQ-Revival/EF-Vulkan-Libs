@@ -4,6 +4,7 @@
 namespace ef {
 struct ImagePixels {
     VkFormat format{};
+    VkComponentMapping components{};
     u32 width{}, height{};
     Bytes bytes;
     std::vector<VkBufferImageCopy> levels;
@@ -16,6 +17,7 @@ struct Texture {
     VkImageView base{};
     VkDeviceMemory memory{};
     VkFormat format{};
+    VkComponentMapping components{};
     u32 width{},height{},mips=1;
     PFN_vkDestroyImage destroy{};
     PFN_vkCreateImageView createView{};
@@ -26,6 +28,7 @@ struct Texture {
     VkImageView storage();
 };
 VkFormat paired_format(VkFormat format);
+bool plan_levels(ImagePixels &out,u32 count);
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out);
 VkFormat image_format(u32 dxgi);
 u32 dxgi_format(VkFormat format);

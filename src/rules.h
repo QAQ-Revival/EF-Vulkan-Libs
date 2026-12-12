@@ -49,6 +49,6 @@ struct Program {
 
 u32 crc32c(const void *data, size_t length, u32 seed=0);
 void copy_mapped(void *to,const void *from,size_t length);
-u32 mapped_crc(const unsigned char *data,size_t length);
+u32 mapped_crc(const unsigned char *data,size_t length,u32 seed=0);
 Program load(const std::filesystem::path &mods);
 }

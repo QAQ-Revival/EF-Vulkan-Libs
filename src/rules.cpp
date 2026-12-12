@@ -27,9 +27,9 @@ void copy_mapped(void *to,const void *from,size_t n) {
     }
     if (n) std::memcpy(dst,src,n);
 }
-u32 mapped_crc(const unsigned char *data,size_t length) {
+u32 mapped_crc(const unsigned char *data,size_t length,u32 seed) {
     alignas(64) unsigned char local[16384];
-    u32 hash=0;
+    u32 hash=seed;
     while (length) {
         auto chunk=std::min(length,sizeof(local));
         copy_mapped(local,data,chunk);

@@ -164,7 +164,8 @@ struct Runtime {
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
     uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
-    Timing lockWait,graphicsSetup,patchCost;
+    Timing lockWait,graphicsSetup,patchCost,textureHashCost;
+    uint64_t textureHashBytes{},gameImagesRead{};
     uint64_t lockStalls{},longestLockNs{};
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
@@ -372,6 +373,9 @@ void log_frame() {
         rt->log<<"cross-binding updates writes="<<std::exchange(rt->desc.spanningWrites,0u)
             <<" copies="<<std::exchange(rt->desc.spanningCopies,0u)
             <<" templates="<<std::exchange(rt->desc.spanningTemplates,0u)<<'\n';
+    if (rt->textureHashBytes || rt->gameImagesRead)
+        rt->log<<"texture uploads KB="<<std::exchange(rt->textureHashBytes,0ull)/1024
+               <<" hash ms="<<rt->textureHashCost.per(1)<<" restored views="<<std::exchange(rt->gameImagesRead,0ull)<<'\n';
     if (rt->checkedWindows || rt->unavailableWindows)
         rt->log<<"instance windows checked="<<std::exchange(rt->checkedWindows,0u)
             <<" changed="<<std::exchange(rt->changedWindows,0u)<<" unavailable="<<std::exchange(rt->unavailableWindows,0u)<<'\n';
@@ -1009,6 +1013,13 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     PROMOTED(CmdSetDepthCompareOp,EXT)
     PROMOTED(CmdSetStencilTestEnable,EXT)
     PROMOTED(CmdCopyBufferToImage2,KHR)
+    PROMOTED(CmdCopyImage2,KHR)
+    PROMOTED(CmdBlitImage2,KHR)
+    PROMOTED(CmdResolveImage2,KHR)
+    ROUTE(CmdClearColorImage,"",false)
+    ROUTE(CmdCopyImage,"",false)
+    ROUTE(CmdBlitImage,"",false)
+    ROUTE(CmdResolveImage,"",false)
     PROMOTED(CmdCopyBuffer2,KHR)
     PROMOTED(QueueSubmit2,KHR)
     ROUTE(CmdExecuteCommands,"",false)

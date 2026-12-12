@@ -26,7 +26,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1, 2,0,1, 2,0,1};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1, 2,0,1, 2,0,1, 2,2,2, 2,0,1};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -72,6 +72,13 @@ int main() {
         << "\nmatch_index_count=3\nmatch_first_index=33\nps-t[first_instance]=ref ps-t[1-first_instance]\n"
         << "[TextureOverrideRebindVertex]\nhash="<<std::setw(8)<<ef::crc32c(indices+36,6)
         << "\nmatch_index_count=3\nmatch_first_index=36\nvb2=vb0\n"
+        << "[TextureOverrideGameTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+42,6)
+        << "\nmatch_index_count=3\nmatch_first_index=42\nhandling=skip\nrun=CustomShaderReadImage\n"
+        << "store=$colour,ResourceColour,0\nif $colour==1\nib=ResourceIB\nvb0=ResourceVB\nvb2=ResourceVB\ndrawindexed=auto\nendif\n"
+        << "[TextureOverrideReusedUpload]\nhash="<<std::setw(8)<<ef::crc32c(indices+45,6)
+        << "\nmatch_index_count=3\nmatch_first_index=45\nhandling=skip\nrun=CustomShaderReadImage\n"
+        << "[ResourceColour]\ntype=RWStructuredBuffer\nstride=4\narray=1\n"
+        << "[CustomShaderReadImage]\ncs=colour.hlsl\ncs-t0=ref ps-t0\ncs-t1=ref ps-t1\ncs-u0=ResourceColour\ndispatch=1,1,1\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
         << "[ResourceSrgb]\ntype=Texture2D\nformat=R8G8B8A8_UNORM_SRGB\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
@@ -119,6 +126,15 @@ $validPose=$first==1 && $second==1 && $last==0
             uint count,stride;
             inputPose.GetDimensions(count,stride);
             answer[0]=(count==100992 && inputPose[100991].x==0)?inputPose[189].x:-1;
+        }
+    )";
+    std::ofstream("gpu-case/Mods/colour.hlsl") << R"(
+        Texture2D<float4> a : register(t0);
+        Texture2D<float4> b : register(t1);
+        RWStructuredBuffer<float> result : register(u0);
+        [numthreads(1,1,1)] void main() {
+            float4 p=a.Load(int3(0,0,0)), q=b.Load(int3(0,0,0));
+            result[0]=(p.r==1 && p.g>.24 && p.g<.26 && q.r==0 && q.g==p.g)?1:0;
         }
     )";
     std::ofstream("gpu-case/Mods/packed.hlsl") << R"(
@@ -221,6 +237,7 @@ ${end} = OpLabel\n
     const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
 #define API(name) const auto name = reinterpret_cast<PFN_vk##name>(get(d,"vk" #name)); CHECK(name)
     API(CreateImage); API(CreateImageView); API(DestroyImage); API(DestroyImageView);
+    API(CmdCopyBufferToImage);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
@@ -240,7 +257,7 @@ ${end} = OpLabel\n
     VkCommandBuffer cmd;
     VK(AllocateCommandBuffers(d,&ca,&cmd));
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     bi.size=528;
     VkBuffer b;
     VK(CreateBuffer(d,&bi,nullptr,&b));
@@ -265,6 +282,7 @@ ${end} = OpLabel\n
     memcpy(static_cast<char*>(dst)+sizeof(indices),vertices,sizeof(vertices));
     memset(static_cast<char*>(dst)+sizeof(indices)+sizeof(vertices),0,sizeof(vertices));
     *reinterpret_cast<float*>(static_cast<char*>(dst)+256)=0;
+    *reinterpret_cast<u32*>(static_cast<char*>(dst)+320)=0xff8040ff;
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType=VK_IMAGE_TYPE_2D;imageInfo.extent={1,1,1};imageInfo.arrayLayers=imageInfo.mipLevels=1;
@@ -401,7 +419,7 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=21;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=23;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -412,8 +430,10 @@ ${end} = OpLabel\n
     barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
     barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
-    VkClearColorValue white{{1,1,1,1}};
-    vkCmdClearColorImage(cmd,original,barrier.newLayout,&white,1,&barrier.subresourceRange);
+    VkBufferImageCopy upload{};
+    upload.bufferOffset=320;upload.imageExtent={1,1,1};
+    upload.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    CmdCopyBufferToImage(cmd,b,original,barrier.newLayout,1,&upload);
     barrier.oldLayout=barrier.newLayout;barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -436,10 +456,14 @@ ${end} = OpLabel\n
             dynamic=i==19?256:512;
             CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&sets[2],1,&dynamic);
         }
-        const auto first=i<14?i*3:(i==16 || i==17)?27u:33u;
+        // Change a byte outside the EFMI matching prefix. Restore it
+        // before the driver's transfer, after the script's attempted read.
+        if (i==22) static_cast<unsigned char*>(dst)[323]=0;
+        const auto first=i<14?i*3:(i==16 || i==17)?27u:i>=21?42u+3*(i-21):33u;
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,first,0,i>=17?1:0);
         vkCmdEndQuery(cmd,qp,i);
+        if (i==22) static_cast<unsigned char*>(dst)[323]=255;
     }
     vkCmdEndRenderPass(cmd);
     VK(vkEndCommandBuffer(cmd));
@@ -449,7 +473,7 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
@@ -457,6 +481,7 @@ ${end} = OpLabel\n
     CHECK(!samples[14] && !samples[15]);
     CHECK(!samples[16] && samples[17]==samples[13]);
     CHECK(samples[18]==samples[13] && !samples[19] && samples[20]==samples[13]);
+    CHECK(samples[21]==samples[0] && samples[22]==samples[13]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

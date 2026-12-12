@@ -47,12 +47,17 @@
     }
     std::shared_ptr<Texture> ensure_image(std::shared_ptr<Data> data,bool write) {
         if (!data || (!data->image && data->file.empty()) || !queue || lost) return {};
+        // Never substitute a cleared Mod texture for a bound game image.
+        // Compute queues may not own the original image or its layout.
+        if (data->gamePixels && (write || !data->gamePixels(nullptr))) return {};
         if (write) data->before_write();
         if (data->texture && (!write || (data->texture.use_count()==1 &&
             data->texture->format==VK_FORMAT_R8G8B8A8_UNORM))) return data->texture;
         auto old=data->texture;
         ImagePixels pixels;
         const bool fromFile=!old && !data->file.empty();
+        const bool fromGame=!old && bool(data->gamePixels);
+        if (fromGame && !data->gamePixels(&pixels)) return {};
         if (fromFile) {
             const auto decoding=Clock::now();
             const auto loaded=read_pixels(data->file,pixels);
@@ -76,9 +81,10 @@
         t->width=data->width;t->height=data->height;
         const auto maxLevels=u32(std::bit_width(std::max(t->width,t->height)));
         t->mips=old?old->mips:data->mips?std::min(data->mips,maxLevels):maxLevels;
-        t->format=old?old->format:fromFile?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
+        t->format=old?old->format:(fromFile || fromGame)?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
+        t->components=old?old->components:pixels.components;
         if (write && t->format==VK_FORMAT_R8G8B8A8_SRGB) t->format=VK_FORMAT_R8G8B8A8_UNORM;
-        const bool writable=t->format==VK_FORMAT_R8G8B8A8_UNORM;
+        const bool writable=!fromGame && t->format==VK_FORMAT_R8G8B8A8_UNORM;
         if (write && !writable) return {};
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         if (paired_format(t->format)!=VK_FORMAT_UNDEFINED) ci.flags|=VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
@@ -103,10 +109,10 @@
         }
         if (!t->memory || BindImageMemory(d,t->image,t->memory,0)!=VK_SUCCESS) return {};
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        vi.image=t->image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=t->format;
+        vi.image=t->image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=t->format;vi.components=t->components;
         vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,t->mips,0,1};
         if (CreateImageView(d,&vi,nullptr,&t->view)!=VK_SUCCESS) return {};
-        if (fromFile) {
+        if (fromFile || fromGame) {
             if (!allocate(pixels.bytes.size())) return {};
             memcpy(mapped,pixels.bytes.data(),pixels.bytes.size());
         }
@@ -118,7 +124,7 @@
         barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
-        if (fromFile) {
+        if (fromFile || fromGame) {
             CmdCopyBufferToImage(cmd,scratch,t->image,barrier.newLayout,t->mips,pixels.levels.data());
         } else if (old) {
             std::vector<VkImageCopy> copies(t->mips);

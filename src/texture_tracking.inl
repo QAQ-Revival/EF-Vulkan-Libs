@@ -3,7 +3,11 @@ VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const
     if (r==VK_SUCCESS && d==active.load() && info->imageType==VK_IMAGE_TYPE_2D &&
         (info->usage&(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         std::unique_lock lock(rt->guard);
-        rt->desc.images[*image]={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
+        auto &entry=rt->desc.images[*image];
+        entry={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
+        entry.sampledUpload=info->arrayLayers==1 && info->samples==VK_SAMPLE_COUNT_1_BIT &&
+            (info->usage&VK_IMAGE_USAGE_SAMPLED_BIT) && !(info->usage&(VK_IMAGE_USAGE_STORAGE_BIT |
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
     }
     return r;
 }
@@ -14,7 +18,7 @@ VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *in
         (info->viewType==VK_IMAGE_VIEW_TYPE_2D_ARRAY && (range.aspectMask&(VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT))))) {
         std::unique_lock lock(rt->guard);
         rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),range.baseMipLevel,
-            ++rt->nextResource,range.baseArrayLayer,range.layerCount};
+            ++rt->nextResource,range.baseArrayLayer,range.layerCount,range.levelCount,info->components};
     }
     return r;
 }
@@ -26,25 +30,78 @@ void VKAPI_CALL onDestroyImageView(VkDevice d,VkImageView v,const VkAllocationCa
     if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.imageViews.erase(v);}
     api.DestroyImageView(d,v,a);
 }
+// Keep the locations and content checksums of the uploads, not a CPU copy
+// of the game's texture library. The original allocation must still exist
+// and contain the uploaded bytes when a compute script requests them.
+static bool original_pixels(VkImageView handle,uint64_t serial,uint64_t revision,ef::ImagePixels *out) {
+    auto vi=rt->desc.imageViews.find(handle);
+    if (vi==rt->desc.imageViews.end() || vi->second.serial!=serial) return false;
+    const auto &view=vi->second;
+    auto meta=rt->desc.images.find(view.image);
+    if (meta==rt->desc.images.end()) return false;
+    const auto &im=meta->second;
+    if (im.revision!=revision || !im.sampledUpload || im.uploads.empty() || view.level>=im.mips) return false;
+    if (!out) return true;
+    const auto levels=std::min(view.levels,im.mips-view.level);
+    for (u32 j=0;j<levels;++j) {
+        const auto &level=im.uploads[view.level+j];
+        auto src=rt->buffers.find(level.buffer);
+        if (src==rt->buffers.end() || src->second.serial!=level.serial) return false;
+    }
+    out->format=ef::image_format(view.format?view.format:im.format);
+    out->components=view.components;
+    out->width=std::max(1u,im.width>>view.level);out->height=std::max(1u,im.height>>view.level);
+    if (!ef::plan_levels(*out,levels)) return false;
+    for (u32 j=0;j<levels;++j) {
+        const auto &level=im.uploads[view.level+j];
+        const auto &dst=out->levels[j];
+        const auto size=ef::image_bytes(out->format,dst.imageExtent.width,dst.imageExtent.height);
+        auto data=mapped_bytes({level.buffer,level.offset},size);
+        if (data.size()!=size) return false;
+        auto target=out->bytes.data()+dst.bufferOffset;
+        ef::copy_mapped(target,data.data(),size);
+        if (ef::crc32c(target,size)!=level.crc) return false;
+    }
+    ++rt->gameImagesRead;
+    return true;
+}
 static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const auto *copies) {
-    if (active.load()) {
-        std::unique_lock lock(rt->guard);
-        auto found=rt->desc.images.find(image);
-        if (found!=rt->desc.images.end() && found->second.format) {
-            auto &im=found->second;
-            for(u32 i=0;i<count;++i) {
-                auto &c=copies[i];
-                if (c.imageSubresource.mipLevel || c.imageOffset.x || c.imageOffset.y ||
-                    (c.bufferRowLength && c.bufferRowLength!=im.width) ||
-                    c.imageExtent.width!=im.width || c.imageExtent.height!=im.height) continue;
-                auto size=std::min<size_t>(size_t(im.width)*im.height,ef::image_bytes(ef::image_format(im.format),im.width,im.height));
-                auto data=mapped_bytes({buffer,c.bufferOffset},size);
-                // EFMI hashes the top-level upload followed by the original
-                // 2D description, in the compatibility format used by INIs.
-                const u32 desc[]{im.width,im.height,im.mips,1,im.format,1,0,0,8,0,0};
-                im.hash=(size && data.size()==size)?ef::crc32c(desc,sizeof(desc),ef::mapped_crc(data.data(),size)):0;
-            }
+    if (!active.load()) return;
+    std::unique_lock lock(rt->guard);
+    auto found=rt->desc.images.find(image);
+    if (found==rt->desc.images.end() || !found->second.format) return;
+    auto &im=found->second;
+    auto source=rt->buffers.find(buffer);
+    ++im.revision;
+    for(u32 i=0;i<count;++i) {
+        const auto &c=copies[i];
+        const auto level=c.imageSubresource.mipLevel;
+        if (level>=im.mips) continue;
+        if (!level) im.hash=0;
+        if (!im.uploads.empty()) im.uploads[level]={};
+        if (level && !im.sampledUpload) continue;
+        const auto width=std::max(1u,im.width>>level),height=std::max(1u,im.height>>level);
+        if (c.imageOffset.x || c.imageOffset.y || c.imageOffset.z ||
+            (c.bufferRowLength && c.bufferRowLength!=width) ||
+            c.imageExtent.width!=width || c.imageExtent.height!=height) continue;
+        const auto size=ef::image_bytes(ef::image_format(im.format),width,height);
+        if (!size || source==rt->buffers.end()) continue;
+        auto data=mapped_bytes({buffer,c.bufferOffset},size);
+        if (data.size()!=size) continue;
+        // EFMI's matching hash uses the top-level prefix and description.
+        // Preserve that hash separately from the full upload checksum.
+        Timing::Measure timer{rt->textureHashCost};
+        const auto prefix=level?size:std::min<size_t>(size_t(width)*height,size);
+        rt->textureHashBytes+=im.sampledUpload?size:prefix;
+        auto crc=ef::mapped_crc(data.data(),prefix);
+        if (!level) {
+            const u32 desc[]{width,height,im.mips,1,im.format,1,0,0,8,0,0};
+            im.hash=ef::crc32c(desc,sizeof(desc),crc);
         }
+        if (!im.sampledUpload) continue;
+        if (size>prefix) crc=ef::mapped_crc(data.data()+prefix,size-prefix,crc);
+        if (im.uploads.empty()) im.uploads.resize(im.mips);
+        im.uploads[level]={buffer,source->second.serial,c.bufferOffset,crc};
     }
 }
 void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkImage image,VkImageLayout layout,
@@ -54,6 +111,59 @@ void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkIma
 }
 void onCmdCopyBufferToImage2(PFN_vkCmdCopyBufferToImage2 next,VkCommandBuffer cmd,const VkCopyBufferToImageInfo2 *i) {
     track_texture_upload(i->srcBuffer,i->dstImage,i->regionCount,i->pRegions);
+    next(cmd,i);
+}
+
+// GPU writes supersede a preceding host upload. The staging allocation
+// may still exist with its old contents, so checking it alone is insufficient.
+static void discard_image_upload(VkImage image,u32 count,const auto *regions) {
+    if (!active.load()) return;
+    std::unique_lock lock(rt->guard);
+    auto it=rt->desc.images.find(image);
+    if (it==rt->desc.images.end() || !it->second.sampledUpload) return;
+    auto &im=it->second;
+    ++im.revision;
+    for (u32 i=0;i<count;++i) {
+        const auto &region=regions[i];
+        u32 first,levels=1;
+        if constexpr (requires {region.dstSubresource;}) first=region.dstSubresource.mipLevel;
+        else {first=region.baseMipLevel;levels=region.levelCount;}
+        if (!first) im.hash=0;
+        if (first>=im.uploads.size()) continue;
+        levels=std::min(levels,u32(im.uploads.size())-first);
+        for (u32 j=0;j<levels;++j) im.uploads[first+j]={};
+    }
+}
+void onCmdClearColorImage(PFN_vkCmdClearColorImage next,VkCommandBuffer cmd,VkImage image,VkImageLayout layout,
+    const VkClearColorValue *value,u32 count,const VkImageSubresourceRange *ranges) {
+    discard_image_upload(image,count,ranges);
+    next(cmd,image,layout,value,count,ranges);
+}
+void onCmdCopyImage(PFN_vkCmdCopyImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
+    VkImage dst,VkImageLayout to,u32 count,const VkImageCopy *copies) {
+    discard_image_upload(dst,count,copies);
+    next(cmd,src,from,dst,to,count,copies);
+}
+void onCmdBlitImage(PFN_vkCmdBlitImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
+    VkImage dst,VkImageLayout to,u32 count,const VkImageBlit *copies,VkFilter filter) {
+    discard_image_upload(dst,count,copies);
+    next(cmd,src,from,dst,to,count,copies,filter);
+}
+void onCmdResolveImage(PFN_vkCmdResolveImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
+    VkImage dst,VkImageLayout to,u32 count,const VkImageResolve *copies) {
+    discard_image_upload(dst,count,copies);
+    next(cmd,src,from,dst,to,count,copies);
+}
+void onCmdCopyImage2(PFN_vkCmdCopyImage2 next,VkCommandBuffer cmd,const VkCopyImageInfo2 *i) {
+    discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
+    next(cmd,i);
+}
+void onCmdBlitImage2(PFN_vkCmdBlitImage2 next,VkCommandBuffer cmd,const VkBlitImageInfo2 *i) {
+    discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
+    next(cmd,i);
+}
+void onCmdResolveImage2(PFN_vkCmdResolveImage2 next,VkCommandBuffer cmd,const VkResolveImageInfo2 *i) {
+    discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
     next(cmd,i);
 }
 static void track_buffer_upload(VkBuffer src,VkBuffer dst,u32 count,const auto *copies) {

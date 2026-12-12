@@ -20,9 +20,14 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
         auto image=std::make_shared<ef::Data>();
         image->identify_game_view(meta->second.serial);
         image->imageViewSerial=vi->second.serial;
-        image->width=meta->second.width;image->height=meta->second.height;image->image=true;
+        const auto &view=vi->second;
+        image->width=std::max(1u,meta->second.width>>view.level);
+        image->height=std::max(1u,meta->second.height>>view.level);image->image=true;
         image->format="dxgi"+std::to_string(vi->second.format?vi->second.format:meta->second.format);
-        image->mips=meta->second.mips;
+        image->mips=std::min(view.levels,meta->second.mips-view.level);
+        image->gamePixels=[handle=entry->image.imageView,id=view.serial,revision=meta->second.revision](ef::ImagePixels *out) {
+            return original_pixels(handle,id,revision,out);
+        };
         return {image,0,0,source};
     }
     auto &b=entry->buffer;
@@ -222,7 +227,7 @@ static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout
             }
         }
         const VkDescriptorImageInfo *gameImage=nullptr;
-        if (v.data->imageViewSerial) {
+        if (v.original>=0 && v.data->imageViewSerial) {
             // A REF to another game slot retains its exact view (including
             // swizzles), not a newly allocated image of the same dimensions.
             // Only borrow an image still bound by the game for this draw.

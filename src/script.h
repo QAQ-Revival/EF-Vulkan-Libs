@@ -10,6 +10,7 @@
 namespace ef {
 using Bytes = std::vector<unsigned char>;
 struct Texture;
+struct ImagePixels;
 
 // Views of game data live only for the current draw. A reference retained
 // by a script owns its bytes, including snapshots used by a later draw.
@@ -27,6 +28,8 @@ struct Data {
     // Borrow mapped bytes under the recording registry lock. No pointer
     // to game memory is retained when that lock is released.
     std::function<std::span<const unsigned char>()> mapped;
+    // A null destination only checks whether this game view is current.
+    std::function<bool(ImagePixels *)> gamePixels;
     std::function<float()> filterLookup;
     u32 identity{};
     uint64_t imageViewSerial{};

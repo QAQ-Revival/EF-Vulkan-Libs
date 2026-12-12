@@ -70,7 +70,7 @@ VkImageView Texture::sampled(uint16_t requested) {
     usage.usage=VK_IMAGE_USAGE_SAMPLED_BIT;
     VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     info.pNext=&usage;
-    info.image=image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;info.format=other;
+    info.image=image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;info.format=other;info.components=components;
     info.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,mips,0,1};
     VkImageView result{};
     if (createView(device,&info,nullptr,&result)!=VK_SUCCESS) return {};
@@ -89,7 +89,7 @@ VkImageView Texture::storage() {
     return result;
 }
 
-static bool plan_levels(ImagePixels &out,u32 count) {
+bool plan_levels(ImagePixels &out,u32 count) {
     if (!count || count>u32(std::bit_width(std::max(out.width,out.height)))) return false;
     size_t bytes=0;
     out.levels.resize(count);
