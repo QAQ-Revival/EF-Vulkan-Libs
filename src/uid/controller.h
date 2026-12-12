@@ -1,4 +1,5 @@
 #pragma once
+#include "observation.h"
 #include "settings.h"
 #include <array>
 #include <cstdint>
@@ -22,6 +23,7 @@ struct Scene {
     virtual void release(Weak handle)=0;
     virtual bool active(Object object)=0;
     virtual bool read(Object object,Display &state)=0;
+    // Success includes a readback of both fields matching the requested state.
     virtual bool change(Object object,Display before,Display after)=0;
 protected:
     ~Scene()=default;
@@ -36,7 +38,7 @@ class Controller {
     };
     std::array<Tracked,24> tracked{};
     Settings settings;
-    unsigned failed{};
+    unsigned failed{},hidden{},restored{};
     std::uint64_t nextSearch{};
     void forget(Scene &scene,Tracked &item);
     void sync(Scene &scene,Tracked &item,Object object,bool enabled);
@@ -46,5 +48,6 @@ public:
     void before_mesh(Scene &scene,Object object);
     bool tracking() const;
     unsigned controlled() const;
+    Observation observation() const; // Last frame or mesh callback only.
 };
 }

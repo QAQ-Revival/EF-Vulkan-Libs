@@ -41,6 +41,7 @@ add_library(efrules STATIC
   src/rig/skeleton.cpp src/rig/skeleton.h
   src/rig/identity.cpp src/rig/identity.h
   src/uid/controller.cpp src/uid/controller.h
+  src/uid/observation.h
   src/uid/settings.cpp src/uid/settings.h
   src/uid/visibility.cpp src/uid/visibility.h
   src/uid/legacy.cpp src/uid/legacy.h

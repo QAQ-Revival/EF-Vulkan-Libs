@@ -34,7 +34,57 @@ struct FakeScene : Scene {
     }
 };
 
+int observation_windows() {
+    FakeScene s;
+    auto &menu=s.labels[1],&card=s.labels[2];
+    menu.visible=false;
+    menu.state={12,false};
+    Controller c;
+    ObservationWindow window;
+    const Settings hide{7,7};
+    const auto request=hide.controlled|(hide.hidden<<3);
+    window.select(request);
+    const auto first=window.request();
+    c.frame(s,hide,1);
+    CHECK(window.record(first,c.observation()));
+    // Both pages open and close between two render-thread reports.
+    for (auto *page:{&menu,&card}) {
+        page->visible=true;
+        c.before_mesh(s,page);
+        CHECK(window.record(first,c.observation()));
+        page->visible=false;
+        c.before_mesh(s,page);
+        CHECK(window.record(first,c.observation()) && c.controlled()==1);
+    }
+    window.select(request); // Same selection on reload.
+    CHECK(window.request()==first && (window.snapshot().masks==Observation{7,7,0}));
+    const auto previous=window.select(7);
+    CHECK(previous.request==first && previous.masks.seen==7 && window.snapshot().masks==Observation{});
+    menu.visible=card.visible=true;
+    c.frame(s,{7,0},2);
+    CHECK(window.record(window.request(),c.observation()));
+    CHECK((window.snapshot().masks==Observation{7,0,7}));
+    c.frame(s,{7,0},3);
+    CHECK(!c.observation().restored && window.snapshot().masks.restored==7);
+    window.select(request);
+    CHECK(!window.record(first,previous.masks)); // Delayed callback after A -> B -> A.
+    CHECK(window.snapshot().masks==Observation{});
+
+    menu.state={0,false};
+    card.state={19,true};
+    c.frame(s,hide,4);
+    CHECK((c.observation()==Observation{7,7,0}));
+    c.frame(s,{7,0},5);
+    CHECK((c.observation()==Observation{7,0,1})); // Empty / culled at entry.
+    c.frame(s,hide,6);
+    s.labels[0].state={18,false}; // Already restored by the page.
+    c.frame(s,{},7);
+    CHECK(!c.observation().restored && !c.tracking());
+    return 0;
+}
+
 int main() {
+    if (observation_windows()) return 1;
     auto mixed=parse_settings("\xef\xbb\xbf[uid]\r\nwatermark=hide\nmenu = show\n; note\ncard=inherit\n");
     CHECK(mixed.valid && mixed.controlled==3 && mixed.hidden==1);
     CHECK(!parse_settings("[uid]\nmenu=hide\nmenu=show").valid);
@@ -66,7 +116,7 @@ int main() {
     CHECK(hud.state.limit==11 && !hud.state.culled);
     card.fail=true;
     c.frame(s,hide,21);
-    CHECK(c.controlled()==3);
+    CHECK(c.controlled()==3 && c.observation().hidden==3);
     card.fail=false;
     c.frame(s,hide,22);
     CHECK(c.controlled()==7);
@@ -87,7 +137,7 @@ int main() {
     CHECK(c.controlled()==6);
     card.kind=Target::Other;
     c.frame(s,hide,24);
-    CHECK(c.controlled()==2 && card.state.limit==35 && !card.state.culled);
+    CHECK(c.controlled()==2 && card.state.limit==35 && !card.state.culled && !c.observation().restored);
     other.kind=Target::Menu;
     c.before_mesh(s,&other);
     menu.visible=false;

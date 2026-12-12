@@ -91,6 +91,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
     if (d && d == active.load()) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
+        uid::report(rt->log);
         uid::suspend();
         track_meshes.store(false);
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);

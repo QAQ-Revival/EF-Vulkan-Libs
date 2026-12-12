@@ -18,15 +18,16 @@ struct Ui {
     Canvas canvas{};
     Mesh mesh{};
     std::atomic<State> state{State::Idle};
-    std::atomic<unsigned> requested{};
+    ObservationWindow window;
     std::atomic<uint64_t> lease{};
     std::atomic<DWORD> mainThread{};
     // Only accessed on the UI thread.
-    unsigned applied{};
+    ObservationWindow::Request applied;
     uint64_t nextFrame{};
     bool syncing{};
     // Only accessed by the render thread, under the existing runtime lock.
     State reported=State::Idle;
+    ObservationWindow::Snapshot lastWindow;
     unsigned lastMask{};
     unsigned attempts{};
     uint64_t nextAttempt{};
@@ -36,19 +37,22 @@ struct Ui {
 Ui &ui() {static auto *service=new Ui;return *service;}
 
 void publish(Ui &s,uint64_t now) {
-    const auto mask=s.controller.controlled();
+    const auto event=s.controller.observation();
+    if (!s.window.record(s.applied,event)) return;
+    const auto mask=event.seen;
     // Include the exact settings that produced the acknowledgement so
     // a reload cannot mistake an old "show" for a confirmed "hide".
-    s.lease.store(mask?((now+1000)<<9)|(s.applied<<3)|mask:0,std::memory_order_release);
+    s.lease.store(mask?((now+1000)<<9)|(s.applied.settings()<<3)|mask:0,std::memory_order_release);
 }
 
 void tick(Ui &s) {
-    const auto desired=s.requested.load(std::memory_order_acquire);
-    if (!desired && !s.controller.tracking()) {s.applied=0;return;}
+    const auto request=s.window.request();
+    const auto desired=request.settings();
+    if (!desired && !s.controller.tracking()) {s.applied=request;return;}
     auto now=GetTickCount64();
-    if (s.applied==desired && now<s.nextFrame) return;
+    if (s.applied==request && now<s.nextFrame) return;
     s.nextFrame=now+125;
-    s.applied=desired;
+    s.applied=request;
     s.controller.frame(s.scene,{desired&7,(desired>>3)&7},now);
     publish(s,now);
 }
@@ -75,10 +79,11 @@ void canvas_event(Object info) {
 
 void generate_mesh(Object label,Object info) {
     auto &s=ui();
-    if (s.mainThread.load()==GetCurrentThreadId() && !s.syncing && (s.requested.load() || s.applied)) {
+    const auto request=s.window.request();
+    if (s.mainThread.load()==GetCurrentThreadId() && !s.syncing && (request.settings() || s.applied.settings())) {
         s.syncing=true;
         try {
-            if (s.applied!=s.requested.load()) tick(s);
+            if (s.applied!=request) tick(s);
             s.controller.before_mesh(s.scene,label);
             publish(s,GetTickCount64());
         } catch (...) {s.lease.store(0);}
@@ -126,6 +131,15 @@ State connect(Ui &s) {
     MH_RemoveHook(canvas);
     return State::Unavailable;
 }
+
+void report_window(Ui &s,std::ostream &log,ObservationWindow::Snapshot window,unsigned mask) {
+    auto state=window.request.settings()?s.state.load():State::Idle;
+    if (s.reported==state && s.lastMask==mask && s.lastWindow==window) return;
+    s.reported=state;s.lastMask=mask;s.lastWindow=window;
+    const auto &m=window.masks;
+    log<<"UID controls "<<labels[unsigned(state)]<<" confirmed="<<mask
+       <<" seen="<<m.seen<<" hiddenReadback="<<m.hidden<<" restored="<<m.restored<<std::endl;
+}
 }
 
 void configure(const std::filesystem::path &base,std::ostream &log) {
@@ -133,7 +147,13 @@ void configure(const std::filesystem::path &base,std::ostream &log) {
     if (!settings.valid) {log<<"UID settings unrecognised; previous selection retained\n";return;}
     auto &s=ui();
     const auto desired=settings.controlled|(settings.hidden<<3);
-    if (s.requested.exchange(desired)!=desired) s.lease.store(0);
+    if (s.window.request().settings()!=desired) {
+        // Flush the previous window even if a reload preceded the 10 s log.
+        const auto mask=confirmed().controlled;
+        const auto previous=s.window.select(desired);
+        s.lease.store(0);
+        report_window(s,log,previous,mask);
+    }
     const auto state=s.state.load();
     s.attempts=0;
     s.nextAttempt=0;
@@ -145,7 +165,7 @@ void configure(const std::filesystem::path &base,std::ostream &log) {
 
 void on_frame() {
     auto &s=ui();
-    if (s.state.load()!=State::Pending || !s.requested.load()) return;
+    if (s.state.load()!=State::Pending || !s.window.request().settings()) return;
     // The Vulkan device can predate the managed UI assemblies. Retry from
     // foreground frames only, with no sleeping worker during device shutdown.
     const auto now=GetTickCount64();
@@ -162,7 +182,7 @@ void on_frame() {
 }
 
 void suspend() {
-    ui().requested.store(0);
+    ui().window.select(0);
     ui().lease.store(0);
 }
 Settings confirmed() noexcept {
@@ -170,16 +190,12 @@ Settings confirmed() noexcept {
     const auto lease=s.lease.load(std::memory_order_acquire);
     const auto applied=unsigned(lease>>3)&63;
     if (!lease || GetTickCount64()>=(lease>>9) ||
-        applied!=s.requested.load(std::memory_order_acquire)) return {};
+        applied!=s.window.request().settings()) return {};
     const auto mask=unsigned(lease)&7;
     return {mask,mask&(applied>>3)};
 }
 void report(std::ostream &log) {
     auto &s=ui();
-    auto state=s.requested.load()?s.state.load():State::Idle;
-    auto mask=confirmed().controlled;
-    if (s.reported==state && s.lastMask==mask) return;
-    s.reported=state;s.lastMask=mask;
-    log<<"UID controls "<<labels[unsigned(state)]<<" confirmed="<<mask<<std::endl;
+    report_window(s,log,s.window.snapshot(),confirmed().controlled);
 }
 }

@@ -20,5 +20,6 @@ class Visibility {
 public:
     Display update(Display current,bool hide) noexcept;
     bool owned() const noexcept;
+    bool restores_visible() const noexcept {return restoreLimit>0 && restoreCull;}
 };
 }

@@ -168,6 +168,7 @@ bool discovery() {
     CHECK(c.controlled()==4 && card.display.culled);
     c.frame(s,{},2);
     CHECK(!card.display.culled && card.display.limit==23 && w.handles.empty());
+    CHECK((c.observation()==Observation{0,0,4})); // Releasing to inherit.
     w.classes[6].methods[1].arg=Boolean;
     CHECK(!s.discover(&w));
     return true;
@@ -212,6 +213,7 @@ bool paths_and_restore() {
     c.frame(s,{7,0},3);
     CHECK(hud.display.limit==41 && !hud.display.culled);
     CHECK(card.display.limit==0 && !card.display.culled);
+    CHECK((c.observation()==Observation{5,0,1}));
     c.frame(s,{},4);
     CHECK(!c.tracking() && w.handles.empty() && w.released==3 && !w.badCall);
     return true;
@@ -268,10 +270,20 @@ bool invocation_errors() {
     w.ignoreWrite=true;
     Controller c;
     c.frame(s,{2,2},3);
-    CHECK(!c.controlled() && w.writes && !w.badCall);
+    CHECK(!c.controlled() && w.writes && !w.badCall && !c.observation().hidden);
     w.ignoreWrite=false;
     c.frame(s,{},4);
     CHECK(!c.tracking());
+    // Ignore both restoration setters. Readback must fail and remain retryable.
+    c.frame(s,{2,2},5);
+    CHECK(c.observation().hidden==2);
+    w.ignoreWrite=true;
+    c.frame(s,{2,0},6);
+    CHECK(!c.controlled() && !c.observation().restored);
+    w.ignoreWrite=false;
+    c.frame(s,{2,0},7);
+    CHECK((c.observation()==Observation{2,0,2}));
+    c.frame(s,{},8);
     s.api.object_unbox=[](Object)->Object{return nullptr;};
     Display out{};
     CHECK(!s.read(&menu.text,out) && !s.active(&menu.text));

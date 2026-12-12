@@ -14,7 +14,8 @@ void Controller::sync(Scene &scene,Tracked &item,Object object,bool enabled) {
     auto saved=item.visibility;
     const bool hide=enabled && settings.hides(item.target);
     auto after=saved.update(before,hide);
-    if (after.limit!=before.limit || after.culled!=before.culled) {
+    const bool changed=after.limit!=before.limit || after.culled!=before.culled;
+    if (changed) {
         if (!scene.change(object,before,after)) {
             // A setter could have succeeded before the other failed.
             if (hide) item.visibility=saved;
@@ -22,9 +23,16 @@ void Controller::sync(Scene &scene,Tracked &item,Object object,bool enabled) {
             return;
         }
     }
+    // Count only verified writes that restore both owned visibility fields.
+    const bool restore=!hide && changed && item.visibility.restores_visible() &&
+                       after.limit>0 && !after.culled;
     item.visibility=saved;
+    if (enabled) item.confirmed=scene.active(object);
+    if (item.confirmed && hide && after.limit==0 && after.culled) hidden|=bit;
+    // On release to inherit, report the hand-back of the tracked instance
+    // without turning it into a live confirmation or querying the page again.
+    if (restore && (item.confirmed || !settings.manages(item.target))) restored|=bit;
     if (!enabled) forget(scene,item);
-    else item.confirmed=scene.active(object);
 }
 
 void Controller::observe(Scene &scene,Object object) {
@@ -48,6 +56,7 @@ void Controller::observe(Scene &scene,Object object) {
 }
 
 void Controller::before_mesh(Scene &scene,Object object) {
+    hidden=restored=0;
     if (settings.controlled) observe(scene,object);
 }
 
@@ -62,10 +71,15 @@ unsigned Controller::controlled() const {
     return matched&~failed&settings.controlled;
 }
 
+Observation Controller::observation() const {
+    const auto mask=controlled();
+    return {mask,hidden&mask,restored&~failed};
+}
+
 void Controller::frame(Scene &scene,Settings next,std::uint64_t now) {
     const bool changed=next!=settings;
     settings=next;
-    failed=0;
+    failed=hidden=restored=0;
     const bool search=changed || now>=nextSearch;
     for (auto &item:tracked) {
         if (!item.handle) continue;
