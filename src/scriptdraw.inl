@@ -383,6 +383,28 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         ++rt->fallback;
         return false;
     }
+    // Compare only CPU-resident replacement records. Shadows and outlines
+    // use different shader families and need not share the colour config.
+    if (in.depth && (in.outputs==3 || in.outputs==31) && in.materials[0]>=0 &&
+        in.instances==1 && result.draws.front().slots.wideBlend) {
+        using D=ef::SampledDepth;
+        const auto compare=s.depth.get(rt->sampleStart.load(),layout.dynamicDepth,D::Compare,int(layout.depthCompare));
+        const auto stencil=s.depth.get(rt->sampleStart.load(),layout.dynamicDepth,D::Stencil,layout.stencil);
+        const bool colour=in.outputs==3;
+        if (colour?(compare==VK_COMPARE_OP_EQUAL && !stencil):compare==VK_COMPARE_OP_GREATER_OR_EQUAL) {
+            const auto &part=result.draws.front();
+            const auto view=rt->desc.imageViews.find(attachment_view(s,targets,8));
+            if (view!=rt->desc.imageViews.end()) for (auto i:{2,1,3}) {
+                if (in.vsSize[i]<4000) continue;
+                const auto cb=ef::PoseSample::resident(part.slots.get(ef::DrawSlots::VertexConstants,i));
+                if (cb.size()<ef::InstanceWindow::size) continue;
+                const u32 region[]={in.first,in.count,in.start,part.draw.first,part.draw.count,part.start};
+                rt->transitions.pass(view->second.serial,in.hash,ef::crc32c(region,sizeof(region)),
+                    ef::crc32c(cb.data(),ef::InstanceWindow::size),colour);
+                break;
+            }
+        }
+    }
     if (rt->sampleStart) sample_draw(s,layout,in,result,batch);
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->replaced;

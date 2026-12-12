@@ -41,7 +41,9 @@ int main() {
     std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
         << "[TextureOverrideReplace]\nhash=" << std::setw(8) << ef::crc32c(indices,6)
-        << "\nmatch_first_index=0\nif ib->Format==DXGI_FORMAT_R16_UINT && ib->Stride==2\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\ndrawindexed=auto\nendif\n"
+        << "\nmatch_first_index=0\nif first_instance==0\n$startFrame=frame_number\nendif\n"
+        << "if ib->Format==DXGI_FORMAT_R16_UINT && ib->Stride==2\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\n"
+        << "if first_instance==0 || frame_number==$startFrame+1\ndrawindexed=auto\nendif\nendif\n"
         << "[ResourceIB]\nfilename=m.ib\nformat=R16_UINT\n"
         << "[ResourceVB]\nfilename=m.vb\nstride=8\n"
         << "[TextureOverrideSkip]\nhash=" << std::setw(8) << ef::crc32c(indices+3,6) << "\nhandling=skip\n"
@@ -241,6 +243,7 @@ ${end} = OpLabel\n
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
+    API(QueueSubmit);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
     API(CreateDescriptorUpdateTemplate); API(UpdateDescriptorSetWithTemplate); API(DestroyDescriptorUpdateTemplate);
     API(CreatePipelineLayout); API(DestroyPipelineLayout); API(DestroyPipeline); API(DestroyShaderModule);
@@ -419,7 +422,7 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=23;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -446,7 +449,7 @@ ${end} = OpLabel\n
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<queries;++i) {
+    for (u32 i=0;i<queries-2;++i) {
         if (i==12) {
             VkDeviceSize empty=sizeof(indices)+sizeof(vertices);
             CmdBindVertexBuffers(cmd,2,1,&b,&empty);
@@ -469,11 +472,37 @@ ${end} = OpLabel\n
     VK(vkEndCommandBuffer(cmd));
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
-    VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
+    VkSemaphoreCreateInfo semInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphore ready;
+    VK(vkCreateSemaphore(d,&semInfo,nullptr,&ready));
+    submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&ready;
+    VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
+    // Record both passes of a second frame before the first presentation.
+    // They must both see the incremented frame number exactly once.
+    VK(AllocateCommandBuffers(d,&ca,&cmd));
+    VK(BeginCommandBuffer(cmd,&begin));
+    CmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
+    CmdBindVertexBuffers(cmd,0,1,&b,&offset);
+    CmdBindVertexBuffers(cmd,2,1,&b,&offset);
+    CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    for (u32 i=queries-2;i<queries;++i) {
+        vkCmdBeginQuery(cmd,qp,i,0);
+        CmdDrawIndexed(cmd,3,1,0,0,i-(queries-2)+1);
+        vkCmdEndQuery(cmd,qp,i);
+    }
+    vkCmdEndRenderPass(cmd);
+    VK(vkEndCommandBuffer(cmd));
+    VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    submit.signalSemaphoreCount=0;
+    submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&ready;submit.pWaitDstStageMask=&wait;
+    VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
+    vkDestroySemaphore(d,ready,nullptr);
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes):";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
@@ -482,6 +511,7 @@ ${end} = OpLabel\n
     CHECK(!samples[16] && samples[17]==samples[13]);
     CHECK(samples[18]==samples[13] && !samples[19] && samples[20]==samples[13]);
     CHECK(samples[21]==samples[0] && samples[22]==samples[13]);
+    CHECK(samples[23]==samples[0] && samples[24]==samples[0]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

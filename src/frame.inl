@@ -62,6 +62,7 @@ static void sample_menu_key(uint64_t now) {
     rt->lastKeySample=now;
     DWORD owner=0;
     if (auto window=GetForegroundWindow()) GetWindowThreadProcessId(window,&owner);
+    rt->transitions.focus(owner==GetCurrentProcessId());
     if (owner!=GetCurrentProcessId()) {rt->slash={};return;}
     rt->slash.sample((GetAsyncKeyState(VK_OEM_2)&0x8000)!=0);
 }

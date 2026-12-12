@@ -42,12 +42,12 @@ struct MenuKey {
 // to advance a script batch whose commands are still being recorded.
 struct FrameClock {
     using Tick=uint64_t;
-    Tick markerId{},markerTime{},submitTime{};
+    Tick markerId{},markerTime{},submitTime{},lastScript{},recordStart{};
     bool drew=true,submitted{},markerSeen{},submitSeen{};
     uint32_t owner{},peak{};
     uintptr_t scriptQueue{};
     bool recording{},scriptBatch{},ready{},advanced{};
-    uint32_t batches{},signalled{},handoffs{},duringRecording{};
+    uint32_t batches{},signalled{},handoffs{},duringRecording{},late{};
     bool recentMarker(Tick now) const {return markerSeen && now-markerTime<500;}
     void consume() {submitted=scriptBatch=ready=false;}
     bool marker(Tick id,Tick now) {
@@ -57,7 +57,14 @@ struct FrameClock {
         consume();
         return !std::exchange(advanced,false);
     }
-    void submission(uint32_t thread,uint32_t draws,Tick now,bool scripts=false,bool signals=false,uintptr_t queue=0) {
+    void submission(uint32_t thread,uint32_t draws,Tick now,bool scripts=false,bool signals=false,uintptr_t queue=0,
+                    Tick through=0) {
+        // An earlier command buffer can reach the queue while a later one
+        // is still being recorded. Its signal cannot close that later batch.
+        if (scripts && recording && through && through<lastScript) {
+            ++late;
+            return;
+        }
         // A last batch can consist only of the signal for presentation.
         if (signals && scriptBatch && !recording && thread==owner && queue==scriptQueue) ready=true;
         if (!draws) return;
@@ -78,8 +85,11 @@ struct FrameClock {
         if (signals || scripts || !advanced) submitted=true;
     }
     bool before_script(Tick now) {
+        ++lastScript;
+        if (!recording) recordStart=now;
+        const bool start=ready && !recording && !recentMarker(now);
         recording=drew=true;
-        if (!ready || advanced || recentMarker(now)) return false;
+        if (!start) return false;
         consume();
         advanced=true;
         ++handoffs;
@@ -88,10 +98,10 @@ struct FrameClock {
     bool present(Tick now) {
         if (recentMarker(now)) return false;
         if (std::exchange(advanced,false)) return false;
-        if (submitSeen && now-submitTime<500) {
-            if (recording) {++duringRecording;return false;}
-            if (!submitted) return false;
-        }
+        // Do not strand the UI if the game abandoned a command buffer
+        // while recreating the swapchain or switching render paths.
+        if (submitSeen && recording && now-recordStart<2000) {++duringRecording;return false;}
+        if (submitSeen && now-submitTime<500 && !submitted) return false;
         if (!submitted && !drew) return false;
         consume();
         drew=recording=false;

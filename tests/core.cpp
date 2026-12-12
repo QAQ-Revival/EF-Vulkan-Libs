@@ -1,6 +1,7 @@
 #include "script.h"
 #include "small_kernels.h"
 #include "frame_clock.h"
+#include "frame_trace.h"
 #include "depth_probe.h"
 #include "pose_sample.h"
 #include "mesh_cache.h"
@@ -54,6 +55,54 @@ int main() {
     generated.submission(1,500,21,true,true);
     CHECK(!generated.before_script(22) && !generated.present(23));
     CHECK(generated.marker(10,24));
+    ef::FrameClock resumed;
+    CHECK(!resumed.before_script(10));
+    resumed.submission(1,600,11,true,true,8,resumed.lastScript);
+    CHECK(resumed.present(12));
+    CHECK(!resumed.before_script(13)); // depth recording begins
+    const auto early=resumed.lastScript;
+    CHECK(!resumed.before_script(14)); // later command buffer has begun
+    resumed.submission(1,350,15,true,true,8,early);
+    CHECK(resumed.late==1 && !resumed.present(650)); // restoring focus after a pause
+    CHECK(!resumed.before_script(651)); // colour must keep the depth frame
+    resumed.submission(1,340,652,true,true,8,resumed.lastScript);
+    CHECK(resumed.before_script(653));
+    resumed.submission(1,690,654,true,true,8,resumed.lastScript);
+    CHECK(resumed.before_script(655)); // two complete frames before presentation
+    CHECK(!resumed.present(656) && !resumed.before_script(657));
+    CHECK(resumed.present(2700)); // abandoned recording cannot stall script input
+    ef::FrameTrace trace;
+    std::vector<ef::FrameTrace::Sample> timeline;
+    auto record=[&](const auto &s){timeline.push_back(s);};
+    trace.focus(true);
+    for (unsigned frame=1;frame<=8;++frame) {
+        trace.submit(true);
+        trace.present(false);
+        trace.pass(5,9,20,101,false);
+        trace.pass(5,9,20,101,true);
+        CHECK(!trace.finish(frame,'P',record));
+    }
+    CHECK(timeline.empty());
+    trace.focus(false);
+    trace.present(true);
+    trace.pass(5,9,20,101,false);
+    trace.pass(5,9,20,102,false);
+    trace.pass(5,9,20,101,true);
+    trace.pass(6,9,20,103,true); // independent depth target
+    CHECK(trace.finish(9,'D',record));
+    CHECK(timeline.size()==7 && timeline.front().frame==3 && timeline.front().paired==1);
+    CHECK(timeline.back().focusChange && timeline.back().during==1 && timeline.back().mismatches==1 &&
+        timeline.back().example==9 && timeline.back().unpaired==1);
+    for (unsigned frame=10;frame<=11;++frame) {
+        for (int j=0;j<4;++j) trace.present(false);
+        CHECK(trace.finish(frame,'P',record)==(frame==11));
+    }
+    CHECK(timeline.back().rateChange && timeline.back().multi);
+    for (unsigned frame=12;frame<=14;++frame) {
+        trace.present(false);
+        CHECK(trace.finish(frame,'P',record)==(frame==14));
+    }
+    CHECK(timeline.back().rateChange && !timeline.back().multi);
     ef::Slots model;
     model.wideBlend=true;
     model.ib=allocate(4);model.ib.data->stride=2;

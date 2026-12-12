@@ -10,6 +10,7 @@
 #include "images.h"
 #include "activity.h"
 #include "frame_clock.h"
+#include "frame_trace.h"
 #include "depth_probe.h"
 #include "pose_sample.h"
 #include "mesh_cache.h"
@@ -81,7 +82,7 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
-    bool scripted{};
+    uint64_t lastScript{};
     ef::SampledDepth depth;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
@@ -175,6 +176,7 @@ struct Runtime {
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
     ef::FrameClock clock;
+    ef::FrameTrace transitions;
     ef::FrameTimes frameTimes;
     ef::MenuKey slash;
     uint64_t lastKeySample{};
@@ -383,9 +385,9 @@ void log_frame() {
     rt->log<<"frame submissions scripts="<<std::exchange(clock.batches,0u)
            <<" signalled="<<std::exchange(clock.signalled,0u)
            <<" beforeNextDraw="<<std::exchange(clock.handoffs,0u)
-           <<" presentsDuringRecording="<<std::exchange(clock.duringRecording,0u)<<'\n';
-    rt->sampleStart=rt->frame+1;
-    rt->samples.clear();
+           <<" presentsDuringRecording="<<std::exchange(clock.duringRecording,0u)
+           <<" earlierBatches="<<std::exchange(clock.late,0u)<<'\n';
+    if (!rt->sampleStart) rt->sampleStart=rt->frame+1;
 }
 
 void release(Upload &u) {
@@ -448,7 +450,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
-    rt->clock={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
+    rt->clock={};rt->transitions={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
     rt->samples.clear();rt->sampleStart=0;
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
@@ -828,7 +830,7 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
 }
 #include "scriptdraw.inl"
 static void sample_menu_key(uint64_t now);
-void end_frame();
+void end_frame(char boundary);
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     std::unique_lock lock(rt->guard,std::try_to_lock);
     if (!lock) {
@@ -856,8 +858,8 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     ++rt->tested;
     const auto hash=region_crc(ib->second,offset,data);
     if (rt->scripts.interested(hash,count,first,base)) {
-        if (rt->clock.before_script(GetTickCount64())) end_frame();
-        s.scripted=true;
+        if (rt->clock.before_script(GetTickCount64())) end_frame('D');
+        s.lastScript=rt->clock.lastScript;
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }
         catch (...) { ++rt->fallback;return false; }
     }
@@ -870,7 +872,7 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
 }
 #include "frame.inl"
 #include "present.inl"
-void end_frame() {
+void end_frame(char boundary) {
     rt->frameTimes.note(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     if (rt->sampleStart && rt->frame==rt->sampleStart+1) {
@@ -880,7 +882,15 @@ void end_frame() {
         rt->sampleStart=0;
         rt->log.flush();
     }
+    const bool capture=rt->transitions.finish(rt->frame,boundary,[](const auto &s) {
+        rt->log<<"transition frame="<<s.frame<<" by="<<s.boundary<<" focus="<<s.focus
+               <<" focusChanged="<<s.focusChange<<" multi="<<s.multi<<" rateChanged="<<s.rateChange
+               <<" presents="<<s.presents<<" during="<<s.during<<" batches="<<s.batches
+               <<" signalled="<<s.signals<<" paired="<<s.paired<<" unmatched="<<s.unpaired
+               <<" mismatches="<<s.mismatches<<" example="<<std::hex<<s.example<<std::dec<<'\n';
+    });
     ++rt->frame;
+    if (capture && !rt->sampleStart) rt->sampleStart=rt->frame;
     rt->meshes.expire(rt->frame);
     Timing::Measure timer{rt->uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
@@ -889,7 +899,7 @@ void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapch
     next(device,swapchain,info);
     if (device==active.load() && info && info->marker==VK_LATENCY_MARKER_PRESENT_START_NV) {
         std::unique_lock lock(rt->guard);
-        if (rt->clock.marker(info->presentID,GetTickCount64())) end_frame();
+        if (rt->clock.marker(info->presentID,GetTickCount64())) end_frame('R');
     }
 }
 void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 count,const VkCommandBuffer *children) {
@@ -900,7 +910,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;
             parent.indexed+=found->second.indexed;
-            parent.scripted|=found->second.scripted;
+            parent.lastScript=std::max(parent.lastScript,found->second.lastScript);
             const auto &checks=found->second.instances;
             if (!checks.empty() && parent.instances.size()<512)
                 parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
@@ -912,7 +922,8 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
     u32 draws=0;
-    bool scripted=false,signals=false;
+    uint64_t lastScript=0;
+    bool signals=false;
     for (u32 i=0;i<n;++i) {
         const auto &s=submits[i];
         if constexpr (std::is_same_v<Submit,VkSubmitInfo>) signals|=s.signalSemaphoreCount!=0;
@@ -921,7 +932,7 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
             auto it=rt->commands.find(cmd);
             if (it==rt->commands.end()) return;
             draws+=it->second.indexed;
-            scripted|=it->second.scripted;
+            lastScript=std::max(lastScript,it->second.lastScript);
             for (const auto &check:it->second.instances) {
                 const auto bytes=check.window.read();
                 if (bytes.empty()) {++rt->unavailableWindows;continue;}
@@ -939,7 +950,8 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
     }
     const auto now=GetTickCount64();
     sample_menu_key(now);
-    rt->clock.submission(GetCurrentThreadId(),draws,now,scripted,signals,reinterpret_cast<uintptr_t>(queue));
+    if (lastScript) rt->transitions.submit(signals);
+    rt->clock.submission(GetCurrentThreadId(),draws,now,lastScript!=0,signals,reinterpret_cast<uintptr_t>(queue),lastScript);
 }
 VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
     note_submission(q,n,submits);
@@ -956,7 +968,10 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
     {
         std::unique_lock lock(rt->guard);
         if (active.load()) sample_menu_key(GetTickCount64());
-        if (active.load() && rt->clock.present(GetTickCount64())) end_frame();
+        if (active.load()) {
+            rt->transitions.present(rt->clock.recording);
+            if (rt->clock.present(GetTickCount64())) end_frame('P');
+        }
         if (active.load() && info->swapchainCount==1) {
             try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
             if (done) {
