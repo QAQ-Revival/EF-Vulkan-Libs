@@ -1,6 +1,6 @@
 ---
 name: efmi-rabbitfx-to-native
-description: 为终末地单个 EFMI Mod 只读扫描 RabbitFX 依赖，按绘制核对材质并生成 EF-Vulkan-Libs 原生材质的独立迁移预览。用于兼容性评估、缺失能力定位、旧脚本改动后的原生入口对照，不负责激活、批量转库或修改共享 RabbitFX。
+description: 为终末地单个 EFMI Mod 只读扫描 RabbitFX 依赖、完整位置形态键和身高头身比例，生成 EF-Vulkan-Libs 原生入口的独立迁移预览。用于兼容性评估、缺失能力定位、旧脚本改动后的原生入口对照，不负责激活、批量转库或修改共享 RabbitFX。
 ---
 
 # EFMI RabbitFX 转原生材质
@@ -13,6 +13,7 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --output "<独�
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --capabilities base-textures,glow,cutout,rain,material-state --output "<独立预览目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard --output "<独立预览目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 104 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard,shape-keys --output "<独立预览目录>"
+python -B scripts/preview.py "<单个 Mod 目录>" --runtime 106 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard,shape-keys,proportions --output "<独立预览目录>"
 ```
 
 省略 `--output` 时只打印 UTF-8 JSON 报告。输出放在源目录及 Mods 树外。不要复制素材、激活预览清单、改动原包或切换后端。
@@ -32,6 +33,13 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 104 --capabilities 
 - `--runtime 104` 配合显式的 `shape-keys` 才会尝试合并连续的形变计算。默认维持原有调用。该模式会读取和核对涉及的位置缓冲区及 HLSL 文件，工作量随文件大小变化。
 - 核对 `shape_review.groups` 中的基准、权重顺序、源文件行号、输出和 `writable_copy`。若后续衣物贴合、轮廓或法线处理还要修改 `cs-u5`，保留独立可写副本。保留其他脚本和共享文件。
 - 只对已经核实计算内容、单一调用、完整调度、16 字节步长和一致顶点数的组生成 `shape`。见到 `shape-preserved` 或 `shape-unresolved` 时，查看原因和保留下来的依赖。不把稀疏形态键、动态分支或不明别名强行合并。
+
+### 可选的身高与头部比例
+
+- `.106` 起显式加入 `proportions`。与 `shape-keys` 独立，按需保留原有能力组合。只有通过核对并生成相应命令时才把能力写入清单。
+- 核对 `proportions_review.helpers` 的调用结构、原分派位置、命令与条件。工具比对完整调用段、空间身份和帧龄选择、计算槽、展开相对 include 后的内核及位移场。核对 `inputs` 的文件摘要。预览和单包事务会在写入前复查这些依赖。
+- `height` 只处理选中的 16 行实例配置。带姿态的 `head` 沿用原头骨行号和顶点范围，仅覆盖步长 16 或 40 字节且最多 4096 个顶点的已验证分支。短配置、无效姿态和其余范围保留原分派，所有旧着色器和素材仍须保留。
+- 查看 `retained` 和 `proportions-preserved` 诊断。额外颈部修正、绑定空间变形、面部姿态记录及未经核实的调用保持原样。整份入口与已有原生脚本冲突时保留手改。若现有清单缺少新增比例入口，`entry_review` 会报告 `differs`，单包事务不会覆盖活动清单。
 
 ### 材质与入口
 

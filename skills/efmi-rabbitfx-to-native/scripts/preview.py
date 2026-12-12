@@ -9,12 +9,16 @@ from entry_review import compare_entries, discard_inputs
 from legacy import LegacyMod, disabled
 from migration import Migration
 from preview_output import digest, seal, serialize, write_preview
+from proportions import review_proportions
 from shape_review import review_shapes, verify_shapes
 from trace_draws import call_graph, trace_draws
 
-CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state", "active-material", "discard", "shape-keys")
-SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES[:5], 88: CAPABILITIES[:7], 104: CAPABILITIES}
-DEFAULTS = {v: tuple(c for c in caps if c not in ("rain", "discard", "shape-keys")) for v, caps in SUPPORTED.items()}
+CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state", "active-material", "discard",
+                "shape-keys", "proportions")
+SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES[:5], 88: CAPABILITIES[:7],
+             104: CAPABILITIES[:8], 106: CAPABILITIES}
+DEFAULTS = {v: tuple(c for c in caps if c not in ("rain", "discard", "shape-keys", "proportions"))
+            for v, caps in SUPPORTED.items()}
 
 
 class Preview(LegacyMod):
@@ -33,6 +37,12 @@ class Preview(LegacyMod):
         migration = Migration(self)
         migration.render(calls)
         shapes = review_shapes(self, migration)
+        proportions = None
+        if "proportions" in self.capabilities:
+            proportions = review_proportions(self, migration)
+            # Both preview.write and the single-Mod transaction recheck these
+            # dependencies. Keep the two reports' input maps separate.
+            self.shape_files = self.shape_files | proportions["inputs"]
         self.files = migration.files
         draws = trace_draws(self.blocks, calls, self.issue)
         sources = sorted(self.sources.values(), key=lambda m: m["file"].lower())
@@ -74,6 +84,8 @@ class Preview(LegacyMod):
             "core_proofs": self.core_proofs,
             "shape_review": shapes,
         }
+        if proportions is not None:
+            report["proportions_review"] = proportions
         self.files["events.json"] = serialize({"sections": self.blocks, "bindings": self.bindings})
         self.files["draws.json"] = serialize(draws)
         seal(report, self.files, self.root)
@@ -89,13 +101,14 @@ def main():
     parser.add_argument("mod", type=Path, help="单个 Mod 目录")
     parser.add_argument("--output", type=Path, help="独立预览目录，省略时只打印报告")
     parser.add_argument("--runtime", type=int, choices=sorted(DEFAULTS), default=84, help="目标版本，默认 84")
-    parser.add_argument("--capabilities", help="完整能力集合，形变需显式勾选 shape-keys。例如 " + ",".join(CAPABILITIES))
+    parser.add_argument("--capabilities", help="完整能力集合，形变与比例需显式选择。例如 " + ",".join(CAPABILITIES))
     args = parser.parse_args()
     caps = set(DEFAULTS[args.runtime])
     if args.capabilities is not None:
         caps = {c.strip().lower() for c in args.capabilities.split(",")}
         if "base-textures" not in caps or not caps.issubset(SUPPORTED[args.runtime]):
-            parser.error("须含 base-textures。cutout、rain 从 .85 起可用，material-state 从 .86 起可用，active-material、discard 需要 .88，shape-keys 需要 .104。")
+            parser.error("须含 base-textures。cutout、rain 从 .85 起，material-state 从 .86 起，"
+                         "active-material、discard 需要 .88，shape-keys 需要 .104，proportions 需要 .106。")
     if not args.mod.is_dir() or disabled(args.mod.absolute()) or args.mod.resolve().name.lower() == "mods":
         parser.error("请选择单个已启用的 Mod 目录。")
     preview = Preview(args.mod.resolve(), args.runtime, caps)
