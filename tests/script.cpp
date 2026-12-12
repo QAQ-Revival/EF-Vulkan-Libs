@@ -440,6 +440,13 @@ drawindexed=3,0,0
 hash=12345677
 filter_index=7703
 this=ref ResourceMap
+[TextureOverrideInstanceReads]
+hash=60686868
+match_index_count=3
+ResourceLive=ref vs-cb0
+$startKey=ResourceLive->SpatialHash(12,13,14,1)
+$againKey=vs-cb0->SpatialHash(12,13,14,1)
+$nextKey=ResourceLive->SpatialHash(76,77,78,1)
 )";
     // EFMI needs the file's colour space before dispatching a tint shader.
     // Header-only files ensure the query does not require pixel decoding.
@@ -534,6 +541,25 @@ this=ref ResourceMap
     CHECK(slots.get(ef::DrawSlots::PixelViews,7).data==normal);
     CHECK(slots.get(ef::DrawSlots::PixelViews,6).data && slots.get(ef::DrawSlots::PixelViews,6).data->width==2);
     CHECK(slots.vb[2].data==config);
+    // The same mapped allocation changes in between two game draws.
+    // Only reads within one call and one instance may share the bytes.
+    std::array<float,128> positions{};
+    positions[12]=1;positions[76]=2;
+    unsigned reads=0;
+    auto mapped=std::make_shared<ef::Data>();
+    mapped->mapped=[&] {
+        ++reads;
+        return std::span<const unsigned char>(reinterpret_cast<const unsigned char*>(positions.data()),sizeof(positions));
+    };
+    in.hash=0x60686868;
+    in.resolve=[&](std::string_view name)->ef::View {
+        return name=="vs-cb0"?ef::View{mapped,0,sizeof(positions),32}:ef::View{};
+    };
+    CHECK(!vm.execute(in).failed && reads==2);
+    const auto prior=value("startKey");
+    CHECK(prior==value("againKey") && prior!=value("nextKey"));
+    positions[12]=3;
+    CHECK(!vm.execute(in).failed && reads==4 && prior!=value("startKey"));
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
     std::ofstream("text-case/Core/EFMI/text.ini") << R"(namespace=TextChecks

@@ -221,6 +221,7 @@ struct Scripts::Impl {
     const List *drawing{};
     std::vector<std::array<View,128>> snapshots;
     Compute cs;
+    InstanceWindow instance;
     Dispatch dispatch;
     int textureSlot=-1;
     float frameScale=1;
@@ -1232,11 +1233,22 @@ float Scripts::Impl::query(const Expr &e) {
         return float(format_code(v.data->format));
     }
     if (method=="spatialhash") {
-        auto bytes=v.read(); float scale=arg(3);
+        const float scale=arg(3);
         std::array<int,3> cell{};
         if (!(scale>0)) throw Fault{"spatial scale"};
+        std::array<size_t,3> at;
+        for (int i=0;i<3;++i) at[i]=positive(arg(i))*4ull;
+        auto region=v;
+        const auto base=at[0]/InstanceWindow::size*InstanceWindow::size;
+        if (input && v.data && v.data->mapped && base+InstanceWindow::size<=v.size() &&
+            std::all_of(at.begin(),at.end(),[&](size_t p){return p>=base && p<base+InstanceWindow::size;})) {
+            region.offset+=base;
+            region.length=InstanceWindow::size;
+            for (auto &pos:at) pos-=base;
+        }
+        auto bytes=input?instance.read(region):region.read();
         for (int i=0;i<3;++i) {
-            size_t pos=positive(arg(i))*4ull;
+            const auto pos=at[i];
             if (pos+4>bytes.size()) throw Fault{"missing instance constants"};
             float coord;
             memcpy(&coord,bytes.data()+pos,4);
@@ -1526,7 +1538,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             ++stats.dispatches;
             if (list->second.core) {
                 const auto start=std::chrono::steady_clock::now();
-                const bool done=core_dispatch(path,cs);
+                const bool done=core_dispatch(path,cs,input?&instance:nullptr);
                 stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
                 if (done) break;
             }
@@ -1701,6 +1713,8 @@ Output Scripts::execute(const Input &draw) {
     m.targets={};
     m.snapshots.clear();
     m.cs.inputs={};m.cs.uav={};m.cs.cb={};
+    // A mapped buffer can change between two calls even in one frame.
+    m.instance.source.reset();
     m.input=&draw;
     auto enabled=m.names.find("$\\efmiv1\\enable_mods");
     if (enabled!=m.names.end() && !m.symbols[enabled->second].val) { m.input=nullptr; return result; }

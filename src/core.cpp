@@ -50,6 +50,17 @@ std::span<const unsigned char> View::read() const {
     return {data->bytes->data()+offset,length?length:data->bytes->size()-offset};
 }
 
+std::span<const unsigned char> InstanceWindow::read(const View &v) {
+    if (!v.data || !v.data->mapped || v.size()!=size) return v.read();
+    if (source==v.data && offset==v.offset) return bytes;
+    auto input=v.read();
+    if (input.size()!=size) return {};
+    copy_mapped(bytes.data(),input.data(),size);
+    source=v.data;
+    offset=v.offset;
+    return bytes;
+}
+
 void Data::before_write() {
     zeroFrom=SIZE_MAX;
     recorded.reset();
@@ -156,6 +167,7 @@ struct Buffer {
         if (rw) { output=v.write(); bytes=output; }
         else bytes=v.read();
     }
+    Buffer(const View &view,InstanceWindow *window):v(view),bytes(window?window->read(view):view.read()) {}
     template<class T> T at(size_t i) const {
         if (i >= bytes.size()/sizeof(T)) throw Invalid{};
         T value;
@@ -189,7 +201,7 @@ u32 positive(float x) {
 
 // Execute the small EFMI reference kernels directly on the mapped source
 // data. The same byte layouts are used when publishing Vulkan buffers.
-bool core_dispatch(const std::filesystem::path &source, Compute &c) {
+bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindow *window) {
     auto name = source.filename().wstring();
     std::transform(name.begin(),name.end(),name.begin(),::towlower);
     const auto &p = c.params;
@@ -206,7 +218,7 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
                    name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
             auto written=c.uav[0].data?c.uav[0].data->zeroFrom:SIZE_MAX;
-            Buffer config(c.cb[0]), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
+            Buffer config(c.cb[0],rolling?window:nullptr), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
             const size_t configIndex = size_t(x(4))*4;
             const auto n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
             const bool remapped=x(2)!=0;
@@ -241,7 +253,7 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
         } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
-            Buffer config(c.cb[0]), dst(c.uav[0],true);
+            Buffer config(c.cb[0],rolling?window:nullptr), dst(c.uav[0],true);
             const size_t first=size_t(x(1))*16, length=rolling?256:64;
             if (config.bytes.size()<first+length || dst.output.size()<length) throw Invalid{};
             copy_mapped(dst.output.data(),config.bytes.data()+first,length);

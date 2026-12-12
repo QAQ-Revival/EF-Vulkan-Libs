@@ -55,6 +55,15 @@ struct View {
     View repack(u32 stride) const;
     bool operator==(const View &) const = default;
 };
+// The EFMI instance record is queried for position, bone indices and
+// finally copied to a replacement CB during the same indexed draw.
+struct InstanceWindow {
+    static constexpr size_t size=256;
+    std::shared_ptr<Data> source;
+    size_t offset{};
+    std::array<unsigned char,size> bytes;
+    std::span<const unsigned char> read(const View &region);
+};
 struct Slots {
     View ib;
     std::array<View, 16> vb{}, vsCB{}, psCB{};
@@ -165,5 +174,5 @@ public:
     float value(std::string name) const;
     bool defined(std::string name) const;
 };
-bool core_dispatch(const std::filesystem::path &source, Compute &cs);
+bool core_dispatch(const std::filesystem::path &source, Compute &cs,InstanceWindow *window=nullptr);
 }
