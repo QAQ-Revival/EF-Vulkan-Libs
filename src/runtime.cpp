@@ -59,6 +59,8 @@ struct Layout {
     std::shared_ptr<PipelineLayout> layout;
     VkPipeline wide{};
     std::array<u32, 16> stride{};
+    std::array<bool,16> perVertex{};
+    bool dynamicStride{};
     bool fixed = true;
 };
 struct Upload {
@@ -387,24 +389,27 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
-                if (s == VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE || s == VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed = false;
+                if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.dynamicStride=true;
+                if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed=false;
             }
         }
         for (u32 j = 0; j < input.vertexBindingDescriptionCount; ++j) {
             auto &b = input.pVertexBindingDescriptions[j];
-            if (b.binding >= layout.stride.size() || b.inputRate != VK_VERTEX_INPUT_RATE_VERTEX || !b.stride) layout.fixed = false;
-            else layout.stride[b.binding] = b.stride;
+            if (b.inputRate==VK_VERTEX_INPUT_RATE_INSTANCE) continue;
+            if (b.binding>=layout.stride.size()) {layout.fixed=false;continue;}
+            layout.perVertex[b.binding]=true;
+            layout.stride[b.binding]=b.stride;
         }
         // Build the wider bone-index variant while the game still owns the
         // shader modules, render pass and the full pipeline create chain.
-        if (layout.fixed && layout.stride[2] && input.vertexAttributeDescriptionCount) {
+        if (layout.fixed && layout.perVertex[2] && input.vertexAttributeDescriptionCount) {
             auto attrs=std::vector(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
             bool change=false;
             for(auto &attr:attrs) if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) {
                 attr.format=VK_FORMAT_R16G16B16A16_UINT;
                 change=true;
             }
-            if (change && !info[i].pNext && !(info[i].flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) {
+            if (change && !(info[i].flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) {
                 auto bindings=std::vector(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
                 for (auto &b:bindings) if (b.binding==2) b.stride=16;
                 auto vertex=input;

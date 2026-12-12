@@ -78,6 +78,12 @@ struct Frame {
     std::function<bool(std::string_view)> pressed;
     float dpi=96;
 };
+struct OverlayItem {
+    std::filesystem::path vertex,pixel;
+    View image;
+    std::array<float,1024> params;
+    u32 count{},start{};
+};
 class Scripts {
     struct Impl;
     std::unique_ptr<Impl> impl;
@@ -89,6 +95,7 @@ public:
     void load(const std::filesystem::path &mods);
     void set_dispatch(Dispatch run);
     void present(const Frame &frame = {});
+    const std::vector<OverlayItem> &overlay() const;
     void persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first) const;
     bool wants_count(u32 count) const;

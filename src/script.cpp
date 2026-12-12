@@ -93,6 +93,7 @@ struct Transfer { Address to,from; bool copy{}; };
 struct List {
     std::vector<Instruction> code;
     fs::path shader;
+    fs::path vertex,pixel;
     bool custom{};
 };
 struct Decl {
@@ -190,6 +191,9 @@ struct Scripts::Impl {
     const Input *input{};
     Output *out{};
     Slots slots;
+    std::vector<OverlayItem> menu;
+    const List *drawing{};
+    std::vector<std::array<View,128>> snapshots;
     Compute cs;
     Dispatch dispatch;
     int textureSlot=-1;
@@ -467,6 +471,9 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             } else if (key=="cs") {
                 auto file=pair_of(raw).second;
                 list.shader=asset(root,dir,file);
+            } else if ((key=="vs" || key=="ps") && value!="null" && list.custom) {
+                auto &shader=key=="vs"?list.vertex:list.pixel;
+                shader=asset(root,dir,pair_of(raw).second);
             } else if (key=="draw" || key=="drawinstanced") {
                 code.push_back({Op::Render,arguments(value)});
             } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
@@ -958,6 +965,12 @@ void Scripts::Impl::run(Id id,unsigned depth) {
     auto list=lists.find(id);
     if (list==lists.end()) throw Fault{"missing "+symbols[id].name};
     if (depth>128) throw Fault{"command recursion"};
+    struct Restore {
+        const List *&target;
+        const List *before;
+        ~Restore(){target=before;}
+    } restore{drawing,drawing};
+    if (list->second.custom) drawing=&list->second;
     auto &commands=list->second.code;
     for (size_t pc=0;pc<commands.size();) {
         if (!budget) throw Fault{"command limit"};
@@ -983,8 +996,12 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         case Op::Call: {
             const auto &name=symbols[i.a].name;
-            if (name=="snapshotinitialtextures" || name=="restoreinitialtextures" ||
-                name=="builtincommandlistunbindallrendertargets") break;
+            if (name=="snapshotinitialtextures") { snapshots.push_back(slots.ps);break; }
+            if (name=="restoreinitialtextures") {
+                if (!snapshots.empty()) { slots.ps=std::move(snapshots.back());snapshots.pop_back(); }
+                break;
+            }
+            if (name=="builtincommandlistunbindallrendertargets") break;
             run(i.a,depth+1);
             break;
         }
@@ -1056,6 +1073,12 @@ void Scripts::Impl::run(Id id,unsigned depth) {
         case Op::Check: check_texture(slot(symbols[i.a].name,"ps-t",128),depth);break;
         case Op::Render:
             if (out) throw Fault{"non-indexed custom draw"};
+            if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {
+                auto &a=args[i.a];
+                auto count=positive(eval(a[0])),start=positive(eval(a[1]));
+                if (count && count<=65536 && slots.ps[100].data)
+                    menu.push_back({drawing->vertex,drawing->pixel,slots.ps[100],cs.params,count,start});
+            }
             break;
         case Op::Invalid: throw Fault{symbols[i.a].name};
         }
@@ -1064,6 +1087,8 @@ void Scripts::Impl::run(Id id,unsigned depth) {
 
 void Scripts::Impl::present_frame(const Frame &f) {
     frame=f;
+    menu.clear();
+    snapshots.clear();
     input=nullptr; out=nullptr;
     ++frameNo;
     serial=0;
@@ -1118,6 +1143,7 @@ void Scripts::load(const fs::path &mods) {
 }
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
 void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
+const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
 void Scripts::persist(const fs::path &path) {
     if (!impl->dirty) return;
     auto tmp=path;tmp+=".tmp";
@@ -1145,6 +1171,7 @@ Output Scripts::execute(const Input &draw) {
     auto it=m.triggers.find(draw.hash);
     if (it==m.triggers.end()) return result;
     m.slots={};
+    m.snapshots.clear();
     m.cs.inputs={};m.cs.uav={};m.cs.cb={};
     m.input=&draw;
     auto enabled=m.names.find("$\\efmiv1\\enable_mods");

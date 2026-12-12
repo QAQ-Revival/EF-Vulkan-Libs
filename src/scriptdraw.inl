@@ -2,6 +2,7 @@ struct BatchDraw {
     Bound ib{};
     VkIndexType type{};
     std::array<Bound,16> vb{};
+    std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
     ef::Draw draw{};
     u32 instances{},start{};
@@ -71,12 +72,23 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         }
         if (int64_t(smallest)+draw.draw.base<0) return false;
         for (size_t j=0;j<16;++j) {
-            if (!layout.stride[j]) continue;
+            if (!layout.perVertex[j]) continue;
             const auto &v=slots.vb[j];
-            if (!v.data || v.original>=0 || !s.vb[j].buffer) return false;
-            const auto stride=j==2 && draw.pipeline?16:layout.stride[j];
-            if ((v.data->stride && v.data->stride!=stride && v.data->stride!=4) ||
+            if (!s.vb[j].buffer) return false;
+            if (layout.dynamicStride && (!s.dynamicStride[j] || !api.CmdBindVertexBuffers2)) return false;
+            const auto gameStride=layout.dynamicStride?u32(s.strides[j]):layout.stride[j];
+            if (!v.data || v.original>=0) {
+                if (!gameStride) continue;
+                auto original=rt->buffers.find(s.vb[j].buffer);
+                auto end=(int64_t(largest)+draw.draw.base+1)*gameStride;
+                if (original==rt->buffers.end() || s.vb[j].offset+end>original->second.size) return false;
+                continue;
+            }
+            auto stride=j==2 && draw.pipeline?16:gameStride;
+            if (layout.dynamicStride && v.data->stride>4) stride=v.data->stride;
+            if (!stride || (v.data->stride && v.data->stride!=stride && v.data->stride!=4) ||
                 int64_t(largest)+draw.draw.base>=int64_t(v.size()/stride)) return false;
+            if (layout.dynamicStride) draw.stride[j]=stride;
             draw.vb[j]=geometry(cmd,v);
             if (!draw.vb[j].buffer) return false;
         }
@@ -89,8 +101,10 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
     for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
-    for (u32 i=0;i<draw.vb.size();++i)
-        if (draw.vb[i].buffer) api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
+    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
+        if (draw.stride[i]) api.CmdBindVertexBuffers2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
+        else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
+    }
     if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
     api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
     if (draw.ib.buffer) {
@@ -98,7 +112,8 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
         else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
     }
     for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
-        if (s.sized[i]) api.CmdBindVertexBuffers2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,&s.sizes[i],nullptr);
+        if (s.sized[i] || draw.stride[i]) api.CmdBindVertexBuffers2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,
+            s.sized[i]?&s.sizes[i]:nullptr,draw.stride[i]?&s.strides[i]:nullptr);
         else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
     }
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
@@ -120,7 +135,8 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     for (size_t i=0;i<layout.ps.cb.size() && i<16;++i) in.psSize[i]=layout.ps.cb[i].size/16;
     in.resolve=[&](std::string_view name)->ef::View {
         if (auto i=slot_of(name,"vb");i>=0 && i<16)
-            return game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,layout.stride[i],i);
+            return game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,
+                layout.dynamicStride?u32(s.strides[i]):layout.stride[i],i);
         if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
         return binding_view(s,layout,name);
     };
