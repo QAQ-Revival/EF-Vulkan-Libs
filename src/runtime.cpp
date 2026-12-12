@@ -138,7 +138,7 @@ struct Runtime {
     struct KernelTime {uint64_t ns{};u32 calls{};};
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
-    uint64_t cacheHits{},aliasBindings{};
+    uint64_t cacheHits{},aliasBindings{},sharedConstants{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
@@ -290,7 +290,7 @@ void log_frame() {
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
     std::sort(costs.rbegin(),costs.rend());
     rt->log<<"snapshot hits="<<std::exchange(rt->cacheHits,0ull)<<" vertexAliases="<<std::exchange(rt->aliasBindings,0ull)
-           <<" patched="<<rt->patched
+           <<" sharedConstants="<<std::exchange(rt->sharedConstants,0ull)<<" patched="<<rt->patched
            <<" patch failures="<<rt->patchFailed<<"; shader CPU ms/frame and interval calls:";
     for (size_t i=0;i<std::min<size_t>(costs.size(),6);++i) {
         auto &[ns,name]=costs[i];

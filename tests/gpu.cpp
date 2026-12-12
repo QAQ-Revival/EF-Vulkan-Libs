@@ -61,7 +61,7 @@ int main() {
         << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\ncs-t2=ref ResourceField\nx0=1\ndispatch=3,1,1\n"
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
         << "\nmatch_index_count=3\nif vs->cb_size(0)==1 && vs-cb0->Size==16\n"
-        << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
+        << "handling=skip\nps-cb0=copy vs-cb0\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
         << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n"
         << "[TextureOverrideTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+21,6)
         << "\nmatch_index_count=3\nhandling=skip\nResourceMask=copy_desc ResourceLarge\nx0=0\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
@@ -222,7 +222,7 @@ ${end} = OpLabel\n
     viewInfo.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     VkImageView originalView;
     VK(vkCreateImageView(d,&viewInfo,nullptr,&originalView));
-    VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT},
+    VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
         {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     dl.bindingCount=2; dl.pBindings=ub;

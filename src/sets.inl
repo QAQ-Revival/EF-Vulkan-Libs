@@ -29,7 +29,7 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
 }
 
 struct NewBinding {
-    const ef::Register *slot;
+    u32 minimum;
     const ef::View *view;
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
@@ -82,7 +82,7 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             if (copy.descriptorCount) copies.push_back(copy);
         } else {
             if (b.descriptorCount!=1) return false;
-            auto &v=*change->second.view;
+            auto v=*change->second.view;
             if (b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
                 auto texture=rt->kernels.image(v);
                 if (!texture) return false;
@@ -97,12 +97,14 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
                 continue;
             }
             if (!buffer_type(b.descriptorType)) return false;
-            auto data=v.read();
-            if (data.empty()) return false;
-            const auto minimum=change->second.slot->size;
+            const auto minimum=change->second.minimum;
+            if (minimum && (b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+                b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) && v.size()>minimum) v.length=minimum;
+            const auto bytes=v.size();
+            if (!bytes) return false;
             auto buffer=snapshot(cmd,v,minimum);
             if (!buffer.buffer) return false;
-            buffers.push_back({buffer.buffer,buffer.offset,std::max<size_t>(minimum,data.size())});
+            buffers.push_back({buffer.buffer,buffer.offset,std::max<size_t>(minimum,bytes)});
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet=made.replacement; write.dstBinding=b.binding;write.descriptorCount=1;
             write.descriptorType=b.descriptorType;write.pBufferInfo=&buffers.back();
@@ -167,7 +169,18 @@ static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout
         auto &r=regs[i];
         if (!buffer_type(r.type) && !(v.data->image &&
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
-        changes[r.set][r.binding]={&r,&v};
+        auto &bindings=changes[r.set];
+        if (stage==ef::DrawSlots::PixelConstants) {
+            // D3D has independent stage slots. Vulkan can share a single
+            // binding between stages. The vertex instance override must
+            // survive a later pixel-stage window on that same binding.
+            if (auto existing=bindings.find(r.binding);existing!=bindings.end()) {
+                existing->second.minimum=std::max(existing->second.minimum,r.size);
+                ++rt->sharedConstants;
+                continue;
+            }
+        }
+        bindings[r.binding]={r.size,&v};
     }
     if (changes.empty()) return true;
     if (!layout.layout) return false;
