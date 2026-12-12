@@ -63,6 +63,7 @@ add_library(efrules STATIC
   src/script/compiler/graphics_pass.cpp
   src/script/compiler/skeleton.cpp
   src/script/compiler/shape.cpp
+  src/script/compiler/proportions.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -81,6 +82,7 @@ add_library(efrules STATIC
   src/script/vm/skeleton.cpp
   src/script/vm/identity.cpp
   src/script/vm/shape.cpp
+  src/script/vm/proportions.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
@@ -199,7 +201,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch shape_key)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch shape_key proportions)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

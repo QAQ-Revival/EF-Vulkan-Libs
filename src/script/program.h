@@ -24,13 +24,17 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape
+    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions
 };
 struct Instruction {
     Op op;
     Id a{},b{},c{};
 };
 struct Address { Id name{}, index{}, offset{}, length{}; };
+struct Proportions {
+    Id output{},scale{},count{},bone{},weight{};
+    Address config,vertices,field,palette;
+};
 struct SkeletonLayout {
     struct Part {u32 offset{},bones{};std::vector<Id> maps;};
     u32 bones{},instances{};
@@ -126,6 +130,7 @@ struct Program {
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;
     std::vector<Shape> shapes;
+    std::vector<Proportions> proportions;
     std::unordered_set<uint64_t> computeExtents;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;

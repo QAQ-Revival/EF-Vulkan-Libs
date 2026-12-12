@@ -37,6 +37,7 @@ struct Machine {
     };
     std::unordered_map<Id,ShapeResult> shapes;
     void apply_shape(Id id);
+    void apply_proportions(Id id);
     void assign_binding(Id id,View &dst,View value);
     size_t budget{};
     const Input *input{};

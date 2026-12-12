@@ -51,3 +51,18 @@ vb0=ref ResourceResult
 ```
 
 Declare the base and targets as resources in the package. Keep the output separate from those sources. The command preserves the fourth word, skips zero weights and reuses a result only while the active source ranges, their revisions and the weights remain unchanged. A failed target leaves the original draw in place. Quantised sparse shape-key tables use the separate Core path.
+
+## Height and head proportions
+
+Declare `proportions` for direct transforms. Each operation writes a separate named output, so the input and earlier draw snapshots remain available.
+
+```ini
+height=ResourceScaledConfig,vs-cb2,$height,1
+head=ResourceScaledHead,ResourcePositions,ResourceField,vs-cb2,vs-t0,$head_row,$bone_scale,$weight
+vs-cb2=ref ResourceScaledConfig
+vb0=ref ResourceScaledHead
+```
+
+`height` takes an output, the original instance configuration, a positive scale and an optional record count. It scales the three basis axes of both poses and preserves their translation, flags, offsets and any untouched records.
+
+`head` takes an output, vertex input, trilinear displacement field, instance configuration, matrix palette, starting matrix row, positive palette scale and weight. A 16- or 40-byte vertex record retains all attributes after xyz. For a merged pose use `skeleton.config`, `skeleton.palette` and `skeleton.current+3*$head_bone` in the corresponding fields. The input field uses four float4 header rows followed by the displacement grid.

@@ -29,6 +29,7 @@ private:
     void load_skeleton(const Section &section);
     Instruction import_skeleton(SV value);
     Instruction load_shape(SV value);
+    Instruction load_proportions(bool head,SV value);
     void check_skeletons() const;
     void load_file(const File &file);
     void load_shader_rules(const File &file);

@@ -54,7 +54,7 @@ struct Output {
     bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{};
+    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
