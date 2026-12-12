@@ -152,6 +152,7 @@ struct Runtime {
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
     ef::FrameClock clock;
+    ef::FrameTimes frameTimes;
     ef::MenuKey slash;
     uint64_t lastKeySample{};
     u32 traceMenu{};
@@ -264,8 +265,13 @@ void log_frame() {
     if (now - rt->last < seconds(10)) return;
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
+    const auto secondsElapsed=duration<double>(now-rt->last).count();
+    const auto presented=rt->presents.exchange(0);
+    const auto [median,p95,p99]=rt->frameTimes.report();
+    rt->log<<"game fps="<<frames/secondsElapsed<<" presents/s="<<presented/secondsElapsed
+           <<" game frame ms p50="<<median<<" p95="<<p95<<" p99="<<p99<<std::endl;
     rt->log<<"game frames="<<frames<<" clock="<<(rt->clock.markerSeen?"reflex":rt->clock.submitSeen?"submit":"present")
-           <<" seconds="<<duration<double>(now-rt->last).count()
+           <<" seconds="<<secondsElapsed
            <<" ms/frame hash="<<rt->hashCost.per(frames)<<" script="<<rt->scriptCost.per(frames)
            <<" binding="<<rt->bindCost.per(frames)<<" shader(included)="<<rt->gpuCost.per(frames)
            <<" UI="<<rt->uiCost.per(frames)<<" hashKB="<<std::exchange(rt->hashBytes,0ull)/1024/std::max(1u,frames)
@@ -277,7 +283,7 @@ void log_frame() {
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
-    rt->log << "presents=" << rt->presents.exchange(0) << " indexed=" << rt->draws.exchange(0)
+    rt->log << "presents=" << presented << " indexed=" << rt->draws.exchange(0)
         << " hashed=" << rt->tested.exchange(0) << " skipped=" << rt->skipped.exchange(0)
         << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
         << " unmapped=" << rt->unmapped.exchange(0) << std::endl;
@@ -297,7 +303,8 @@ void log_frame() {
            <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
            <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
            <<" repacked="<<compute.repacked<<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
-           <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024<<std::endl;
+           <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024
+           <<" inputKB/frame="<<compute.inputBytes*perFrame/1024<<" trimmedKB/frame="<<compute.trimmedBytes*perFrame/1024<<std::endl;
     std::vector<std::pair<uint64_t,std::string>> costs;
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
     std::sort(costs.rbegin(),costs.rend());
@@ -380,7 +387,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
-    rt->clock={}; rt->frame=rt->lastFrame=1;
+    rt->clock={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
     rt->samples.clear();rt->sampleStart=0;
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
@@ -769,6 +776,8 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
 #include "frame.inl"
 #include "present.inl"
 void end_frame() {
+    rt->frameTimes.note(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
     if (rt->sampleStart && rt->frame==rt->sampleStart+1) {
         for (const auto &[key,n]:rt->samples)
             rt->log<<"passes "<<rt->sampleStart<<" "<<n[0]<<"/"<<n[1]<<" "<<key<<'\n';

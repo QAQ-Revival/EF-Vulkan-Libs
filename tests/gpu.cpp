@@ -35,7 +35,8 @@ int main() {
     float records[30]{};
     records[10]=11;records[20]=22;records[29]=99;
     const float factor=1;
-    std::ofstream("gpu-case/Mods/field.bin",std::ios::binary).seekp(524288-4).write(reinterpret_cast<const char*>(&factor),4);
+    std::ofstream("gpu-case/Mods/field.bin",std::ios::binary).write(reinterpret_cast<const char*>(&factor),4)
+        .seekp(524288-4).write(reinterpret_cast<const char*>(&factor),4);
     std::ofstream("gpu-case/Mods/faces.bin",std::ios::binary).write(reinterpret_cast<const char*>(faces),sizeof(faces));
     std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
@@ -58,7 +59,7 @@ int main() {
         << "[ResourceRecords]\ntype=RWStructuredBuffer\nfilename=records.bin\nstride=40\n"
         << "[CustomShaderPacked]\ncs=packed.hlsl\ncs-t1=ref ResourceFaces\ncs-u5=ref ResourceRecords\ndispatch=3,1,1\n"
         << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
-        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\ncs-t2=ref ResourceField\nx0=1\ndispatch=3,1,1\n"
+        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\ncs-t2=ref ResourceField\ncs-cb0=ref ResourceField\nx0=1\ndispatch=3,1,1\n"
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
         << "\nmatch_index_count=3\nif vs->cb_size(0)==1 && vs-cb0->Size==16\n"
         << "handling=skip\nps-cb0=copy vs-cb0\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
@@ -92,8 +93,9 @@ int main() {
         RWStructuredBuffer<float2> Out : register(u0);
         StructuredBuffer<float2> Base : register(t0);
         StructuredBuffer<float> Field : register(t2);
+        cbuffer Config : register(b0) { float4 Scale; }
         [numthreads(1,1,1)]
-        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x*Field[131071];}
+        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x*Field[131071]*Scale.x;}
     )";
     std::ofstream("gpu-case/Mods/fx.vkini") << std::hex << std::setfill('0')
         << "[TextureOverrideFX]\nhash="<<std::setw(8)<<ef::crc32c(indices+27,6)

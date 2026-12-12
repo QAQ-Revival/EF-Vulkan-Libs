@@ -63,7 +63,7 @@ struct Kernel {
     VkDescriptorSet set{};
     Interface slots;
 };
-struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; };
+struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; bool mapped{}; };
 struct OutputRange { View target; size_t offset, size; u32 padded{}; };
 
 // Preserve the number of records seen by GetDimensions and the unused
@@ -316,6 +316,12 @@ struct Kernels::Impl {
             else return false;
             auto data=r.binding==15?std::span<const unsigned char>(reinterpret_cast<const unsigned char *>(cs.params.data()),sizeof(cs.params)):v.read();
             if (r.binding>=192 && (data.empty() || v.data->mapped)) return false;
+            // A constant block can occupy a small window in a much larger
+            // resource. A separate SRV of that resource still sees its full range.
+            if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size && data.size()>r.size) {
+                stats.trimmedBytes+=data.size()-r.size;
+                data=data.first(r.size);
+            }
             size_t length=std::max<size_t>(data.size(),r.size);
             u32 packed=0;
             if (r.packedStride && v.data && v.data->stride==r.packedStride && data.size()>=r.packedStride) {
@@ -334,7 +340,8 @@ struct Kernels::Impl {
                 }
             }
             infos.push_back({nullptr,cursor,length});
-            inputs.push_back({data,packed});
+            inputs.push_back({data,packed,v.data && v.data->mapped});
+            stats.inputBytes+=data.size();
             if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
             cursor+=(length+255)&~size_t(255);
         }
@@ -357,10 +364,11 @@ struct Kernels::Impl {
             }
             info.buffer=scratch;
             auto *dst=mapped+info.offset;
-            const auto &[bytes,packed]=inputs[i];
+            const auto &[bytes,packed,deviceMapped]=inputs[i];
             if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed);
             else {
-                if (!bytes.empty()) memcpy(dst,bytes.data(),bytes.size());
+                if (deviceMapped && !bytes.empty()) copy_mapped(dst,bytes.data(),bytes.size());
+                else if (!bytes.empty()) memcpy(dst,bytes.data(),bytes.size());
                 if (info.range>bytes.size()) memset(dst+bytes.size(),0,info.range-bytes.size());
             }
             if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {

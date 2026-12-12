@@ -1,8 +1,28 @@
 #pragma once
 #include <cstdint>
 #include <utility>
+#include <algorithm>
+#include <array>
+#include <vector>
 
 namespace ef {
+struct FrameTimes {
+    uint64_t last{};
+    std::vector<uint64_t> intervals;
+    void note(uint64_t now) {
+        if (last && now>last) intervals.push_back(now-last);
+        last=now;
+    }
+    std::array<double,3> report() {
+        if (intervals.empty()) return {};
+        std::sort(intervals.begin(),intervals.end());
+        auto ms=[&](size_t percentile) {return intervals[(intervals.size()*percentile-1)/100]/1e6;};
+        std::array<double,3> result={ms(50),ms(95),ms(99)};
+        intervals.clear();
+        return result;
+    }
+};
+
 // A short press can fall entirely between two game frames. Only game
 // frames consume the pending edge, even when DLSS presents extra images.
 struct MenuKey {

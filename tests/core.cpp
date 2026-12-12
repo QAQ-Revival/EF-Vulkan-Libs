@@ -40,6 +40,14 @@ int main() {
     shortcut.sample(false);
     CHECK(!shortcut.consume());
     ef::FrameClock clock;
+    ef::FrameTimes times;
+    uint64_t t=1000000;
+    times.note(t);
+    for (int i=100;i>=1;--i) times.note(t+=i*1000000ull);
+    auto percentiles=times.report();
+    CHECK(percentiles[0]==50 && percentiles[1]==95 && percentiles[2]==99);
+    times.note(t+10000000);
+    CHECK(times.report()[0]==10 && times.report()[0]==0);
     clock.submission(1,1200,10);
     CHECK(clock.present(11));
     clock.drew=true;

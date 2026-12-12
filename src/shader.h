@@ -34,6 +34,7 @@ struct ComputeQueue {
 struct ComputeStats {
     uint64_t small{},dispatches{},images{},repacked{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
     uint64_t staticUploads{},staticHits{},staticBytesSaved{};
+    uint64_t inputBytes{},trimmedBytes{};
 };
 class Kernels {
     struct Impl;
