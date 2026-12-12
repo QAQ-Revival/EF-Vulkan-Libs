@@ -1121,14 +1121,13 @@ void Scripts::Impl::emit(const Instruction &cmd) {
     const u32 instances=instanced?positive(eval(a[1])):1;
     const u32 start=instanced?positive(eval(a[4])):0;
     if (instances && d.count) {
-        auto &packet=out->draws.emplace_back(Packet{slots,d,instances,start});
+        auto &packet=out->draws.emplace_back(slots,d,instances,start);
         if (!patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
             packet.params=std::make_shared<std::array<float,1024>>(cs.params);
         for (size_t i=0;i<input->materials.size();++i) {
             auto n=input->materials[i];
-            if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.ps[n]=slots.ps[70+i];
+            if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.bind(DrawSlots::PixelViews,n,slots.ps[70+i]);
         }
-        packet.slots.record();
     }
 }
 
@@ -1418,8 +1417,7 @@ Output Scripts::execute(const Input &draw) {
             };
             if (changed(m.slots.vsCB) || changed(m.slots.psCB) || changed(m.slots.vs) || changed(m.slots.ps)
                 || changed(m.slots.vb) || (m.slots.ib.data && m.slots.ib.original<0)) {
-                result.draws.push_back({m.slots,{draw.count,draw.first,draw.base},draw.instances,draw.start});
-                result.draws.back().slots.record();
+                result.draws.emplace_back(m.slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
                 result.skip=true;
             }
         }

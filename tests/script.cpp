@@ -148,7 +148,7 @@ post vs-cb2=null
     for(int i=0;i<2;++i) {
         auto result=vm.execute(in);
         CHECK(!result.failed && result.skip && result.draws.size()==1);
-        CHECK(result.draws[0].slots.vsCB[2].size()==256 && result.draws[0].draw.first==18);
+        CHECK(result.draws[0].slots.get(ef::DrawSlots::VertexConstants,2).size()==256 && result.draws[0].draw.first==18);
         CHECK(result.draws[0].instances==2 && result.draws[0].start==4);
     }
     CHECK(vm.value("$\\test\\builds")==1);

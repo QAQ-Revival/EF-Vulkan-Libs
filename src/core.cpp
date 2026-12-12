@@ -73,12 +73,28 @@ View View::record() const {
     v.data=data->recorded;
     return v;
 }
-void Slots::record() {
-    ib=ib.record();
-    auto preserve=[](auto &range) {
-        for (auto &v:range) if (v.data) v=v.record();
+DrawSlots::DrawSlots(const Slots &slots):ib(slots.ib.record()),wideBlend(slots.wideBlend) {
+    for (size_t i=0;i<vb.size();++i) if (slots.vb[i].data) vb[i]=slots.vb[i].record();
+    auto capture=[&](Stage stage,const auto &range) {
+        for (u32 i=0;i<range.size();++i) if (range[i].data) {
+            if (bindings.empty()) bindings.reserve(6);
+            bindings.push_back({stage,i,range[i].record()});
+        }
     };
-    preserve(vb);preserve(vsCB);preserve(psCB);preserve(vs);preserve(ps);
+    capture(VertexConstants,slots.vsCB);capture(PixelConstants,slots.psCB);
+    capture(VertexViews,slots.vs);capture(PixelViews,slots.ps);
+}
+void DrawSlots::bind(Stage stage,u32 slot,const View &value) {
+    for (auto &item:bindings) if (item.stage==stage && item.slot==slot) {
+        item.view=value.record();
+        return;
+    }
+    bindings.push_back({stage,slot,value.record()});
+}
+const View &DrawSlots::get(Stage stage,u32 slot) const {
+    static const View empty;
+    for (const auto &item:bindings) if (item.stage==stage && item.slot==slot) return item.view;
+    return empty;
 }
 View View::repack(u32 stride) const {
     if (!data || !data->stride || !stride || stride>256 || !size() || size()%data->stride) return {};

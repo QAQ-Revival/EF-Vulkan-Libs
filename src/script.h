@@ -54,7 +54,19 @@ struct Slots {
     std::array<View, 16> vb{}, vsCB{}, psCB{};
     std::array<View, 128> vs{}, ps{};
     bool wideBlend{};
-    void record();
+};
+// Scripts address a dense register file. An emitted draw only needs the
+// resources actually referenced by that draw.
+struct DrawSlots {
+    enum Stage { VertexConstants, PixelConstants, VertexViews, PixelViews };
+    struct Binding { Stage stage; u32 slot; View view; };
+    View ib;
+    std::array<View,16> vb{};
+    std::vector<Binding> bindings;
+    bool wideBlend{};
+    DrawSlots(const Slots &slots);
+    void bind(Stage stage,u32 slot,const View &value);
+    const View &get(Stage stage,u32 slot) const;
 };
 struct Compute {
     std::array<View, 16> cb{}, uav{};
@@ -81,7 +93,7 @@ struct Input {
     std::function<View(std::string_view)> resolve;
 };
 struct Packet {
-    Slots slots;
+    DrawSlots slots;
     Draw draw;
     u32 instances{}, start{};
     std::shared_ptr<std::array<float,1024>> params;

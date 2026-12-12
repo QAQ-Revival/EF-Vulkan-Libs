@@ -34,18 +34,6 @@ struct NewBinding {
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
-static bool change_buffers(const std::vector<ef::Register> &regs, const auto &views,SetChanges &changes) {
-    for(size_t i=0;i<views.size() && i<regs.size();++i) {
-        const auto &v=views[i];
-        if (!v.data || (v.original>=0 && !v.offset)) continue;
-        auto &r=regs[i];
-        if (!buffer_type(r.type) && !(v.data->image &&
-            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
-        changes[r.set][r.binding]={&r,&v};
-    }
-    return true;
-}
-
 static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map<u32,NewBinding> &changes,BatchDraw::Set &made) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
@@ -141,7 +129,7 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
     }
     VkDescriptorImageInfo images[2]{};
     for(u32 i=0;i<2;++i) {
-        auto &v=packet.slots.ps[60+i];
+        auto &v=packet.slots.get(ef::DrawSlots::PixelViews,60+i);
         // A missing glow map contributes nothing. A missing cutout mask
         // must leave all pixels intact, including when only glow is bound.
         auto texture=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
@@ -168,12 +156,19 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
     draw.pipeline=draw.pipeline?layout.wideFx:layout.fx;
 }
 
-static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout,const ef::Slots &slots,BatchDraw &draw) {
+static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout,const ef::DrawSlots &slots,BatchDraw &draw) {
     SetChanges changes;
-    change_buffers(layout.vs.cb,slots.vsCB,changes);
-    change_buffers(layout.ps.cb,slots.psCB,changes);
-    change_buffers(layout.vs.t,slots.vs,changes);
-    change_buffers(layout.ps.t,slots.ps,changes);
+    for (const auto &[stage,i,v]:slots.bindings) {
+        if (!v.data || (v.original>=0 && !v.offset)) continue;
+        const auto &regs=stage==ef::DrawSlots::VertexConstants?layout.vs.cb:
+                         stage==ef::DrawSlots::PixelConstants?layout.ps.cb:
+                         stage==ef::DrawSlots::VertexViews?layout.vs.t:layout.ps.t;
+        if (i>=regs.size()) continue;
+        auto &r=regs[i];
+        if (!buffer_type(r.type) && !(v.data->image &&
+            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
+        changes[r.set][r.binding]={&r,&v};
+    }
     if (changes.empty()) return true;
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
