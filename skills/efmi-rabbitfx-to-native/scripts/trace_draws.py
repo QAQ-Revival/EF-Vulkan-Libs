@@ -6,6 +6,25 @@ TEXTURES = {"diffuse", "lightmap", "normal", "rain", "discard"}
 EFFECTS = {"glow", "cutout", "hue", "saturation", "value", "mix", "intensity"}
 BRANCHES = {"if", "elif", "else", "endif"}
 DEFAULT = frozenset({"default"})
+ACTIVE = TEXTURES | EFFECTS | {"textures", "effects"}
+FULL = ACTIVE | {"pending." + name for name in TEXTURES | EFFECTS}
+
+
+def scope_event(event, state):
+    # A proven pair never re-enters its own storage. Use its source ID as the
+    # frame key, keeping nested scopes distinct across symbolic branch joins.
+    action = event["scope_op"]
+    if action == "covered":
+        return
+    for name in ACTIVE if action.endswith("-active") else FULL:
+        saved = "#" + event["scope"] + "#" + name
+        if action.startswith("save"):
+            if name in state:
+                state[saved] = state[name]
+        elif saved in state:
+            state[name] = state.pop(saved)
+        else:
+            state.pop(name, None)
 
 
 def join(paths):
@@ -99,6 +118,12 @@ def trace_draws(blocks, calls, issue):
                 op = event["op"]
                 if event["phase"] != phase and op not in BRANCHES:
                     continue
+                if "scope_op" in event:
+                    scope_event(event, state)
+                    continue
+                for field in event.get("reads_pending", ()):
+                    sources = event.setdefault("pending_sources", {})
+                    sources[field] = sorted(state.get("pending." + field, DEFAULT).union(sources.get(field, ())))
                 if op == "if":
                     branches.append((state.copy(), [], False))
                 elif op in ("elif", "else") and branches:

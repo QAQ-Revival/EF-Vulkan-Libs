@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "script/material_fields.h"
 
 namespace ef::script {
 static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter"};
@@ -121,6 +122,11 @@ struct Compiler::Parser {
 
 Id Compiler::resolve(const string &n) {
     if (n.empty() || n=="null") return none;
+    if (n.starts_with(materialPrefix)) {
+        const auto field=SV(n).substr(materialPrefix.size());
+        if (!native || (!texture_field(field) && parameter_index(field)<0)) throw Fault{"unknown material field"};
+        program.stats.features.state=true;
+    }
     if (auto it=locals.find(n);it!=locals.end()) return it->second;
     return program.intern(qualify(space,n));
 }
@@ -133,6 +139,8 @@ Id Compiler::expression(SV text) {
 }
 Address Compiler::address(string text) {
     Address a;
+    if (text.starts_with(materialPrefix) && !texture_field(SV(text).substr(materialPrefix.size())))
+        throw Fault{"expected material texture"};
     if (auto pos=text.find("->region(");pos!=string::npos && text.back()==')') {
         auto v=split(SV(text).substr(pos+9,text.size()-pos-10));
         if (v.size()!=2) throw Fault{"region"};

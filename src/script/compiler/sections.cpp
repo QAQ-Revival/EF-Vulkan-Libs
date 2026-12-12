@@ -79,6 +79,7 @@ void Compiler::load_key(const Section &s,Id key,const fs::path &dir) {
 void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     u32 hash=0;
     Trigger t{key};
+    t.native=native;
     for (auto &l:s.lines) {
         auto [k,v]=pair_of(lower(l));
         if (k=="hash") {

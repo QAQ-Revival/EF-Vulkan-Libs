@@ -33,6 +33,7 @@ struct Metrics {
     uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
     uint64_t cutouts{},unavailableCutouts{};
     uint64_t rainSamples{},rainMaps{},unavailableRain{};
+    uint64_t nativeDraws{},emissions{},unavailableGlow{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
     uint64_t textureHashBytes{},gameImagesRead{};

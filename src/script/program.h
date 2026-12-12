@@ -22,7 +22,7 @@ enum class Op : unsigned char {
     Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
-    CutoutTexture, RainTexture, ClearTextures, ClearEffects
+    CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, ClearDiscard
 };
 struct Instruction {
     Op op;
@@ -67,7 +67,7 @@ struct DrawRange {
 struct Trigger {
     Id command{}, post{};
     u32 count{};
-    bool indexRule{};
+    bool indexRule{},native{};
     u32 format{};
     int first=-1, base=INT_MIN, priority{};
     bool accepts(u32 indices,u32 start,int vertex) const {

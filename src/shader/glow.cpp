@@ -93,35 +93,12 @@ OpFunctionEnd
 
 }
 
-bool add_emission(std::string &text) {
-    if (text.find("%zz_out_loc0 = OpVariable %zz_ptr_Output_v4float Output")==text.npos) return {};
-    const bool two=text.find("%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input")!=text.npos;
-    if (!two && text.find("%zz_in_loc0 = OpVariable %zz_ptr_Input_v4float Input")==text.npos) return {};
-    constexpr std::string_view globals="@zz_globals\n";
-    const auto marker=text.find(globals);
-    if (marker==text.npos) return {};
-    text.replace(marker,globals.size(),constants);
-    const auto start=text.find("%zz_main = OpFunction %zz_void ");
-    if (start==text.npos) return {};
-    const auto end=text.find('\n',start);
-    const auto type=text.rfind(' ',end)+1;
-    auto signature=text.substr(type,end-type);
-    // Call a separate function at each normal return in the entry point.
-    // Early discards and returns inside the game's helper functions stay intact.
-    auto limit=text.find("OpFunctionEnd",end);
-    if (limit==text.npos) return {};
-    u32 count=0;
-    for (auto pos=text.find("\nOpReturn\n",end);pos<limit;pos=text.find("\nOpReturn\n",pos+1)) {
-        auto call="%emit"+std::to_string(++count)+" = OpFunctionCall %zz_void %emission\n";
-        text.insert(pos+1,call);
-        pos+=call.size();
-        limit+=call.size();
-    }
-    if (!count) return {};
-    text+="\n%emission = OpFunction %zz_void None "+signature+"\n%start = OpLabel\n";
+void add_emission(MaterialCode &code,bool two) {
+    code.globals+=constants;
+    auto &text=code.functions;
+    text+="\n%emission = OpFunction %zz_void None %signature\n%start = OpLabel\n";
     if (two) text+="%uv = OpLoad %zz_v2float %zz_in_loc0\n";
     else text+="%uv4 = OpLoad %zz_v4float %zz_in_loc0\n%uv = OpVectorShuffle %zz_v2float %uv4 %uv4 0 1\n";
     text+=shade;
-    return true;
 }
 } // namespace ef

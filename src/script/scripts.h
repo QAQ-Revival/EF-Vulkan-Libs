@@ -36,15 +36,17 @@ struct Packet {
     std::shared_ptr<std::array<float,1024>> params;
     std::shared_ptr<const Glow> glow;
     View cutout,rainSample;
+    bool namedMaterial{};
 };
 struct Output {
     std::vector<Packet> draws;
     bool matched{}, skip{}, failed{};
     std::string reason;
     bool missingTexture{};
+    bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{};
+    bool glow{},cutout{},rain{},state{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

@@ -115,7 +115,7 @@ Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32
     for (size_t i=0;i<rules.size();++i)
         if (replace(desc,rules[i].pattern,"")) candidates.push_back(i);
     if (candidates.empty()) return {};
-    return rewrite_fragment(words,set,FragmentMode::Script,[&](string &text) {
+    return rewrite_fragment(words,set,[&](string &text) {
         return apply_rules(text,rules,candidates);
     },error);
 }

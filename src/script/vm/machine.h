@@ -1,5 +1,6 @@
 #pragma once
 #include "script/program.h"
+#include "script/material_fields.h"
 
 namespace ef::script {
 struct Machine {
@@ -13,17 +14,23 @@ struct Machine {
     std::array<View,9> targets{};
     std::vector<OverlayItem> menu;
     const MaterialRule *material{};
-    struct NativeMaterial {
-        std::array<View,3> pending,active;
-        View glow,pendingCutout,cutout;
-        View pendingRain,rain;
-        std::array<float,5> parameters{0,0,0,1,1};
+    struct AppliedMaterial {
+        std::array<View,3> active;
+        View cutout,rain;
         std::shared_ptr<const Glow> effects;
-        void apply_effects();
         bool applied{};
         bool bind(const Input &input,DrawSlots *slots) const;
     };
+    struct NativeMaterial : AppliedMaterial {
+        std::array<View,3> pending;
+        View glow,pendingCutout,pendingRain;
+        std::array<float,5> parameters=colorDefaults;
+        void apply_effects();
+        View &texture(SV field);
+    };
     std::optional<NativeMaterial> native;
+    struct SavedMaterial { NativeMaterial values; bool activeOnly; };
+    std::vector<SavedMaterial> materialStack;
     const List *drawing{};
     std::vector<std::array<View,128>> snapshots;
     Compute cs;

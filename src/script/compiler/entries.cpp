@@ -35,6 +35,7 @@ struct Manifest {
                     else if (feature=="glow" && !features.glow) features.glow=true;
                     else if (feature=="cutout" && !features.cutout) features.cutout=true;
                     else if (feature=="rain" && !features.rain) features.rain=true;
+                    else if (feature=="material-state" && !features.state) features.state=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {
@@ -111,6 +112,9 @@ Entries scan_entries(const fs::path &directory,bool native) {
         for (auto &[id,script]:result.replacements)
             if (id.ends_with(L".ini")) result.files.emplace_back(fs::path(script).replace_extension(".ini"));
     }
+    // Native entries and their legacy equivalents must enumerate the same
+    // selectors in the same order, including during offline replay.
+    std::sort(result.files.begin(),result.files.end());
     return result;
 }
 } // namespace ef::script

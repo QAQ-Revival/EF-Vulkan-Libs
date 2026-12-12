@@ -42,6 +42,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.glow && !features.glow) return "missing glow capability";
             if (candidate.stats.features.cutout && !features.cutout) return "missing cutout capability";
             if (candidate.stats.features.rain && !features.rain) return "missing rain capability";
+            if (candidate.stats.features.state && !features.state) return "missing material-state capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }
@@ -120,10 +121,8 @@ void Compiler::load(const fs::path &mods) {
         if (depth || path.filename()!="d3dx.ini") load_file(file);
     };
     include(include,root/"d3dx.ini",0);
-    for (auto *set:{&core,&entries}) {
-        std::sort(set->files.begin(),set->files.end());
-        for (auto &path:set->files) include(include,path,0);
-    }
+    for (auto *set:{&core,&entries})
+        for (const auto &path:set->files) include(include,path,0);
     find_compute_inputs();
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});

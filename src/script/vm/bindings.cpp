@@ -22,6 +22,11 @@ View &Machine::view(Id id,Id index,bool assign) {
     id=target(id);
     const auto &name=program.symbols[id].name;
     if (!id) return program.symbols[0].resource;
+    if (name.starts_with(materialPrefix)) {
+        if (assign || !input) throw Fault{"invalid material read"};
+        if (!native) native.emplace();
+        return native->texture(SV(name).substr(materialPrefix.size()));
+    }
     if (index) {
         auto resolved=indexed_slot(id,index);
         if (resolved!=id) return view(resolved,0,assign);

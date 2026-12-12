@@ -57,6 +57,7 @@ void Machine::finish_draw(bool failed) {
     paramsSaved=false;
     imageCopies.clear();
     native.reset();
+    materialStack.clear();
     savedValues.clear();
     savedBindings.clear();
     input=nullptr;out=nullptr;
@@ -64,6 +65,7 @@ void Machine::finish_draw(bool failed) {
 
 void Machine::capture(Packet &packet) {
     if (native && native->applied) {
+        packet.namedMaterial=true;
         native->bind(*input,&packet.slots);
         packet.cutout=native->cutout;
         if (input->singleRainSample && input->rainSlot>=0 && u32(input->rainSlot)<input->pixelViews)
@@ -71,6 +73,7 @@ void Machine::capture(Packet &packet) {
         if (input->outputs==3) packet.glow=native->effects;
         return;
     }
+    if (out->nativeOnly) return;
     if (!program.patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
         packet.params=std::make_shared<std::array<float,1024>>(cs.params);
     if (!material || !cs.params[material->when]) return;
@@ -156,7 +159,11 @@ Output Machine::execute(const Input &draw) {
     if (draw.number) serial=draw.number; else ++serial;
     try {
         material=nullptr;
-        for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
+        // The same shader can serve native and legacy characters. Keep the
+        // legacy material callbacks only for draws with a legacy participant.
+        result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
+            [&](const Trigger &t){return !t.native && t.accepts(draw.count,draw.first,draw.base);});
+        if (!result.nativeOnly) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
             run(rule.before);
             break;
@@ -178,6 +185,7 @@ Output Machine::execute(const Input &draw) {
         }
         for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) run(t.post);
         if (material) run(material->after);
+        if (!materialStack.empty()) throw Fault{"unpaired material save"};
     } catch (const Fault &e) {
         record_fault(e.what);
         result.draws.clear();

@@ -92,11 +92,16 @@ void prepare_fx(VkCommandBuffer cmd,const GraphicsPipeline &layout,const ef::Pac
             if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,effect,packet,draw,false);
         }
     }
-    if (!packet.cutout.data) return;
-    if (bound) ++rt->metrics.cutouts;
-    else {
-        ++rt->metrics.unavailableCutouts;
-        if (packet.glow) bind_effect(cmd,layout.glow,packet,draw,false);
+    if (packet.cutout.data) {
+        if (bound) ++rt->metrics.cutouts;
+        else {
+            ++rt->metrics.unavailableCutouts;
+            if (packet.glow) bound=bind_effect(cmd,layout.glow,packet,draw,false);
+        }
+    }
+    if (packet.glow) {
+        if (bound && effect.mode!=FragmentMode::Cutout) ++rt->metrics.emissions;
+        else ++rt->metrics.unavailableGlow;
     }
 }
 } // namespace ef::vk

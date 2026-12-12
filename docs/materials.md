@@ -61,7 +61,7 @@ The main two-target pass needs a two- or four-component floating-point UV at loc
 
 ## Checking a package
 
-Run `ef_audit.exe <Mods> --material-probe` on a trusted fixture built with GPU tests enabled. The probe runs compute shaders and counts texture bindings in emitted packets using synthetic main-pass slots. Compare the same fixture with and without its manifest. The probe cannot verify the game's slot assignment or final pixels.
+Build `ef_audit` with GPU tests enabled and run `ef_audit.exe <Mods> --material-probe` on a trusted fixture. The probe runs compute shaders and counts texture bindings in emitted packets using synthetic main-pass slots. Compare the same fixture with and without its manifest. The per-pass `packetCRC` covers draw ranges, texture names, dimensions, formats and emission parameters. It excludes pixel data. The probe cannot verify the game's slot assignment or final pixels.
 
 ## Cutout and rain
 
@@ -84,3 +84,25 @@ material = clear-textures
 `material.rain` applies with the base textures. On a recognised three-plane projection, the runtime replaces the image used exclusively by the three samples. For animated drops, the shader reads the same image twice with different offsets. The native variant redirects the first load only, retaining the game's second lookup and sampler. Unrecognised patterns keep the game texture. The log separates `rainMaps`, `rainSamples` and `unavailableRain`. Check the result in wet weather before migrating a package.
 
 `clear-effects` and `clear-textures` clear the active group while preserving any newly staged values. To clear both groups and their pending values use `material = clear`. Restart after first enabling a capability that changes shader variants. F10 reloads scripts and textures on existing pipelines.
+
+## Reading and restoring materials
+
+Declare `material-state` from 0.1.0.86 for callbacks that read staged fields or temporarily replace another material. Texture reads return the pending view by reference. Numeric reads use the pending value or its default. Applying a group resets its pending fields.
+
+```ini
+material.diffuse = ResourceHat
+ResourceSavedHat = ref material.diffuse
+material = textures
+material = save
+material.glow = ResourceTrim
+material.intensity = 4
+material.intensity = material.intensity * $pulse
+material = effects
+drawindexed = 120, 0, 0
+material = restore
+drawindexed = 60, 120, 0
+```
+
+`save` and `restore` preserve the pending fields and both active groups. Use `save-active` with `restore-active` when a nested command should keep its changes to pending fields. Both forms nest in reverse order within one caller draw, including its post commands. Unpaired or mismatched operations fall back to the original draw. Neither form restores vertex buffers, ordinary game texture slots, or script variables.
+
+An explicit `material.discard = null` is accepted for scripts that only clear the unused discard input. The loader still rejects nonempty discard maps. Retain the full legacy package when these are needed.

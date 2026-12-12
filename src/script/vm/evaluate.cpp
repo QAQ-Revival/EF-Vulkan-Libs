@@ -12,6 +12,12 @@ float Machine::read(Id id) {
     if (n.empty() || n=="null") return -0.0f;
     if (n=="false" || n=="iniparams") return 0;
     if (n.front()=='$' || n.front()=='#') return s.val;
+    if (n.starts_with(materialPrefix)) {
+        const auto field=SV(n).substr(materialPrefix.size());
+        if (const auto index=parameter_index(field);index>=0)
+            return native?native->parameters[index]:colorDefaults[index];
+        return native && native->texture(field).data?0.f:-0.f;
+    }
     if (n=="true") return 1;
     if (n=="frame_number") return float(frameNo);
     if (n=="vs") return input?input->vertexFilter:-1;

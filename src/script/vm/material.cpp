@@ -15,14 +15,41 @@ void Machine::NativeMaterial::apply_effects() {
         effects=std::move(next);
     }
     glow={};
-    parameters={0,0,0,1,1};
+    parameters=colorDefaults;
     applied=true;
+}
+
+View &Machine::NativeMaterial::texture(SV field) {
+    if (field=="glow") return glow;
+    if (field=="cutout") return pendingCutout;
+    if (field=="rain") return pendingRain;
+    const auto index=base_index(field);
+    if (index<0) throw Fault{"expected material texture"};
+    return pending[index];
 }
 
 void Machine::set_material(const Instruction &i) {
     if (!input) throw Fault{"material outside a draw"};
     if (!native) native.emplace();
     switch (i.op) {
+    case Op::SaveMaterial: {
+        if (materialStack.size()>=128) throw Fault{"material scope depth"};
+        auto &saved=materialStack.emplace_back();
+        saved.activeOnly=i.a!=0;
+        if (saved.activeOnly) static_cast<AppliedMaterial &>(saved.values)=*native;
+        else saved.values=*native;
+        break;
+    }
+    case Op::RestoreMaterial: {
+        if (materialStack.empty() || materialStack.back().activeOnly!=bool(i.a))
+            throw Fault{"unpaired material restore"};
+        auto &saved=materialStack.back();
+        if (saved.activeOnly) static_cast<AppliedMaterial &>(*native)=std::move(saved.values);
+        else *native=std::move(saved.values);
+        materialStack.pop_back();
+        break;
+    }
+    case Op::ClearDiscard: break;
     case Op::MaterialTexture: case Op::GlowTexture: case Op::CutoutTexture: case Op::RainTexture: {
         auto texture=source({i.b,i.c});
         if (texture.data && !texture.data->image) throw Fault{"expected a 2D texture"};
@@ -59,7 +86,7 @@ void Machine::set_material(const Instruction &i) {
     }
 }
 
-bool Machine::NativeMaterial::bind(const Input &input,DrawSlots *slots) const {
+bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
     bool changed=cutout.data || (effects && input.outputs==3);
     if (rain.data && input.rainSlot>=0 && size_t(input.rainSlot)<input.pixelViews && input.rainSlot<128) {
         if (slots && !input.singleRainSample) slots->bind(DrawSlots::PixelViews,input.rainSlot,rain);

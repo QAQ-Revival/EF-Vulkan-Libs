@@ -46,6 +46,7 @@ add_library(efrules STATIC
   src/efmi/views.cpp
 
   src/script/program.h
+  src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/syntax.h
 
@@ -77,6 +78,7 @@ add_library(efruntime STATIC
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/glow.cpp
   src/shader/hlsl.cpp
+  src/shader/native_fragment.cpp
   src/shader/patch.cpp src/shader/patch.h
   src/shader/rain.cpp src/shader/rain.h
   src/shader/reflection.cpp
@@ -174,7 +176,10 @@ add_test(NAME script COMMAND script_tests)
 add_executable(material_tests tests/materials.cpp)
 target_link_libraries(material_tests PRIVATE efrules)
 add_test(NAME materials COMMAND material_tests)
-add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp)
+add_executable(material_state_tests tests/material_state.cpp)
+target_link_libraries(material_state_tests PRIVATE efrules)
+add_test(NAME material_state COMMAND material_state_tests)
+add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp tools/material_report.h)
 target_link_libraries(ef_audit PRIVATE efrules)
 add_executable(host_graphics_tests tests/host_graphics.cpp)
 add_dependencies(host_graphics_tests efvulkan)

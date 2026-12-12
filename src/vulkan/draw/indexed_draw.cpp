@@ -120,9 +120,10 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
         }
     }
     if (rt->metrics.sampleStart) sample_draw(s,layout,in,result,batch);
+    if (result.nativeOnly) rt->metrics.nativeDraws+=batch.size();
     if (in.rainSlot>=0 && !in.singleRainSample)
         for (const auto &packet:result.draws)
-            if (packet.slots.get(ef::DrawSlots::PixelViews,in.rainSlot).data) ++rt->metrics.rainMaps;
+            if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.rainSlot).data) ++rt->metrics.rainMaps;
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->metrics.replaced;
     return result.skip;
