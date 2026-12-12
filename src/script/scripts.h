@@ -54,13 +54,14 @@ struct Output {
     bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{};
+    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t shaderPredicates{},unsupportedRegex{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
+    uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};
     size_t uidLegacy{},uidConflicts{};
     MaterialFeatures features;

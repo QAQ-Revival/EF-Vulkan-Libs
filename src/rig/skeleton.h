@@ -49,6 +49,7 @@ public:
     // Components must be nonempty and disjoint. A failed reset leaves the
     // previous layout intact; don't submit the rejected layout against it.
     bool reset(Layout layout);
+    void clear_slot(u32 slot);
     Selection update(const Input &input);
     // Pin the current version at draw emission, after the required imports.
     View record() const;

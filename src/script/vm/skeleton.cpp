@@ -16,7 +16,7 @@ void Machine::import_skeleton(Id command) {
     event.frame=frameNo;
     event.component=index(op.component);
     event.lod=index(op.lod);
-    event.slot=index(op.slot);
+    if (op.slot) event.slot=index(op.slot);
     event.drawIndex=index(op.instance);
     event.scale=eval(op.scale);
     event.config=source(op.config);
@@ -42,6 +42,14 @@ void Machine::import_skeleton(Id command) {
         if (!rig.reset(std::move(layout))) throw Fault{"invalid skeleton layout"};
         it=rigs.emplace(op.layout,std::move(rig)).first;
     }
+    if (!op.slot) {
+        event.slot=identify(op.layout,event,it->second);
+        if (!event.slot) {
+            ++program.stats.identityOriginal;
+            throw KeepOriginal{};
+        }
+    }
+    poseSlot=*event.slot;
     pose=it->second.update(event);
     if (pose.status==rig::Status::Fallback) {
         ++program.stats.skeletonFallbacks;

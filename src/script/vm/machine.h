@@ -10,6 +10,14 @@ struct Machine {
     u32 frameNo=1,serial{},nextResource{};
     unsigned hiddenUidThisFrame{};
     std::unordered_map<Id,rig::Skeleton> rigs;
+    struct IdentityState {
+        rig::IdentityPool pool;
+        std::array<uint64_t,rig::IdentityPool::limit> generations{};
+    };
+    struct KeepOriginal {};
+    std::unordered_map<Id,IdentityState> identities;
+    std::optional<u32> identify(Id id,const rig::Input &event,rig::Skeleton &skeleton);
+    u32 poseSlot{};
     rig::Selection pose;
     View palette,poseConfig,poseSource;
     bool rollingPose{};

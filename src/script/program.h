@@ -1,6 +1,7 @@
 #pragma once
 #include "scripts.h"
 #include "syntax.h"
+#include "rig/identity.h"
 #include <climits>
 #include <deque>
 #include <map>
@@ -34,6 +35,7 @@ struct SkeletonLayout {
     struct Part {u32 offset{},bones{};std::vector<Id> maps;};
     u32 bones{},instances{};
     std::vector<Part> parts;
+    std::optional<rig::IdentityConfig> identification;
 };
 struct SkeletonImport {
     Id layout{},component{},lod{},slot{},instance{},scale{};

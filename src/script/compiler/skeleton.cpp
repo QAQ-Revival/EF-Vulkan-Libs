@@ -1,5 +1,7 @@
 #include "compiler.h"
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 
 namespace ef::script {
 void Compiler::load_skeleton(const Section &section) {
@@ -7,7 +9,21 @@ void Compiler::load_skeleton(const Section &section) {
     SkeletonLayout layout;
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(line);
-        if (key=="component") {
+        if (key=="identify" && !layout.identification) {
+            const auto parts=split(value);
+            if (parts.size()!=5 || number(parts[0])<1 || number(parts[2])<1 ||
+                number(parts[3])<1 || number(parts[4])<1) throw Fault{"invalid identity settings"};
+            auto &config=layout.identification.emplace();
+            auto last=parts[1].data()+parts[1].size();
+            auto parsed=std::from_chars(parts[1].data(),last,config.cellSize);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=last || !(config.cellSize>0) || !std::isfinite(config.cellSize))
+                throw Fault{"invalid identity cell size"};
+            config.minComponents=u32(number(parts[0]));
+            config.radius=u32(number(parts[2]));
+            config.expiryFrames=u32(number(parts[3]));
+            config.timeoutFrames=u32(number(parts[4]));
+            program.stats.features.identity=true;
+        } else if (key=="component") {
             auto fields=split(lower(value));
             if (fields.size()<3 || number(fields[0])<0 || number(fields[1])<=0)
                 throw Fault{"invalid skeleton component"};
@@ -32,6 +48,12 @@ void Compiler::load_skeleton(const Section &section) {
         uint64_t(layout.bones)*layout.instances>((256ull<<20)/16-1536)/6)
         throw Fault{"invalid skeleton capacity"};
     std::vector<bool> assigned(layout.bones);
+    if (layout.identification) {
+        auto &config=*layout.identification;
+        config.slots=layout.instances;
+        if (config.minComponents>std::min<size_t>(16,layout.parts.size()) || config.slots>rig::IdentityPool::limit)
+            throw Fault{"unreachable identity threshold or capacity"};
+    }
     for (auto &part:layout.parts) {
         if (part.offset>=layout.bones || part.bones>layout.bones-part.offset)
             throw Fault{"component outside skeleton"};
@@ -52,7 +74,8 @@ Instruction Compiler::import_skeleton(SV value) {
     SkeletonImport s;
     s.layout=resolve(fields[0]);
     s.component=expression(fields[1]);s.lod=expression(fields[2]);
-    s.slot=expression(fields[3]);s.instance=expression(fields[4]);
+    if (fields[3]!="auto") s.slot=expression(fields[3]);
+    s.instance=expression(fields[4]);
     s.config=address(fields[5]);
     if (!s.config.name) throw Fault{"missing skeleton config"};
     if (fields[6]!="constant") {
@@ -66,8 +89,11 @@ Instruction Compiler::import_skeleton(SV value) {
 }
 
 void Compiler::check_skeletons() const {
-    for (const auto &op:program.imports)
-        if (!program.skeletons.contains(op.layout)) throw Fault{"missing skeleton declaration"};
+    for (const auto &op:program.imports) {
+        auto found=program.skeletons.find(op.layout);
+        if (found==program.skeletons.end()) throw Fault{"missing skeleton declaration"};
+        if (bool(found->second.identification)!=!op.slot) throw Fault{"identity mode does not match skeleton"};
+    }
     for (const auto &[id,layout]:program.skeletons)
         for (const auto &part:layout.parts) for (auto map:part.maps) {
             if (!map) continue;

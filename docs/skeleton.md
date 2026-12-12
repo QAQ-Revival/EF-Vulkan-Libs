@@ -33,6 +33,14 @@ The `skeleton` command takes the layout, zero-based component, source LOD, resol
 
 Keep identity resolution, outfit state and mesh selection separate. This feature does not force an LOD or select a character from a buffer hash alone.
 
+## Spatial identity
+
+An entry with both `skeleton` and `spatial-identity` can set `identify=3,0.125,3,1,255` in its skeleton section. In order, the fields specify the number of distinct component bits, spatial cell width, search radius in cells, expiry in missing game frames and identification timeout in frames. Use a layout with enough components to meet the threshold. Each layout has up to 32 slots.
+
+Pass `auto` in place of the explicit slot for every import on this layout. For example, `skeleton=NativeSkeletonBody,0,0,auto,0,ResourceOriginalConfig,ResourceOriginalMatrices` selects the first record. Retain both original source views until all instances have been emitted. Read `skeleton.slot` to address per-instance data. For a rolling input the runtime considers all positions in the incoming batch before selecting any one record. A constant input represents a single instance.
+
+The first observation stays on the original path. Insufficient evidence, overlapping instances, equal-distance matches and full pools also keep the entire original draw. On slot reuse the runtime clears both poses before emitting a new snapshot. No positions are written to the diagnostics log.
+
 ## Position shape keys
 
 Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.

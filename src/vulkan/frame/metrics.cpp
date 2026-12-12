@@ -42,6 +42,8 @@ void log_frame() {
     const auto &script=rt->scripts.stats();
     if (script.features.shape) rt->log<<"native shape totals built="<<script.shapeBuilds
         <<" reused="<<script.shapeReuses<<'\n';
+    if (script.features.identity) rt->log<<"native identity totals original="<<script.identityOriginal
+        <<" ambiguous="<<script.identityAmbiguous<<" recycled="<<script.identityRecycled<<'\n';
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
         <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks<<'\n';
     if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow)

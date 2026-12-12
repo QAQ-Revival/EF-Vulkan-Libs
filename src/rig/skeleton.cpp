@@ -85,6 +85,19 @@ bool Skeleton::reset(Layout layout) {
     return true;
 }
 
+void Skeleton::clear_slot(u32 slot) {
+    if (!state || slot>=state->layout.slots) return;
+    auto &view=state->cs.uav[0];
+    auto &layout=state->layout;
+    const auto bytes=2ull*layout.bones*rowsPerBone*rowBytes;
+    const auto begin=implicitRows*rowBytes+slot*bytes;
+    auto prior=view.data->zeroFrom;
+    auto data=view.write();
+    std::fill_n(data.data()+begin,bytes,0);
+    view.data->zeroFrom=prior;
+    for (size_t i=slot;i<state->last.size();i+=layout.slots) state->last[i]={};
+}
+
 Selection Skeleton::update(const Input &in) {
     if (!state) return {Status::Fallback,"no-layout"};
     const auto &layout=state->layout;

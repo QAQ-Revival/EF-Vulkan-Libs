@@ -17,6 +17,7 @@ float Machine::read(Id id) {
         if (n=="skeleton.current") return float(pose.currentRow);
         if (n=="skeleton.history") return float(pose.historyRow);
         if (n=="skeleton.lod") return float(pose.lod);
+        if (n=="skeleton.slot") return float(poseSlot);
         throw Fault{"expected native pose value"};
     }
     if (n.starts_with(materialPrefix)) {
