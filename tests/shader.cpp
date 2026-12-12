@@ -136,6 +136,20 @@ int wmain(int argc,wchar_t **argv) {
     auto equivalent=ef::patch_fragment(fragment,layout,2,{rejected,captured},error);
     if (equivalent.words!=patched.words || equivalent.matched!=1 || !error.empty()) return 21;
     if (!ef::patch_fragment(fragment,layout,2,{rejected},error).words.empty()) return 22;
+    auto relaxed=ef::compile_hlsl(R"(
+        cbuffer Material : register(b0) { float factor; float3 tint; }
+        void main(float2 uv:TEXCOORD0, out float4 c:SV_Target0, out float4 d:SV_Target1) {
+            c=float4(tint*factor,1);d=float4(uv,0,1);
+        })",VK_SHADER_STAGE_FRAGMENT_BIT,error);
+    if (relaxed.empty()) return 23;
+    relaxed[1]=0x10000; // The binary version alone does not determine block layout.
+    auto relaxedLayout=ef::reflect(relaxed);
+    auto compatible=ef::patch_fragment(relaxed,relaxedLayout,2,{extra},error);
+    if (compatible.words.empty() || !error.empty()) {std::cerr<<error;return 24;}
+    auto invalid=extra;
+    invalid.steps.push_back({R"(^OpMemberDecorate (%.+) 1 Offset 4$)",R"(OpMemberDecorate $1 1 Offset 6)"});
+    if (!ef::patch_fragment(relaxed,relaxedLayout,2,{invalid},error).words.empty() || error.empty()) return 25;
+    error.clear();
     if(argc>2) {
         ef::Scripts mods;
         mods.load(argv[2]);

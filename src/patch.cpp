@@ -234,8 +234,24 @@ Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32
     if(!tools.Assemble(text,&result.words)) return {};
     spvtools::SpirvTools check(version>=0x10600?SPV_ENV_VULKAN_1_3:version>=0x10400?SPV_ENV_VULKAN_1_2:
         version>=0x10100?SPV_ENV_VULKAN_1_1:SPV_ENV_VULKAN_1_0);
+    const auto before=error.size();
     check.SetMessageConsumer([&](auto,auto,auto pos,auto msg){error+="word "+std::to_string(pos.index)+" "+msg;});
-    if(!check.Validate(result.words)) return {};
+    if (!check.Validate(result.words)) {
+        // A game using relaxed block layout can still ship SPIR-V 1.0.
+        // Only retry if the original shader needs this exact allowance.
+        // Keep strict validation for layouts introduced by a patch.
+        if (version!=0x10000) return {};
+        const auto failed=error.size();
+        spvtools::ValidatorOptions options;
+        options.SetRelaxBlockLayout(true);
+        if (check.Validate(words.data(),words.size()) ||
+            !check.Validate(words.data(),words.size(),options) ||
+            !check.Validate(result.words.data(),result.words.size(),options)) {
+            error.resize(failed);
+            return {};
+        }
+        error.resize(before);
+    }
     return result;
 }
 }
