@@ -74,7 +74,24 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             auto [key,value]=pair_of(line);
             if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
                 key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
-            if (key=="run") {
+            if (native && (key=="material" || key.starts_with("material.")) &&
+                (section.name=="present" || section.name=="constants" || section.name=="key"))
+                throw Fault{"material outside a draw"};
+            if (native && key=="material") {
+                if (value=="textures") code.push_back({Op::ApplyTextures});
+                else if (value=="clear") code.push_back({Op::ClearMaterial});
+                else throw Fault{"unknown material operation"};
+            } else if (native && key.starts_with("material.")) {
+                constexpr SV roles[]={"material.diffuse","material.lightmap","material.normal"};
+                auto role=std::find(std::begin(roles),std::end(roles),key);
+                if (role==std::end(roles)) throw Fault{"unknown material texture"};
+                take(value,"ref ");
+                if (value!="null" && !value.starts_with("resource") && !value.starts_with("pool") &&
+                    !value.starts_with("ps-t")) throw Fault{"expected material texture"};
+                const auto src=address(value);
+                if (src.offset) throw Fault{"texture region"};
+                code.push_back({Op::MaterialTexture,Id(role-roles),src.name,src.index});
+            } else if (key=="run") {
                 code.push_back({Op::Call,resolve(value)});
             } else if (key=="handling" && value=="skip") code.push_back({Op::Skip});
             else if (key=="draw" && value=="from_caller") code.push_back({Op::Caller});

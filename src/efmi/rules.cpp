@@ -1,4 +1,5 @@
 #include "rules.h"
+#include "script/compiler/entries.h"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -203,19 +204,9 @@ static bool compile(const fs::path &dir, const std::vector<Section> &sections, c
 
 Program load(const fs::path &mods) {
     Program result;
-    std::error_code ec;
-    if (!fs::is_directory(mods, ec)) return result;
-    for (fs::recursive_directory_iterator it(mods, fs::directory_options::skip_permission_denied), end; it != end; ++it) {
-        auto path = it->path();
-        const auto utf8 = path.filename().u8string();
-        auto name = lower(string(utf8.begin(), utf8.end()));
-        if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".")) {
-            it.disable_recursion_pending();
-            continue;
-        }
-        if (!it->is_regular_file() || (!name.ends_with(".ini") && !name.ends_with(".vkini"))) continue;
-        auto sibling = path;
-        if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"), ec)) continue;
+    auto entries=script::scan_entries(fs::absolute(mods));
+    for (const auto &logical:entries.files) {
+        auto path=entries.select(logical);
         auto sections = read(path);
         auto dir = fs::canonical(path.parent_path());
         for (auto &s : sections) if (s.name.starts_with("textureoverride")) {

@@ -37,6 +37,7 @@ struct Output {
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
+    size_t nativeEntries{},fallbackPacks{};
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
 struct Frame {

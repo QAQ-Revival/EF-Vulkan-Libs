@@ -1,0 +1,108 @@
+#include "entries.h"
+#include "compiler.h"
+#include <algorithm>
+#include <cwctype>
+#include <fstream>
+#include <set>
+
+namespace ef::script {
+namespace {
+std::wstring key(fs::path path) {
+    auto value=path.make_preferred().native();
+    std::transform(value.begin(),value.end(),value.begin(),::towlower);
+    return value;
+}
+
+// Only select files discovered in the enabled tree. A manifest cannot
+// opt a disabled sibling back in, or redirect another Mod's includes.
+using NativeFiles=std::map<std::wstring,fs::path>;
+struct Manifest {
+    std::vector<fs::path> scripts;
+    string read(const fs::path &path,const NativeFiles &available) {
+        std::ifstream in(path);
+        bool version=false,requiresTextures=false;
+        std::set<std::wstring> seen;
+        for (string line;std::getline(in,line);) {
+            if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
+            line=trim(SV(line).substr(0,line.find(';')));
+            if (line.empty()) continue;
+            const auto [field,value]=pair_of(line);
+            if (field=="version" && !version && value=="1") version=true;
+            else if (field=="requires" && !requiresTextures && lower(value)=="base-textures") requiresTextures=true;
+            else if (field=="entry") {
+                auto logical=asset(path.parent_path(),path.parent_path(),value);
+                if (lower(utf(logical.extension()))!=".ini") return "invalid entry";
+                auto id=key(logical.replace_extension(".efvk"));
+                if (!seen.insert(id).second) return "duplicate entry";
+                auto file=available.find(id);
+                if (file==available.end()) return "missing "+utf(logical.filename());
+                scripts.push_back(file->second);
+            } else return "unsupported "+field;
+        }
+        if (!in.eof() || !version || !requiresTextures || scripts.empty()) return "incomplete manifest";
+        return {};
+    }
+};
+}
+
+Entries::Path Entries::select(const Path &logical) const {
+    if (replacements.empty()) return logical;
+    auto found=replacements.find(key(logical));
+    return found==replacements.end()?logical:found->second;
+}
+
+Entries scan_entries(const fs::path &directory,bool native) {
+    Entries result;
+    std::error_code ec;
+    if (!fs::is_directory(directory,ec)) return result;
+    NativeFiles available;
+    std::vector<fs::path> manifests;
+    for (fs::recursive_directory_iterator it(directory,fs::directory_options::skip_permission_denied),end;it!=end;++it) {
+        auto path=it->path();
+        auto name=lower(utf(path.filename()));
+        if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".")) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file()) continue;
+        if (native && name=="ef-vulkan.mod") manifests.push_back(path);
+        else if (native && name.ends_with(".efvk")) available.emplace(key(path),path);
+        else if (name.ends_with(".ini") || name.ends_with(".vkini")) {
+            auto sibling=path;
+            if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
+            result.files.push_back(path);
+        }
+    }
+    // The nearest manifest owns its subtree. A parent package cannot
+    // partially replace a child that chose the legacy fallback.
+    std::set<std::wstring> owners;
+    for (const auto &path:manifests) owners.insert(key(path.parent_path()));
+    for (const auto &path:manifests) {
+        Manifest package;
+        auto reason=package.read(path,available);
+        for (const auto &script:package.scripts) {
+            auto parent=script.parent_path();
+            while (parent!=path.parent_path() && parent.has_relative_path()) {
+                if (owners.contains(key(parent))) { reason="entry belongs to a nested package"; break; }
+                parent=parent.parent_path();
+            }
+        }
+        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts);
+        if (!reason.empty()) {
+            result.warnings.push_back(utf(path.lexically_relative(directory))+": "+reason);
+            continue;
+        }
+        for (const auto &script:package.scripts) {
+            auto logical=script;
+            result.replacements.emplace(key(logical.replace_extension(".ini")),script);
+            result.replacements.emplace(key(logical.replace_extension(".vkini")),script);
+        }
+    }
+    if (!result.replacements.empty()) {
+        std::erase_if(result.files,[&](const auto &path){return result.replacements.contains(key(path));});
+        for (auto &[id,script]:result.replacements)
+            if (id.ends_with(L".ini")) result.files.emplace_back(fs::path(script).replace_extension(".ini"));
+    }
+    return result;
+}
+} // namespace ef::script

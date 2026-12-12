@@ -138,7 +138,10 @@ static void present_scripts() {
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
         rt->meshes={};
-        rt->log<<"F10 reloaded "<<rt->scripts.stats().files<<" scripts"<<std::endl;
+        auto &stats=rt->scripts.stats();
+        rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
+               <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+        if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
     }
     rt->reloadKey=reload;
     const auto before=rt->scripts.stats().keyActivations;

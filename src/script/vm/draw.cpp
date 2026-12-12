@@ -56,12 +56,28 @@ void Machine::finish_draw(bool failed) {
     }
     paramsSaved=false;
     imageCopies.clear();
+    native.reset();
     savedValues.clear();
     savedBindings.clear();
     input=nullptr;out=nullptr;
 }
 
+bool Machine::NativeMaterial::bind(const Input &input,DrawSlots *slots) const {
+    bool changed=false;
+    for (size_t i=0;i<active.size();++i) {
+        const auto dst=input.materials[i];
+        if (!active[i].data || dst<0 || size_t(dst)>=input.pixelViews || dst>=128) continue;
+        if (slots) slots->bind(DrawSlots::PixelViews,dst,active[i]);
+        changed=true;
+    }
+    return changed;
+}
+
 void Machine::capture(Packet &packet) {
+    if (native && native->applied) {
+        native->bind(*input,&packet.slots);
+        return;
+    }
     if (!program.patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
         packet.params=std::make_shared<std::array<float,1024>>(cs.params);
     if (!material || !cs.params[material->when]) return;
@@ -161,7 +177,7 @@ Output Machine::execute(const Input &draw) {
         if (result.matched && result.draws.empty() && !result.skip) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
-            if (changed_bindings(slots)) {
+            if (changed_bindings(slots) || (native && native->bind(draw,nullptr))) {
                 auto &packet=result.draws.emplace_back(slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
                 capture(packet);
                 result.skip=true;

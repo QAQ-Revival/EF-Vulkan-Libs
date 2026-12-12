@@ -58,14 +58,21 @@ int wmain(int argc, wchar_t **argv) {
         std::cerr << "Supply the path to an EFMI Mods directory.\n";
         return 2;
     }
+    const auto mode=argc==3?std::wstring_view(argv[2]):std::wstring_view{};
+#ifndef EF_GPU_TEST
+    if (mode==L"--material-probe" || mode==L"--warm-probe" || mode==L"--gpu-probe") {
+        std::cerr<<"Build ef_audit with EF_GPU_TEST=ON for GPU replay.\n";
+        return 3;
+    }
+#endif
     auto p = ef::load(argv[1]);
 #ifdef EF_GPU_TEST
     Probe probe;
 #endif
     ef::Scripts vm;
 #ifdef EF_GPU_TEST
-    const bool warm=argc==3 && std::wstring_view(argv[2])==L"--warm-probe";
-    if (warm || (argc==3 && std::wstring_view(argv[2])==L"--gpu-probe")) {
+    const bool warm=mode==L"--material-probe" || mode==L"--warm-probe";
+    if (warm || mode==L"--gpu-probe") {
         if (!probe.start()) return 3;
         vm.set_dispatch([&](auto &file,auto &cs){return probe.kernels.execute(file,cs);});
     }
@@ -78,8 +85,7 @@ int wmain(int argc, wchar_t **argv) {
     }
 #endif
     vm.present();
-    if (argc==3 && (std::wstring_view(argv[2])==L"--probe" || std::wstring_view(argv[2])==L"--gpu-probe" ||
-        std::wstring_view(argv[2])==L"--warm-probe")) {
+    if (mode==L"--probe" || mode==L"--gpu-probe" || mode==L"--warm-probe" || mode==L"--material-probe") {
         auto make=[](int bytes,ef::u32 stride) {
             ef::View v{std::make_shared<ef::Data>()};
             v.data->bytes=std::make_shared<ef::Bytes>(bytes);
@@ -92,6 +98,14 @@ int wmain(int argc, wchar_t **argv) {
         words[20]=1536; words[21]=4096;
         ef::Input input;
         input.width=1920; input.height=1080; input.vsSize[2]=4091;
+        if (mode==L"--material-probe") {
+            // Synthetic main-pass slots. No game pipeline is present to
+            // reflect here, so these counts only verify the VM's packets.
+            input.outputs=3;
+            input.materials={4,6,1};
+            input.pixelViews=8;
+            input.pixelFilter=vm.material_filter(false);
+        }
         input.resolve=[&](std::string_view n)->ef::View {
             if(n=="vs-cb2" || n=="ps-cb2") {
                 auto view=cb;
@@ -107,20 +121,30 @@ int wmain(int argc, wchar_t **argv) {
         };
         for (unsigned pass=0;pass<4;++pass) {
             size_t errors=0, changed=0, emitted=0, skips=0;
+            std::array<size_t,3> maps{};
             for(auto &[hash,selectors]:p.pending) for(auto &t:selectors) {
                 input.hash=hash; input.count=t.count; input.first=t.first.value_or(0);
                 auto plan=vm.execute(input);
                 errors+=plan.failed;
                 skips+=plan.skip && plan.draws.empty();
                 emitted+=plan.draws.size();
+                if (mode==L"--material-probe") for (const auto &packet:plan.draws)
+                    for (size_t j=0;j<maps.size();++j) {
+                        const auto &view=packet.slots.get(ef::DrawSlots::PixelViews,input.materials[j]);
+                        maps[j]+=view.data && view.data->image;
+                    }
                 changed+=std::any_of(plan.draws.begin(),plan.draws.end(),[](auto &d){return d.slots.ib.data && !d.slots.ib.data->file.empty();});
             }
             vm.present();
             std::cout << "Simulated pass " << pass << ": " << emitted << " draws, " << changed << " custom IB plans, "
                       << skips << " skips, " << errors << " failed\n";
+            if (mode==L"--material-probe") std::cout<<"Packet textures diffuse="<<maps[0]
+                <<" lightmap="<<maps[1]<<" normal="<<maps[2]<<"\n";
         }
     }
     auto &s=vm.stats();
+    if (s.nativeEntries || s.fallbackPacks)
+        std::cout<<"Native entries="<<s.nativeEntries<<" fallback packs="<<s.fallbackPacks<<"\n";
 #ifdef EF_GPU_TEST
     if (probe.d) {
         const auto t=probe.kernels.take_stats();

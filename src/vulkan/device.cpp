@@ -59,7 +59,9 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->activity.configure(rt->scripts);
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
-               <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family<<std::endl;
+               <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
+               <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+        if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
         rt->log << p.deviceName << std::endl;
     } catch (...) {
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;

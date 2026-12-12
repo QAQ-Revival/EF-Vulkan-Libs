@@ -3,17 +3,19 @@
 
 namespace ef::script {
 struct Section { string name; std::vector<string> lines; };
-struct File { string ns; fs::path dir; std::vector<Section> sections; };
+struct File { string ns; fs::path dir; std::vector<Section> sections; bool native{}; };
 
 class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
     void load(const fs::path &mods);
+    static string check_native(const fs::path &root,const std::vector<fs::path> &paths);
 private:
     Program &program;
     fs::path root;
     std::unordered_map<string,Id> locals;
     string space;
+    bool native{};
     struct Parser;
     Id resolve(const string &n);
     Id expression(SV text);

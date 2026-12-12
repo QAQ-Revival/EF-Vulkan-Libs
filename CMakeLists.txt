@@ -51,6 +51,7 @@ add_library(efrules STATIC
 
   src/script/compiler/compile_commands.cpp
   src/script/compiler/compiler.h
+  src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
   src/script/compiler/parser.cpp
   src/script/compiler/sections.cpp
@@ -163,6 +164,9 @@ add_test(NAME core COMMAND core_tests)
 add_executable(script_tests tests/script.cpp)
 target_link_libraries(script_tests PRIVATE efrules)
 add_test(NAME script COMMAND script_tests)
+add_executable(material_tests tests/materials.cpp)
+target_link_libraries(material_tests PRIVATE efrules)
+add_test(NAME materials COMMAND material_tests)
 add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp)
 target_link_libraries(ef_audit PRIVATE efrules)
 add_executable(host_graphics_tests tests/host_graphics.cpp)

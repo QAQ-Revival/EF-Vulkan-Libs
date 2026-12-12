@@ -13,6 +13,12 @@ struct Machine {
     std::array<View,9> targets{};
     std::vector<OverlayItem> menu;
     const MaterialRule *material{};
+    struct NativeMaterial {
+        std::array<View,3> pending,active;
+        bool applied{};
+        bool bind(const Input &input,DrawSlots *slots) const;
+    };
+    std::optional<NativeMaterial> native;
     const List *drawing{};
     std::vector<std::array<View,128>> snapshots;
     Compute cs;

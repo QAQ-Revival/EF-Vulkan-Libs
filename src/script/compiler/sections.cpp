@@ -114,6 +114,8 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
 void Compiler::load_file(const File &f) {
     ++program.stats.files;
     space=f.ns;
+    native=f.native;
+    if (native) ++program.stats.nativeEntries;
     load_shader_rules(f);
     for (const auto &s:f.sections) {
         ++program.stats.sections;

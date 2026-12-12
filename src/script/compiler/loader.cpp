@@ -1,11 +1,15 @@
 #include "compiler.h"
+#include "entries.h"
 #include <algorithm>
 #include <fstream>
 #include <set>
 
 namespace ef::script {
 static File read_file(const fs::path &path, const fs::path &base) {
-    File f{lower(utf(path.lexically_relative(base))),path.parent_path()};
+    auto logical=path.lexically_relative(base);
+    const bool native=lower(utf(path.extension()))==".efvk";
+    if (native) logical.replace_extension(".ini");
+    File f{lower(utf(logical)),path.parent_path(),{},native};
     std::ifstream in(path);
     for (string line;std::getline(in,line);) {
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
@@ -22,6 +26,23 @@ static File read_file(const fs::path &path, const fs::path &base) {
         else if (lower(trim(line.substr(0,line.find('='))))=="namespace") f.ns=lower(trim(line.substr(line.find('=')+1)));
     }
     return f;
+}
+
+// Compile into a temporary symbol table before replacing any legacy
+// entry. This pass never runs constants, shaders or file-backed resources.
+string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &paths) {
+    Program candidate;
+    Compiler check(candidate);
+    check.root=base;
+    for (const auto &path:paths) {
+        try {
+            auto file=read_file(path,base);
+            if (file.sections.empty()) return "empty "+utf(path.filename());
+            check.load_file(file);
+            if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
+        } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
+    }
+    return {};
 }
 
 // A source that flows from a game SRV through named aliases to a compute
@@ -63,29 +84,17 @@ void Compiler::find_compute_inputs() {
 
 void Compiler::load(const fs::path &mods) {
     root=fs::absolute(mods).parent_path();
-    std::vector<fs::path> files;
-    for (auto dir:{root/"Core"/"EFMI",fs::absolute(mods)}) {
-        std::error_code ec;
-        if (!fs::is_directory(dir,ec)) continue;
-        const auto first=files.size();
-        for (fs::recursive_directory_iterator it(dir,fs::directory_options::skip_permission_denied),end;it!=end;++it) {
-            auto path=it->path();
-            auto name=lower(utf(path.filename()));
-            if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".")) {
-                it.disable_recursion_pending(); continue;
-            }
-            if (!it->is_regular_file() || (!name.ends_with(".ini") && !name.ends_with(".vkini"))) continue;
-            auto sibling=path;
-            if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
-            files.push_back(path);
-        }
-        std::sort(files.begin()+first,files.end());
-    }
+    auto core=scan_entries(root/"Core"/"EFMI",false);
+    auto entries=scan_entries(fs::absolute(mods));
+    program.stats.fallbackPacks=entries.warnings.size();
+    for (auto &warning:entries.warnings) ++program.failures["native fallback "+warning];
     // Explicit includes are relative to the referring file. Follow the
     // active bridge list rather than scanning state for disabled Mods.
     std::set<std::wstring> loaded;
     auto include=[&](auto &&self,fs::path path,unsigned depth)->void {
         if (depth>48 || !inside(root,path)) return;
+        if (depth && lower(utf(path.extension()))==".efvk") return;
+        path=entries.select(path);
         std::error_code ec;
         if (!fs::is_regular_file(path,ec)) return;
         auto key=path.native();
@@ -108,7 +117,10 @@ void Compiler::load(const fs::path &mods) {
         if (depth || path.filename()!="d3dx.ini") load_file(file);
     };
     include(include,root/"d3dx.ini",0);
-    for (auto &path:files) include(include,path,0);
+    for (auto *set:{&core,&entries}) {
+        std::sort(set->files.begin(),set->files.end());
+        for (auto &path:set->files) include(include,path,0);
+    }
     find_compute_inputs();
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
