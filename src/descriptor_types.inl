@@ -1,8 +1,21 @@
 struct SetShape {
     VkDevice device{};
     VkDescriptorSetLayout replica{};
-    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    // A single update can spill from an array into subsequent bindings.
+    // Number descriptors consecutively, independently of shader slots.
+    struct Binding {
+        u32 binding;
+        VkDescriptorType descriptorType;
+        u32 descriptorCount,first{},dynamicFirst{};
+    };
+    std::vector<Binding> bindings;
     u32 dynamicCount{};
+    const Binding *find(u32 index) const {
+        if (index<bindings.size() && bindings[index].binding==index) return &bindings[index];
+        auto it=std::lower_bound(bindings.begin(),bindings.end(),index,
+            [](const Binding &b,u32 slot){return b.binding<slot;});
+        return it!=bindings.end() && it->binding==index?&*it:nullptr;
+    }
     ~SetShape() { if (replica) api.DestroyDescriptorSetLayout(device,replica,nullptr); }
 };
 struct Descriptor {
@@ -13,7 +26,7 @@ struct Descriptor {
 struct GameSet {
     VkDescriptorPool pool{};
     std::shared_ptr<SetShape> shape;
-    std::map<std::pair<u32,u32>,Descriptor> values;
+    std::map<u32,Descriptor> values;
 };
 struct UseSet {
     VkDescriptorSet set{};
@@ -30,6 +43,7 @@ struct Framebuffer {
     std::vector<VkImageView> views;
 };
 struct DescriptorState {
+    u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     struct Fragment {
         std::vector<u32> original;
         std::map<u32,VkShaderModule> variants;

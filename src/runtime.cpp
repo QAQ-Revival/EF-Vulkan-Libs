@@ -15,6 +15,7 @@
 #include "text_shader.h"
 #include "upload_ranges.h"
 #include "patch.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -353,6 +354,10 @@ void log_frame() {
     for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
         rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
     rt->reasons.clear();
+    if (rt->desc.spanningWrites || rt->desc.spanningCopies || rt->desc.spanningTemplates)
+        rt->log<<"cross-binding updates writes="<<std::exchange(rt->desc.spanningWrites,0u)
+            <<" copies="<<std::exchange(rt->desc.spanningCopies,0u)
+            <<" templates="<<std::exchange(rt->desc.spanningTemplates,0u)<<'\n';
     if (rt->checkedWindows || rt->unavailableWindows)
         rt->log<<"instance windows checked="<<std::exchange(rt->checkedWindows,0u)
             <<" changed="<<std::exchange(rt->changedWindows,0u)<<" unavailable="<<std::exchange(rt->unavailableWindows,0u)<<'\n';

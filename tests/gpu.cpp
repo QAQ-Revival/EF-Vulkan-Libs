@@ -180,6 +180,7 @@ ${end} = OpLabel\n
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
+    API(CreateDescriptorUpdateTemplate); API(UpdateDescriptorSetWithTemplate); API(DestroyDescriptorUpdateTemplate);
     API(CreatePipelineLayout); API(DestroyPipelineLayout); API(DestroyPipeline); API(DestroyShaderModule);
     API(CreateRenderPass); API(CreateFramebuffer); API(CmdBeginRenderPass); API(DestroyRenderPass); API(DestroyFramebuffer);
     API(DestroyDescriptorPool); API(DestroyDescriptorSetLayout);
@@ -248,25 +249,39 @@ ${end} = OpLabel\n
     dl.bindingCount=3; dl.pBindings=ub;
     VkDescriptorSetLayout sl;
     VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
-    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,1},{ub[1].descriptorType,2}};
+    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,3},{ub[1].descriptorType,6}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=1; dp.poolSizeCount=2; dp.pPoolSizes=poolSize;
+    dp.maxSets=3; dp.poolSizeCount=2; dp.pPoolSizes=poolSize;
     VkDescriptorPool descriptors;
     VK(vkCreateDescriptorPool(d,&dp,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool=descriptors;alloc.descriptorSetCount=1;alloc.pSetLayouts=&sl;
-    VkDescriptorSet set;
-    VK(AllocateDescriptorSets(d,&alloc,&set));
+    VkDescriptorSetLayout layouts[]{sl,sl,sl};
+    alloc.descriptorPool=descriptors;alloc.descriptorSetCount=3;alloc.pSetLayouts=layouts;
+    VkDescriptorSet sets[3];
+    VK(AllocateDescriptorSets(d,&alloc,sets));
     VkDescriptorBufferInfo cbInfo{b,0,16};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet=set;write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
+    write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
+    for (auto set:sets) {
+        write.dstSet=set;
+        UpdateDescriptorSets(d,1,&write,0,nullptr);
+    }
+    // Both sampled images are singletons. All three update paths must
+    // advance to binding 7 for the second image seen through ps-t1.
+    VkDescriptorImageInfo images[]={{nullptr,originalView,VK_IMAGE_LAYOUT_GENERAL},{nullptr,blackView,VK_IMAGE_LAYOUT_GENERAL}};
+    write.dstSet=sets[0];write.dstBinding=6;write.descriptorType=ub[1].descriptorType;
+    write.descriptorCount=2;write.pImageInfo=images;
     UpdateDescriptorSets(d,1,&write,0,nullptr);
-    VkDescriptorImageInfo image{nullptr,originalView,VK_IMAGE_LAYOUT_GENERAL};
-    write.dstBinding=6;write.descriptorType=ub[1].descriptorType;write.pImageInfo=&image;
-    UpdateDescriptorSets(d,1,&write,0,nullptr);
-
-    image.imageView=blackView;write.dstBinding=7;
-    UpdateDescriptorSets(d,1,&write,0,nullptr);
+    VkCopyDescriptorSet copy{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
+    copy.srcSet=sets[0];copy.dstSet=sets[1];copy.srcBinding=copy.dstBinding=6;copy.descriptorCount=2;
+    UpdateDescriptorSets(d,0,nullptr,1,&copy);
+    VkDescriptorUpdateTemplateEntry entry{6,0,2,ub[1].descriptorType,0,sizeof(images[0])};
+    VkDescriptorUpdateTemplateCreateInfo ti{VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO};
+    ti.descriptorUpdateEntryCount=1;ti.pDescriptorUpdateEntries=&entry;ti.descriptorSetLayout=sl;
+    VkDescriptorUpdateTemplate pattern;
+    VK(CreateDescriptorUpdateTemplate(d,&ti,nullptr,&pattern));
+    UpdateDescriptorSetWithTemplate(d,sets[2],pattern,images);
+    DestroyDescriptorUpdateTemplate(d,pattern,nullptr);
     VkImage targets[2]{};
     VkDeviceMemory storage[2]{};
     VkImageView views[2]{};
@@ -340,7 +355,7 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=14;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=16;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -360,7 +375,7 @@ ${end} = OpLabel\n
     CmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     u32 dynamic=512;
-    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,1,&dynamic);
+    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
@@ -370,8 +385,9 @@ ${end} = OpLabel\n
             VkDeviceSize empty=sizeof(indices)+sizeof(vertices);
             CmdBindVertexBuffers(cmd,2,1,&b,&empty);
         }
+        if (i>=14) CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&sets[i-13],1,&dynamic);
         vkCmdBeginQuery(cmd,qp,i,0);
-        CmdDrawIndexed(cmd,3,1,i*3,0,0);
+        CmdDrawIndexed(cmd,3,1,i>=14?33:i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
     }
     vkCmdEndRenderPass(cmd);
@@ -382,11 +398,12 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     u32 samples[queries]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
     CHECK(!samples[11] && samples[12]==samples[0] && samples[13]>0 && samples[13]<samples[0]);
+    CHECK(!samples[14] && !samples[15]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

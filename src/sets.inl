@@ -76,7 +76,6 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
     std::vector<VkDescriptorImageInfo> images;
     images.reserve(changes.size());
     buffers.reserve(changes.size());
-    size_t dyn=0;
     for(auto &b:set.shape->bindings) {
         const auto change=changes.find(b.binding);
         if (change==changes.end()) {
@@ -89,7 +88,7 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             if (b.descriptorCount!=1) return false;
             auto v=*change->second.view;
             if (b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-                auto donor=set.values.find({b.binding,0});
+                auto donor=set.values.find(b.first);
                 if (donor==set.values.end()) return false;
                 VkDescriptorImageInfo image{};
                 if (change->second.gameImage) image=*change->second.gameImage;
@@ -126,9 +125,8 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             write.dstSet=made.replacement; write.dstBinding=b.binding;write.descriptorCount=1;
             write.descriptorType=b.descriptorType;write.pBufferInfo=&buffers.back();
             writes.push_back(write);
-            if (dynamic(b.descriptorType)) made.offsets[dyn]=0;
+            if (dynamic(b.descriptorType)) made.offsets[b.dynamicFirst]=0;
         }
-        if (dynamic(b.descriptorType)) dyn+=b.descriptorCount;
     }
     if (writes.size()!=changes.size()) return false;
     api.UpdateDescriptorSets(rt->device,u32(writes.size()),writes.data(),u32(copies.size()),copies.data());
