@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "efvk-migration"
+version = "0.1.0.dev0"
+description = "Reversible single-Mod installation of verified EFMI previews"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+efvk-migrate = "efvk_migration.__main__:main"
+
+[tool.setuptools]
+packages = ["efvk_migration"]
+package-dir = {efvk_migration = "."}
