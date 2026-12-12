@@ -18,9 +18,11 @@ void image(std::ostream &out,VkImageView handle) {
            <<'/'<<view.level<<'/'<<view.layer<<'/'<<std::hex<<source.hash<<std::dec;
         return;
     }
-    for (auto &[_,surface]:rt->surfaces) for (auto &slot:surface.slots) if (slot.image==view.image) {
-        out<<"swap"<<view.serial<<'/'<<surface.extent.width<<'x'<<surface.extent.height<<'/'<<view.format;
-        return;
+    for (const auto &[_,surface]:rt->surfaces) {
+        if (auto id=surface.trace_image(rt->frame,view.image)) {
+            out<<"swap"<<id<<'/'<<surface.extent.width<<'x'<<surface.extent.height<<'/'<<view.format;
+            return;
+        }
     }
     out<<'v'<<view.serial;
 }
@@ -49,6 +51,10 @@ void stage(std::ostream &out,const CommandState &s,const Interface &shader,const
 }
 
 void Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawEvent &e,bool skip) {
+    // Only append() implies a manual capture. active() also includes
+    // suppression by itself, which must never start image enumeration.
+    for (auto &[chain,surface]:rt->surfaces)
+        surface.capture_images(rt->frame,rt->device,chain,api.GetSwapchainImagesKHR);
     std::ostringstream out;
     out<<"hunt draw seq="<<seen<<" kind="<<(e.indexed?"indexed":"direct")
        <<" count="<<e.count<<" first="<<e.first<<" base="<<e.base<<" instances="<<e.instances

@@ -3,6 +3,45 @@
 #include <algorithm>
 
 namespace ef::vk {
+void Surface::capture_images(uint32_t frame,VkDevice device,VkSwapchainKHR chain,PFN_vkGetSwapchainImagesKHR get) noexcept {
+    if (trace.frame==frame) return;
+    trace.frame=frame;
+    if (trace.first || !get) return;
+    try {
+        uint32_t count=0;
+        if (get(device,chain,&count,nullptr)!=VK_SUCCESS || !count) return;
+        std::vector<VkImage> found(count);
+        uint32_t written=count;
+        if (get(device,chain,&written,found.data())!=VK_SUCCESS || written!=count ||
+            std::any_of(found.begin(),found.end(),[](VkImage image){return !image;})) return;
+        // Serial allocation and lookup share the runtime guard. Keep this
+        // independent of game resource identities and VkImageView lifetimes.
+        static uint64_t next=1;
+        trace.first=next;
+        next+=count;
+        trace.images=std::move(found);
+    } catch (...) {
+        // An unavailable trace must leave both presentation and the menu alone.
+    }
+}
+
+uint64_t Surface::trace_image(uint32_t frame,VkImage image) const noexcept {
+    if (trace.frame!=frame || !trace.first) return 0;
+    auto found=std::find(trace.images.begin(),trace.images.end(),image);
+    return found==trace.images.end()?0:trace.first+size_t(found-trace.images.begin());
+}
+
+std::optional<SurfacePresent> Surface::presentation(uint32_t frame,uint32_t index) const noexcept {
+    if (trace.frame!=frame || index>=trace.images.size()) return {};
+    return SurfacePresent{frame,index,trace.first,trace.first+index,format,colorSpace,extent};
+}
+
+void SurfacePresent::write(std::ostream &log,VkResult result,bool group) const {
+    log<<"hunt present frame="<<frame<<" chain=s"<<chain<<" image=swap"<<image<<" index="<<index
+       <<" extent="<<extent.width<<'x'<<extent.height<<" vkFormat="<<int(format)
+       <<" colorSpace="<<int(colorSpace)<<(group?" groupResult=":" result=")<<int(result)<<'\n';
+}
+
 // Present UI work on the same queue that the application uses. Each image
 // owns its semaphore, recording, and pinned textures until reacquisition.
 void VKAPI_CALL onGetDeviceQueue(VkDevice d,u32 family,u32 index,VkQueue *q) {
@@ -26,6 +65,7 @@ VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoK
         std::unique_lock lock(rt->guard);
         auto &surface=rt->surfaces[*out];
         surface.format=ci->imageFormat;
+        surface.colorSpace=ci->imageColorSpace;
         surface.extent=ci->imageExtent;
         rt->windowW=ci->imageExtent.width;rt->windowH=ci->imageExtent.height;
         rt->log<<"Vulkan target "<<rt->windowW<<"x"<<rt->windowH<<" format="<<ci->imageFormat<<std::endl;
@@ -34,6 +74,7 @@ VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoK
 }
 void close_surface(Surface &sc) {
     auto d=rt->device;
+    sc.trace={};
     for (auto &slot:sc.slots) {
         if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
         if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);

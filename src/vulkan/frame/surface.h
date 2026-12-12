@@ -2,10 +2,23 @@
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace ef::vk {
+// A value snapshot can outlive the registry lock across QueuePresentKHR.
+// No Vulkan object or pointer into the application's present info escapes.
+struct SurfacePresent {
+    uint32_t frame,index;
+    uint64_t chain,image;
+    VkFormat format;
+    VkColorSpaceKHR colorSpace;
+    VkExtent2D extent;
+    void write(std::ostream &log,VkResult result,bool group) const;
+};
+
 struct SurfaceSlot {
     VkImage image{};
     VkImageView view{};
@@ -21,6 +34,7 @@ struct SurfaceSlot {
 };
 struct Surface {
     VkFormat format{};
+    VkColorSpaceKHR colorSpace{};
     VkExtent2D extent{};
     VkRenderPass pass{};
     VkDescriptorSetLayout descriptors{};
@@ -30,6 +44,16 @@ struct Surface {
     std::map<std::pair<std::filesystem::path,std::filesystem::path>,VkPipeline> pipelines;
     uint32_t family=UINT32_MAX;
     bool failed{};
+
+    // Borrowed images only. The menu may never initialise its slots.
+    struct {
+        std::vector<VkImage> images;
+        uint64_t first{};
+        uint32_t frame{};
+    } trace;
+    void capture_images(uint32_t frame,VkDevice device,VkSwapchainKHR chain,PFN_vkGetSwapchainImagesKHR get) noexcept;
+    uint64_t trace_image(uint32_t frame,VkImage image) const noexcept;
+    std::optional<SurfacePresent> presentation(uint32_t frame,uint32_t index) const noexcept;
 };
 
 bool make_surface(VkSwapchainKHR chain,Surface &surface,uint32_t family);

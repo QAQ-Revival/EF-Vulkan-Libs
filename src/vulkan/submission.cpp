@@ -62,8 +62,22 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
     VkSemaphore done{};
     MemoryBudget sample;
     VkDevice measure{};
+    std::vector<SurfacePresent> captured;
     {
         std::unique_lock lock(rt->guard);
+        // Snapshot the recording frame before present() can end it. Capture
+        // failures must never change the game's queue operation or its result.
+        if (active.load() && rt->hunting.active()) {
+            try {
+                for (u32 i=0;i<info->swapchainCount;++i) {
+                    auto found=rt->surfaces.find(info->pSwapchains[i]);
+                    if (found==rt->surfaces.end()) continue;
+                    const auto &surface=found->second;
+                    if (auto item=surface.presentation(rt->frame,info->pImageIndices[i]))
+                        captured.push_back(*item);
+                }
+            } catch (...) {captured.clear();}
+        }
         if (auto device=active.load()) {
             const auto ms=GetTickCount64();
             sample_menu_key(ms);
@@ -100,6 +114,14 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
             rt->kernels.image_budget(sample.usage,sample.limit,sample.capacity);
         }
     }
-    return api.QueuePresentKHR(queue, &display);
+    const auto result=api.QueuePresentKHR(queue, &display);
+    if (!captured.empty()) {
+        try {
+            std::unique_lock lock(rt->guard);
+            for (const auto &item:captured) item.write(rt->log,result,display.swapchainCount>1);
+            rt->log.flush();
+        } catch (...) {}
+    }
+    return result;
 }
 } // namespace ef::vk

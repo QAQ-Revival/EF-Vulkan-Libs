@@ -24,13 +24,17 @@ def fields(text):
 
 def parse(lines):
     """Discard incomplete captures, including a partially written final frame."""
-    pending, draws, samples = None, [], []
+    pending, draws, samples, presents = None, [], [], {}
     for raw in lines:
         if not raw.endswith("\n"):
             continue
         line = raw.strip()
         if line.startswith("EF-Vulkan-Libs ready "):
-            pending, draws, samples = None, [], []
+            pending, draws, samples, presents = None, [], [], {}
+        elif line.startswith("hunt present "):
+            present = fields(line)
+            if "frame" in present and ("result" in present or "groupResult" in present):
+                presents.setdefault(present["frame"], []).append(present)
         elif line.startswith("hunt begin "):
             head = fields(line)
             pending = []
@@ -51,6 +55,10 @@ def parse(lines):
             row = fields(details)
             row.update(ib=ib, first=first, count=count, repeats=a + "/" + b, kind="sample")
             samples[-1][2].append(row)
+    # A submission may end the frame before or after the driver returns.
+    for number, header, _ in draws:
+        if number in presents:
+            header["presents"] = presents[number]
     return draws or samples
 
 
