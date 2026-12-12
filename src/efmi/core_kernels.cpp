@@ -47,6 +47,75 @@ u32 positive(float x) {
     if (!(x >= 0 && x < 4294967296.0f)) throw Invalid{};
     return static_cast<u32>(x);
 }
+
+// Validate both poses and the entire remap before acquiring the writable
+// view. The compute fallback and subsequent draws share this palette.
+bool import_bones(Compute &c,InstanceWindow *window,bool rolling) {
+    constexpr size_t row=16,matrix=3*row;
+    auto param=[&](size_t i){return size_t(positive(c.params[i]));};
+    const auto n=std::min(param(1),size_t(c.groups[0])*64);
+    if (!n) return true;
+
+    Buffer config(c.cb[0],rolling?window:nullptr);
+    const size_t index=param(4)*4;
+    struct Pose {size_t input,output;};
+    std::array<Pose,2> poses;
+    size_t count=0;
+    for (size_t side=0;side<2;++side) {
+        const auto from=rolling?config.at<u32>(index+side):positive(config.at<float>(index+side+1));
+        if (rolling && from<1536) continue;
+        const auto input=(size_t(from)+(rolling?3:4))*row;
+        if (!rolling && side && input==poses[0].input) continue;
+        poses[count++]={input,(param(5)+side*param(6)+param(0)*3)*row};
+    }
+    if (!count) return true;
+    const auto &dst=c.uav[0];
+    const auto end=poses[count-1].output+n*matrix;
+    if (!dst.data || dst.data->mapped || end>dst.read().size()) return false;
+    const auto src=rolling?c.inputs[0].read():config.bytes;
+    const auto base=std::max(poses[0].input,poses[count-1].input);
+    if (base>src.size()) return false;
+    const auto available=(src.size()-base)/matrix;
+
+    // Resolve adjacent runs once for both sides. The ordinary sequential
+    // case needs no allocation or access to an unbound remap.
+    struct Run {size_t start,length;};
+    Run direct{0,n*matrix};
+    std::span<const Run> runs(&direct,1);
+    std::vector<Run> mapped;
+    if (param(2)) {
+        Buffer remap(c.inputs[1]);
+        const bool bytes=remap.v.data && remap.v.data->format=="r8_uint";
+        for (size_t i=0;i<n;++i) {
+            const size_t bone=bytes?remap.at<uint8_t>(i):remap.index(i);
+            if (bone>=available) return false;
+            if (!mapped.empty() && mapped.back().start+mapped.back().length==bone*matrix)
+                mapped.back().length+=matrix;
+            else mapped.push_back({bone*matrix,matrix});
+        }
+        runs=mapped;
+    } else if (n>available) return false;
+
+    const auto written=std::max(dst.data->zeroFrom,dst.offset+end);
+    auto output=dst.write();
+    for (size_t side=0;side<count;++side) {
+        const auto pose=poses[side];
+        auto *target=output.data()+pose.output;
+        size_t copied=0;
+        for (const auto &run:runs) {
+            copy_mapped(target+copied,src.data()+pose.input+run.start,run.length);
+            copied+=run.length;
+        }
+        if (c.params[3]!=1.f) for (size_t i=0;i<copied;i+=row) {
+            float values[4];
+            memcpy(values,target+i,row);
+            for (float &v:values) v*=c.params[3];
+            memcpy(target+i,values,row);
+        }
+    }
+    dst.data->zeroFrom=written;
+    return true;
+}
 }
 
 // Execute the small EFMI reference kernels directly on the mapped source
@@ -66,40 +135,7 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindo
             if (n) out.v.data->zeroFrom=std::max(prior,out.v.offset+n*48);
         } else if (name == L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
-            const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
-            auto written=c.uav[0].data?c.uav[0].data->zeroFrom:SIZE_MAX;
-            Buffer config(c.cb[0],rolling?window:nullptr), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
-            const size_t configIndex = size_t(x(4))*4;
-            const auto n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
-            const bool remapped=x(2)!=0;
-            for (size_t side=0;side<2;++side) {
-                auto from = rolling ? config.at<u32>(configIndex+side) : positive(config.at<float>(configIndex+side+1));
-                if ((rolling && from < 1536) || (!rolling && side && from == positive(config.at<float>(configIndex+1)))) continue;
-                if (!n) continue;
-                const size_t input=(size_t(from)+(rolling?3:4))*16;
-                const size_t output=(size_t(x(5))+side*x(6)+size_t(x(0))*3)*16;
-                if (output+n*48>dst.output.size()) throw Invalid{};
-                written=std::max(written,dst.v.offset+output+n*48);
-                auto *target=dst.output.data()+output;
-                // Fetch whole runs of adjacent matrices from device-mapped
-                // memory. Scaling each scalar directly there serializes reads.
-                for (size_t i=0;i<n;) {
-                    const size_t bone=remapped?remap.index(i):i;
-                    size_t end=remapped?i+1:n;
-                    while (end<n && remap.index(end)==bone+(end-i)) ++end;
-                    const size_t start=input+bone*48, length=(end-i)*48;
-                    if (start+length>src.bytes.size()) throw Invalid{};
-                    copy_mapped(target+i*48,src.bytes.data()+start,length);
-                    i=end;
-                }
-                if (p[3]!=1.f) for (size_t i=0;i<n*48;i+=16) {
-                    float row[4];
-                    memcpy(row,target+i,16);
-                    for (float &v:row) v*=p[3];
-                    memcpy(target+i,row,16);
-                }
-            }
-            if (!dst.output.empty()) dst.v.data->zeroFrom=written;
+            return import_bones(c,window,name.find(L"rollingbuffer")!=std::wstring::npos);
         } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;

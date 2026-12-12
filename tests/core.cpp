@@ -261,6 +261,40 @@ int main() {
     auto palette=cs.uav[0].record();
     cs.uav[0].write().back()=19;
     CHECK(cs.uav[0].data->zeroFrom==SIZE_MAX && palette.data->zeroFrom==1557*16 && palette.read().back()==0);
+    {
+        // A rejected import can be retried by the compute backend. It must
+        // see the original palette, including the current pose and zero tail.
+        auto pass=cs;
+        pass.cb[0]=allocate(256);
+        pass.uav[0]=allocate(1600*16);
+        pass.uav[0].data->zeroFrom=0;
+        pass.params={0,3,0,1,5,1536,12};
+        const auto shader="MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl";
+        auto before=pass.uav[0].record();
+        auto unchanged=[&] {
+            const auto &out=*pass.uav[0].data;
+            return out.recorded==before.data && out.bytes==before.data->bytes &&
+                   out.revision==before.data->revision && out.zeroFrom==0;
+        };
+        CHECK(ef::core_dispatch(shader,pass) && unchanged()); // Both offsets are static.
+        word<unsigned>(pass.cb[0],20)=1536;
+        word<unsigned>(pass.cb[0],21)=1599;
+        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // Missing history in the source.
+        word<unsigned>(pass.cb[0],21)=1548;
+        pass.uav[0].length=1556*16;
+        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // History would overrun the output.
+        pass.uav[0].length=0;
+        pass.params[2]=1;
+        pass.inputs[1]=allocate(3);
+        pass.inputs[1].data->format="r8_uint";
+        *pass.inputs[1].data->bytes={1,0,255};
+        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // Only the last remap is out of range.
+        pass.inputs[1].data->bytes->back()=2;
+        CHECK(ef::core_dispatch(shader,pass));
+        CHECK(word<float>(pass.uav[0],1536*4)==5 && word<float>(pass.uav[0],1539*4)==17);
+        CHECK(word<float>(pass.uav[0],1548*4)==7 && word<float>(pass.uav[0],1551*4)==23);
+        CHECK(pass.uav[0].data->zeroFrom==1557*16 && before.read()[1536*16]==0);
+    }
     cs.uav[0]=allocate(256);
     cs.params={1650,0,0,12};
     word<unsigned>(cs.cb[0],21)=255;
