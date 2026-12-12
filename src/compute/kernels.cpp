@@ -40,6 +40,7 @@ void Kernels::Impl::clear_cache(bool reloading) {
     recent.reset();
     files.clear();
     clear_sparse();
+    release_iterations();
     paths.clear();
     reported.clear();
     // The worker has stopped and the render thread owns the registry.
@@ -55,6 +56,7 @@ void Kernels::Impl::clear_cache(bool reloading) {
         if (k.pipeline) DestroyPipeline(d,k.pipeline,nullptr);
         if (k.layout) DestroyPipelineLayout(d,k.layout,nullptr);
         if (k.pool) DestroyDescriptorPool(d,k.pool,nullptr);
+        if (k.reversePool) DestroyDescriptorPool(d,k.reversePool,nullptr);
         if (k.descriptors) DestroyDescriptorSetLayout(d,k.descriptors,nullptr);
         it=programs.erase(it);
     }
@@ -104,7 +106,10 @@ void Kernels::advance_images(uint64_t ms) {
     if (context) context->files.frame(ms);
 }
 void Kernels::image_budget(uint64_t usage,uint64_t budget,uint64_t capacity) {
-    if (context) context->files.budget(usage,budget,capacity);
+    if (!context) return;
+    context->files.budget(usage,budget,capacity);
+    context->allowLocal=!budget || (usage<budget && budget-usage>std::min<uint64_t>(budget/10,1ull<<30));
+    if (!context->allowLocal) context->release_iterations();
 }
 ComputeStats Kernels::take_stats() {
     if (!context) return {};

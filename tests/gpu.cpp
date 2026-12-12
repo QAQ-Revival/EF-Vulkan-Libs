@@ -11,6 +11,7 @@
 #include "custom_graphics_fixture.h"
 #include "camera_fixture.h"
 #include "reload_fixture.h"
+#include "iteration_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -653,6 +654,7 @@ ${end} = OpLabel\n
         CHECK(!one.data->uploaded() && !two.data->uploaded());
         CHECK(k.image(two) && two.data->width==2 && two.data->height==1);
         CHECK(reload_fixture::verify(k));
+        CHECK(iteration_fixture::verify(k));
     }
     DestroyPipeline(d,camera,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

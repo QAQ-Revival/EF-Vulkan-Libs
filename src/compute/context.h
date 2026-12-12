@@ -23,7 +23,7 @@ namespace ef {
     X(CreateBufferView) X(DestroyBufferView) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdDispatch) \
     X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(WaitForFences) X(ResetFences) X(DestroyFence) \
     X(CreateImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CreateImageView) X(DestroyImage) \
-    X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdClearColorImage) X(CmdCopyImage) X(CreateSampler) X(DestroySampler)
+    X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdClearColorImage) X(CmdCopyImage) X(CmdCopyBuffer) X(CreateSampler) X(DestroySampler)
 
 struct Kernels::Impl {
 #define FIELD(fn) PFN_vk##fn fn{};
@@ -38,6 +38,8 @@ struct Kernels::Impl {
         VkDescriptorSetLayout descriptors{};
         VkDescriptorPool pool{};
         VkDescriptorSet set{};
+        VkDescriptorPool reversePool{};
+        VkDescriptorSet reverse{};
         Interface slots;
         u32 dispatches{};
         bool current=true;
@@ -59,6 +61,13 @@ struct Kernels::Impl {
     VkDeviceMemory memory{};
     unsigned char *mapped{};
     size_t capacity{};
+    struct IterationStorage {
+        VkBuffer buffer{};
+        VkDeviceMemory memory{};
+        VkDeviceSize capacity{},bytes{};
+        VkBufferCopy outputs[2]{};
+    } local;
+    bool allowLocal=true;
     struct StaticInput {
         VkBuffer buffer{};
         VkDeviceMemory memory{};
@@ -120,6 +129,12 @@ struct Kernels::Impl {
     bool dispatch(const std::filesystem::path &path,Compute &cs);
     bool begin();
     bool finish(uint64_t &waitNs);
-    bool submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes);
+    bool reserve_iterations(VkDeviceSize bytes);
+    void release_iterations();
+    void transfer_iterations(bool upload);
+    std::optional<size_t> reverse_bindings(Kernel &k,const Compute &cs,std::vector<VkWriteDescriptorSet> writes,
+                                           std::span<VkDescriptorBufferInfo> infos,VkDeviceSize bytes);
+    void record_iterations(const Kernel &k,const Compute &cs,u32 count);
+    bool submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes,u32 steps);
 };
 } // namespace ef

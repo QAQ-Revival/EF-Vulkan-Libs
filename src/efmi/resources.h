@@ -108,5 +108,7 @@ struct Compute {
     std::array<View, 128> inputs{};
     std::array<float, 256*4> params{};
     std::array<u32,3> groups{};
+    // A backend may execute all the alternating passes, or just this one.
+    struct Iterations {u32 count{},input{},output{};bool completed{};} iterations;
 };
 }

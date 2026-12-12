@@ -104,6 +104,21 @@ void Machine::run(Id id,unsigned depth) {
                 break;
             }
             if (name=="builtincommandlistunbindallrendertargets") break;
+            if (i.b && dispatch && !program.symbols[i.a].alias && !program.symbols[commands[pc].a].alias) {
+                const auto &step=program.iterations.at(i.b-1);
+                if (budget>=step.instructions+program.lists.at(i.a).code.size()) {
+                    struct Clear {Compute &cs;~Clear(){cs.iterations={};}} clear{cs};
+                    cs.iterations={step.count,step.input,step.output};
+                    run(i.a,depth+1);
+                    if (cs.iterations.completed) {
+                        pc+=step.count-1;
+                        budget-=step.instructions;
+                        program.stats.instructions+=step.instructions;
+                        program.stats.dispatches+=step.count-1;
+                    }
+                    break;
+                }
+            }
             run(i.a,depth+1);
             break;
         }

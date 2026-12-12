@@ -52,6 +52,7 @@ bool Kernels::Impl::allocate(size_t size) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size=std::max<size_t>((size+65535)&~size_t(65535),1<<20);
     bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT|
         VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
     if (!host_buffer(bi,VK_MEMORY_PROPERTY_HOST_CACHED_BIT,scratch,memory,mapped)) return false;
     capacity=size_t(bi.size);

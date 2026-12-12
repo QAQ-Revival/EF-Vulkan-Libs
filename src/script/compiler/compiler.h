@@ -42,5 +42,6 @@ private:
     void load_key(const Section &section,Id key,const fs::path &dir);
     void load_override(const Section &section,Id key,const fs::path &dir);
     void find_compute_inputs();
+    void find_iterations();
 };
 } // namespace ef::script

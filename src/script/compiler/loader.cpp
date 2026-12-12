@@ -143,6 +143,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
             include(include,path,0);
         }
     find_compute_inputs();
+    find_iterations();
     std::stable_sort(program.predicates.begin(),program.predicates.end(),
         [](const auto &a,const auto &b){return a.name<b.name;});
     for (auto &[hash,v]:program.triggers)

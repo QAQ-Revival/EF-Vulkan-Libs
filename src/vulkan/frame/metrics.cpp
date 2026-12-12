@@ -65,6 +65,8 @@ void log_frame() {
                <<" rainSamples="<<std::exchange(rt->metrics.rainSamples,0ull)
                <<" unavailableRain="<<std::exchange(rt->metrics.unavailableRain,0ull)<<'\n';
     const auto compute=rt->kernels.take_stats();
+    if (compute.batches) rt->log<<"compute batches="<<compute.batches<<" deviceLocal="<<compute.localBatches
+        <<" avoidedSubmissions="<<compute.mergedDispatches<<'\n';
     constexpr double MiB=1024.0*1024;
     rt->log<<"memory MiB usage="<<rt->budget.usage/MiB<<" budget="<<rt->budget.limit/MiB
            <<" peak="<<rt->budget.peak/MiB<<" capacity="<<rt->budget.capacity/MiB

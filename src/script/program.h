@@ -52,6 +52,7 @@ struct Shape {
     std::vector<std::pair<Id,Id>> keys;
 };
 struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
+struct Iteration {u32 count{},input{},output{},instructions{};};
 struct List {
     std::vector<Instruction> code;
     fs::path shader;
@@ -135,6 +136,7 @@ struct Program {
     std::deque<Symbol> symbols{Symbol{}};
     std::vector<Expr> exprs{Expr{}};
     std::vector<Transfer> transfers;
+    std::vector<Iteration> iterations;
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;
     std::vector<Shape> shapes;

@@ -40,6 +40,7 @@ static bool texture_type(VkDescriptorType type) {
 }
 
 bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
+    cs.iterations.completed=false;
     if (lost || !queue || path.empty()) return false;
     for (auto n:cs.groups) if (n>65535) return false;
     auto [it,created]=paths.try_emplace(path);
@@ -106,7 +107,8 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         }
         if (!length) length=std::max<size_t>(16,r.stride);
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
-        if (!packed && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.binding>=32 && r.binding<160 &&
+        const bool alternates=cs.iterations.count && r.binding==32+cs.iterations.input;
+        if (!alternates && !packed && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.binding>=32 && r.binding<160 &&
             length==data.size()) {
             auto buffer=resident(v,data);
             if (!buffer) buffer=sparse_input(v,data);
@@ -164,6 +166,12 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         } else w.pBufferInfo=&info;
         writes.push_back(w);
     }
+    u32 steps=1;
+    if (cs.iterations.count && outputs.size()==1) if (auto read=reverse_bindings(k,cs,writes,infos,cursor)) {
+        const auto &a=cs.inputs[cs.iterations.input];
+        outputs.push_back({a,size_t(infos[*read].offset),a.size()});
+        steps=cs.iterations.count;
+    }
     const bool remember=k.slots.replayable && outputs.size()==1 && cursor<=(1u<<20);
     bool reused=false;
     if (remember) {
@@ -173,7 +181,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     }
     if (reused) ++stats.replays;
     else {
-        if (!submit(k,cs,writes)) return false;
+        if (!submit(k,cs,writes,steps)) return false;
         if (remember) recent.complete(k.pipeline,mapped);
     }
     if (outputs.empty()) return true;
@@ -188,6 +196,11 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         stats.readbackBytes+=o.size;
     }
     stats.readbackNs+=elapsed(readback);
+    if (steps>1) {
+        cs.iterations.completed=true;
+        ++stats.batches;
+        stats.mergedDispatches+=steps-1;
+    }
     return true;
 }
 
@@ -211,22 +224,25 @@ bool Kernels::Impl::finish(uint64_t &waitNs) {
     return !lost;
 }
 
-bool Kernels::Impl::submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes) {
+bool Kernels::Impl::submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes,u32 steps) {
     UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
     if (!begin()) return false;
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
-    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
     const bool sample=timestamps && (k.dispatches++%64)==0;
     if (sample) {
         resetQueries(cmd,timestamps,0,2);
         stamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
     }
-    CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
+    const bool onDevice=steps>1 && local.bytes;
+    if (onDevice) transfer_iterations(true);
+    record_iterations(k,cs,steps);
+    if (onDevice) transfer_iterations(false);
     if (sample) stamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.srcAccessMask=onDevice?VK_ACCESS_TRANSFER_WRITE_BIT:VK_ACCESS_SHADER_WRITE_BIT;
     barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
-    CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+    CmdPipelineBarrier(cmd,onDevice?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
     const auto previousWait=stats.waitNs;
     if (!finish(stats.waitNs)) return false;
     if (sample) {

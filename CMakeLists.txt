@@ -71,6 +71,7 @@ add_library(efrules STATIC
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
+  src/script/compiler/iterations.cpp
   src/script/compiler/material.cpp
   src/script/compiler/parser.cpp
   src/script/compiler/sections.cpp
@@ -121,6 +122,8 @@ add_library(efruntime STATIC
   src/shader/source.cpp
 
   src/compute/context.h
+  src/compute/iterations.cpp
+  src/compute/iteration_storage.cpp
   src/compute/file_textures.h
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
@@ -268,6 +271,9 @@ add_test(NAME head_field COMMAND head_field_tests)
 add_executable(script_tests tests/script.cpp)
 target_link_libraries(script_tests PRIVATE efrules)
 add_test(NAME script COMMAND script_tests)
+add_executable(iteration_tests tests/iterations.cpp)
+target_link_libraries(iteration_tests PRIVATE efrules)
+add_test(NAME iterations COMMAND iteration_tests)
 add_executable(script_reload_tests tests/script_reload.cpp)
 target_link_libraries(script_reload_tests PRIVATE efrules)
 add_test(NAME script_reload COMMAND script_reload_tests)
