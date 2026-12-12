@@ -163,5 +163,6 @@ void Compiler::load_file(const File &f) {
         }
     }
     uidSkips.clear();
+    init_translucency(f);
 }
 } // namespace ef::script

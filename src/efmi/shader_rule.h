@@ -17,12 +17,18 @@ struct SampleCondition {
     unsigned firstMin{},firstMax{},channelsMin{},channelsMax{};
     int slot=-1;
 };
+struct VertexSignature {
+    std::vector<unsigned> widths;
+    std::vector<bool> indexed;
+    bool allowMore{};
+};
 struct ShaderPredicate {
     std::string name;
     bool vertex{},pixel{};
     std::optional<float> filter;
     std::vector<std::string> patterns;
     std::vector<SampleCondition> samples;
+    std::optional<VertexSignature> signature;
     ShaderCommands commands;
 };
 } // namespace ef

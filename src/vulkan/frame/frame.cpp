@@ -158,6 +158,7 @@ static void present_scripts() {
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
                <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+        if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (depth copy unavailable)\n";
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
     }
     rt->reloadKey=reload;

@@ -60,6 +60,7 @@ struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t shaderPredicates{},unsupportedRegex{};
+    bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};

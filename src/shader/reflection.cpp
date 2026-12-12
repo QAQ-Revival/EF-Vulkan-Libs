@@ -71,6 +71,21 @@ Interface reflect(std::span<const u32> words) {
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
     out.stage=VkShaderStageFlags(module.shader_stage);
+    if (out.stage==VK_SHADER_STAGE_VERTEX_BIT) {
+        for (u32 i=0;i<module.input_variable_count;++i) {
+            const auto &v=*module.input_variables[i];
+            if ((v.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN) && v.built_in==SpvBuiltInInstanceIndex)
+                out.instanceIndex=true;
+        }
+        auto position=[](const SpvReflectInterfaceVariable &v) {
+            return (v.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN) && v.built_in==SpvBuiltInPosition;
+        };
+        for (u32 i=0;i<module.output_variable_count;++i) {
+            const auto &v=*module.output_variables[i];
+            out.position|=position(v);
+            for (u32 j=0;j<v.member_count;++j) out.position|=position(v.members[j]);
+        }
+    }
     auto io=[&](const SpvReflectInterfaceVariable &var,auto &formats) {
         if (var.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN) return;
         if (var.location>=formats.size() || var.array.dims_count || var.member_count ||

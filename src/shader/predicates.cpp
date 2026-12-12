@@ -14,6 +14,28 @@ std::string_view components(VkFormat format) {
     }
 }
 
+bool matches(const Interface &s,const VertexSignature &pattern) {
+    if (s.stage!=VK_SHADER_STAGE_VERTEX_BIT || !s.position || !s.instanceIndex || s.complexIO ||
+        s.cb.empty() || s.cb.size()<pattern.indexed.size() ||
+        (!pattern.allowMore && s.cb.size()!=pattern.indexed.size()) || s.t.empty()) return false;
+    const auto &first=s.t.front();
+    if (first.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || !first.stride || first.descriptors!=1 || !first.readOnly)
+        return false;
+    for (size_t i=0;i<s.cb.size();++i) {
+        if (!s.cb[i].size || s.cb[i].descriptors!=1) return false;
+        if (i<pattern.indexed.size() && pattern.indexed[i]!=s.cb[i].indexed) return false;
+    }
+    if (std::none_of(s.inputFormat.begin(),s.inputFormat.end(),[](auto f){return !components(f).empty();}))
+        return false;
+    if (pattern.widths.size()>s.outputFormat.size()) return false;
+    for (size_t i=0;i<s.outputFormat.size();++i) {
+        if (i<pattern.widths.size()) {
+            if (components(s.outputFormat[i]).size()!=pattern.widths[i]) return false;
+        } else if (s.outputFormat[i]!=VK_FORMAT_UNDEFINED) return false;
+    }
+    return true;
+}
+
 // Expose only the declaration evidence available from reflection. A
 // missing declaration must never be inferred from a neighbouring slot.
 std::string declarations(const Interface &s) {
@@ -54,6 +76,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
         auto &filter=vertex?result.vertex:result.pixel;
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
+            if (rule.signature && !matches(shader,*rule.signature)) continue;
             if (!std::all_of(rule.samples.begin(),rule.samples.end(),[&](const SampleCondition &condition) {
                 for (auto sample:samples) {
                     if (sample.slot>=24) continue;

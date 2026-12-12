@@ -76,6 +76,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
                <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex<<std::endl;
+        if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (depth copy unavailable)\n";
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
         rt->log << p.deviceName << std::endl;
     } catch (...) {

@@ -41,7 +41,7 @@ inline int shader_report(const std::filesystem::path &mods) {
     vm.load(mods);
     const auto dir=mods.parent_path()/"ShaderCache";
     if (!std::filesystem::is_directory(dir)) {std::cerr<<"Missing ShaderCache\n";return 2;}
-    size_t modules=0,skipped=0,matched=0,unknown=0;
+    size_t modules=0,vertices=0,skipped=0,matched=0,unknown=0;
     std::map<std::string,size_t> hits;
     double ms=0;
     for (auto &file:std::filesystem::directory_iterator(dir)) {
@@ -52,6 +52,7 @@ inline int shader_report(const std::filesystem::path &mods) {
         const bool vertex=reflected.stage==VK_SHADER_STAGE_VERTEX_BIT;
         if (!vertex && reflected.stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
         ++modules;
+        if (vertex) ++vertices;
         const auto start=std::chrono::steady_clock::now();
         std::vector<TextureSample> samples;
         if (!vertex && !reflected.sampled.empty()) samples=direct_samples(words,reflected);
@@ -66,6 +67,7 @@ inline int shader_report(const std::filesystem::path &mods) {
     std::cout<<"Active predicates="<<vm.stats().shaderPredicates<<" unsupported groups="<<vm.stats().unsupportedRegex
              <<" bridge modules="<<modules<<" empty or invalid="<<skipped<<" matched="<<matched
              <<" unknown sample widths="<<unknown<<" classification ms="<<ms<<"\n";
+    std::cout<<"Bridge vertex modules="<<vertices<<" fragment modules="<<modules-vertices<<"\n";
     for (auto &[name,count]:hits) std::cout<<name<<" "<<count<<"\n";
     return modules?0:2;
 }

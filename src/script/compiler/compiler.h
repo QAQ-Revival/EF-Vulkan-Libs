@@ -5,6 +5,7 @@ namespace ef::script {
 struct Section { string name; std::vector<string> lines; };
 struct File { string ns; fs::path dir; std::vector<Section> sections; bool native{}; };
 bool graphics_state(SV key);
+std::optional<VertexSignature> vertex_signature(SV pattern);
 
 class Compiler {
 public:
@@ -33,6 +34,7 @@ private:
     Instruction load_proportions(bool head,SV value);
     void check_skeletons() const;
     void load_file(const File &file);
+    void init_translucency(const File &file);
     void load_shader_rules(const File &file);
     void load_resource(const Section &section,const fs::path &dir);
     void load_pool(const Section &section);

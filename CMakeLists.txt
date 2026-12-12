@@ -74,6 +74,8 @@ add_library(efrules STATIC
   src/script/compiler/parser.cpp
   src/script/compiler/sections.cpp
   src/script/compiler/shader_rules.cpp
+  src/script/compiler/vertex_signature.cpp
+  src/script/compiler/translucency.cpp
 
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
@@ -158,6 +160,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/pipelines.cpp
   src/vulkan/draw/pipeline_snapshot.cpp src/vulkan/draw/pipeline_snapshot.h
   src/vulkan/draw/variants.cpp src/vulkan/draw/variants.h
+  src/vulkan/ttl/compositor.cpp src/vulkan/ttl/compositor.h src/vulkan/ttl/shader.h
   src/vulkan/draw/pose_sample.h
   src/vulkan/draw/render_targets.cpp
   src/vulkan/draw/sampling.cpp
@@ -241,6 +244,9 @@ add_test(NAME surface_trace COMMAND surface_trace_tests)
 add_executable(predicate_tests tests/predicates.cpp)
 target_link_libraries(predicate_tests PRIVATE efruntime)
 add_test(NAME predicates COMMAND predicate_tests)
+add_executable(translucency_tests tests/translucency.cpp)
+target_link_libraries(translucency_tests PRIVATE efruntime)
+add_test(NAME translucency COMMAND translucency_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)
@@ -301,6 +307,20 @@ if(EF_GPU_TEST)
   add_test(NAME gpu COMMAND gpu_tests)
   add_test(NAME retained_texture COMMAND gpu_tests --retain)
   set_tests_properties(gpu retained_texture PROPERTIES RESOURCE_LOCK gpu_fixture)
+  add_executable(ttl_compositor_tests tests/ttl_compositor.cpp
+    tests/ttl_device.h tests/ttl_images.h tests/ttl_pixels.h)
+  target_link_libraries(ttl_compositor_tests PRIVATE efruntime Vulkan::Vulkan)
+  add_test(NAME ttl_compositor COMMAND ttl_compositor_tests)
+  # The test explicitly enables core and synchronization validation. Isolate
+  # unrelated, potentially stale third-party overlay manifests in its process.
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ttl-empty-implicit")
+  set_tests_properties(ttl_compositor PROPERTIES RESOURCE_LOCK gpu_fixture
+    ENVIRONMENT "VK_IMPLICIT_LAYER_PATH=${CMAKE_CURRENT_BINARY_DIR}/ttl-empty-implicit"
+    ENVIRONMENT_MODIFICATION "VK_INSTANCE_LAYERS=unset:"
+    FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
+  if(DEFINED ENV{VULKAN_SDK})
+    set_property(TEST ttl_compositor APPEND PROPERTY ENVIRONMENT "VK_LAYER_PATH=$ENV{VULKAN_SDK}/Bin")
+  endif()
   add_executable(present_tests tests/present.cpp)
   target_link_libraries(present_tests PRIVATE efruntime Vulkan::Vulkan user32)
   add_test(NAME present COMMAND present_tests)

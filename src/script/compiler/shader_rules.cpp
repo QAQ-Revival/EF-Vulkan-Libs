@@ -136,6 +136,10 @@ void Compiler::load_shader_rules(const File &f) {
         predicate.vertex=vertex;predicate.pixel=fragment;
         if (hasFilter) predicate.filter=filter;
         for (auto &[key,pattern]:patterns) {
+            if (vertex && !fragment && !predicate.signature) if (auto signature=vertex_signature(pattern)) {
+                predicate.signature=std::move(signature);
+                continue;
+            }
             if (fragment && !vertex) if (auto sample=sample_condition(pattern)) {
                 predicate.samples.push_back(*sample);
                 continue;
