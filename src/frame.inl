@@ -117,8 +117,9 @@ static void present_scripts() {
         return true;
     };
     const bool reload=pressed(VK_F10);
-    if (reload && !rt->reloadKey) {
-        rt->scripts.persist(rt->base/"ef-vulkan-user.ini");
+    if (reload && !rt->reloadKey && !rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
+        rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
+    } else if (reload && !rt->reloadKey) {
         rt->kernels.reload();
         rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");

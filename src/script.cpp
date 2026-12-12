@@ -223,7 +223,9 @@ struct Scripts::Impl {
     Dispatch dispatch;
     int textureSlot=-1;
     float frameScale=1;
-    bool dirty{};
+    std::map<string,float> saved;
+    std::unordered_set<Id> changedValues;
+    bool loadedValues{};
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));
         if (added) symbols.push_back({std::move(n)});
@@ -791,21 +793,25 @@ void Scripts::Impl::load(const fs::path &mods) {
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}
     }
     for(auto file:{root/"d3dx_user.ini",root/"ef-vulkan-user.ini"}) {
-        if (file.filename()=="ef-vulkan-user.ini") for(auto &s:symbols) if (s.persist) s.persistBase=s.val;
+        const bool native=file.filename()=="ef-vulkan-user.ini";
+        if (native) for(auto &s:symbols) if (s.persist) s.persistBase=s.val;
         std::ifstream f(file);
         for (string line;std::getline(f,line);) {
             auto [k,v]=pair_of(line);
             auto it=names.find(k);
-            if (it==names.end() || !symbols[it->second].persist) continue;
+            const bool active=it!=names.end() && symbols[it->second].persist;
+            if (!active && (!native || !k.starts_with('$'))) continue;
             float num;
-            if (std::from_chars(v.data(),v.data()+v.size(),num).ec==std::errc{} && std::isfinite(num)) symbols[it->second].val=num;
+            if (std::from_chars(v.data(),v.data()+v.size(),num).ec!=std::errc{} || !std::isfinite(num)) continue;
+            if (native) saved[k]=num;
+            if (active) symbols[it->second].val=num;
         }
     }
     for (auto id:afterConstants) {
         budget=500000;
         try {run(id);} catch (const Fault &e) {record_fault(e.what);}
     }
-    dirty=false;
+    loadedValues=true;
 }
 
 namespace {
@@ -1089,7 +1095,7 @@ void Scripts::Impl::set(Id id,float value) {
     int k=param_index(s.name);
     if (k>=0) cs.params[k]=value;
     else {
-        if (s.persist && s.val!=value) dirty=true;
+        if (s.persist && loadedValues && s.val!=value) changedValues.insert(id);
         s.val=value;
     }
 }
@@ -1552,18 +1558,31 @@ void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
 void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
 const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
 const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->patches;}
-void Scripts::persist(const fs::path &path) {
-    if (!impl->dirty) return;
+bool Scripts::persist(const fs::path &path) {
+    if (impl->changedValues.empty()) return true;
+    // The native file is shared by all loadouts, including disabled Mods.
+    // Only replace keys changed since the last successful write.
+    auto updated=impl->saved;
+    for (auto id:impl->changedValues) {
+        auto &s=impl->symbols[id];
+        if (!std::isfinite(s.val)) continue;
+        if (s.val==s.persistBase) updated.erase(s.name);
+        else updated[s.name]=s.val;
+    }
+    if (updated==impl->saved) {impl->changedValues.clear();return true;}
     auto tmp=path;tmp+=".tmp";
     std::ofstream f(tmp,std::ios::trunc);
     f << "[Constants]\n";
     f.precision(9);
-    for(const auto &s:impl->symbols) if (s.persist && s.val!=s.persistBase && std::isfinite(s.val)) f<<s.name<<" = "<<s.val<<'\n';
+    for(const auto &[name,value]:updated) f<<name<<" = "<<value<<'\n';
     f.close();
-    if (!f) return;
+    if (!f) return false;
     std::error_code ec;
     fs::rename(tmp,path,ec);
-    if (!ec) impl->dirty=false;
+    if (ec) return false;
+    impl->saved=std::move(updated);
+    impl->changedValues.clear();
+    return true;
 }
 bool Scripts::wants_count(u32 count) const { return impl->anyCount || impl->counts.contains(count); }
 float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {

@@ -152,7 +152,7 @@ public:
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
     const std::vector<ShaderRule> &shader_rules() const;
-    void persist(const std::filesystem::path &path);
+    bool persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first) const;
     float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
     float material_filter(bool shadow) const;

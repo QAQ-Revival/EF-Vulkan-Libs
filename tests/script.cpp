@@ -489,4 +489,37 @@ draw=4096,0
     CHECK(label[0].textInstances==3 && label[1].textInstances==3 && label[0].params[16]==1 && label[1].params[16]==0);
     CHECK(label[0].params[20]=='A' && label[1].params[20]=='C' && label[1].params[13]==.875f);
     CHECK(label[0].params[14]==2*(192.f/120.f)/800);
+    fs::path store="persist-case", native=store/"ef-vulkan-user.ini";
+    fs::create_directories(store/"Mods");
+    std::ofstream(store/"Mods/selection.ini") << R"(namespace=selection
+[Constants]
+global persist $outfit=0
+[KeySwitch]
+key=2
+type=cycle
+$outfit=1,2
+)";
+    std::ofstream(store/"d3dx_user.ini")<<"[Constants]\n$\\selection\\outfit = 1\n";
+    std::ofstream(native)<<"[Constants]\n$\\dormant\\outfit = 5\n";
+    std::ofstream(store/"Mods/other.ini")<<"[Constants]\n";
+    vm.load(store/"Mods");
+    CHECK(vm.value("$\\selection\\outfit")==1);
+    ef::Frame pressed;
+    pressed.pressed=[](auto n){return n=="2";};
+    vm.present(pressed);
+    CHECK(!vm.persist(store/"missing"/"values.ini"));
+    CHECK(vm.persist(native));
+    std::ofstream(store/"Mods/other.ini")<<"namespace=dormant\n[Constants]\nglobal persist $outfit=0\n";
+    vm.load(store/"Mods");
+    CHECK(vm.value("$\\selection\\outfit")==2 && vm.value("$\\dormant\\outfit")==5);
+    vm.present(pressed);vm.present();vm.present(pressed);
+    auto stamp=fs::last_write_time(native)-std::chrono::seconds(10);
+    fs::last_write_time(native,stamp);
+    vm.persist(native);
+    CHECK(fs::last_write_time(native)==stamp);
+    vm.present();vm.present(pressed);
+    vm.persist(native);
+    std::ofstream(store/"d3dx_user.ini")<<"[Constants]\n$\\selection\\outfit = 7\n";
+    vm.load(store/"Mods");
+    CHECK(vm.value("$\\selection\\outfit")==7 && vm.value("$\\dormant\\outfit")==5);
 }

@@ -452,6 +452,8 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();
         rt->activity.close();
+        if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini"))
+            rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
         rt->kernels.stop();
