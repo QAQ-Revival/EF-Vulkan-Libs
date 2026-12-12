@@ -7,6 +7,14 @@ int main() {
     fs::path base="script-case", dir=base/"Mods";
     fs::create_directories(dir);
     fs::create_directories(base/"Core/EFMI");
+    fs::create_directories(base/"qaqm/cache");
+    std::ofstream(base/"d3dx.ini") << "[Include]\ninclude = qaqm\\root.ini\ninclude_recursive = Mods\n";
+    std::ofstream(base/"qaqm/root.ini") << "[IncludePersist]\ninclude=active.ini\n";
+    std::ofstream(base/"qaqm/active.ini") << "[IncludeOne]\ninclude=cache\\enabled.ini\ninclude=root.ini\n";
+    std::ofstream(base/"qaqm/cache/enabled.ini") << "namespace=QAQM\\Persist\\Bridge_Test\n[Constants]\n"
+        "global persist $Scale=1.0003\nglobal persist $active=1\n";
+    std::ofstream(base/"qaqm/cache/disabled.ini") << "namespace=QAQM\\Persist\\Bridge_Test\n[Constants]\nglobal $active=0\n";
+    std::ofstream(base/"d3dx_user.ini") << "[Constants]\n$\\qaqm\\persist\\bridge_test\\scale = 0.75\n";
     std::ofstream(base/"Core/EFMI/main.ini") << R"(namespace=EFMIv1
 [Constants]
 global $ready=1
@@ -74,6 +82,8 @@ endif
 )";
     ef::Scripts vm;
     vm.load(dir);
+    CHECK(vm.value("$\\QAQM\\Persist\\Bridge_Test\\Scale")==.75f);
+    CHECK(vm.value("$\\QAQM\\Persist\\Bridge_Test\\active")==1);
     ef::Input in{0x12345678,3};
     in.vsSize[1]=4096;
     CHECK(vm.interested(in.hash,3,0));

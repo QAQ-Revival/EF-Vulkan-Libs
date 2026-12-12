@@ -111,7 +111,7 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             auto data=v.read();
             if (data.empty()) return false;
             const auto minimum=change->second.slot->size;
-            auto buffer=stream(cmd,data,minimum);
+            auto buffer=snapshot(cmd,v,minimum);
             if (!buffer.buffer) return false;
             buffers.push_back({buffer.buffer,buffer.offset,std::max<size_t>(minimum,data.size())});
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};

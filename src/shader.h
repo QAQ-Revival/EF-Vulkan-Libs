@@ -10,6 +10,7 @@ struct Register {
     bool uintImage{};
 };
 struct Interface {
+    u32 outputs{};
     std::vector<Register> cb, t;
     std::vector<Register> bindings;
 };

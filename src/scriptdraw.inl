@@ -48,7 +48,7 @@ Bound geometry(VkCommandBuffer cmd,const ef::View &v) {
         rt->recordings[cmd].pins.push_back(entry->second);
         return {entry->second->buffer,v.offset};
     }
-    return stream(cmd,v.read());
+    return snapshot(cmd,v);
 }
 
 bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
@@ -132,15 +132,32 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
+    in.outputs=layout.ps.outputs;
     material_bindings(s,layout,in);
     for (size_t i=0;i<layout.vs.cb.size() && i<16;++i) in.vsSize[i]=layout.vs.cb[i].size/16;
     for (size_t i=0;i<layout.ps.cb.size() && i<16;++i) in.psSize[i]=layout.ps.cb[i].size/16;
     in.resolve=[&](std::string_view name)->ef::View {
-        if (auto i=slot_of(name,"vb");i>=0 && i<16)
-            return game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,
-                layout.dynamicStride?u32(s.strides[i]):layout.stride[i],i);
+        if (auto i=slot_of(name,"vb");i>=0 && i<16) {
+            auto stride=layout.dynamicStride?u32(s.strides[i]):layout.stride[i];
+            auto v=game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,stride,i);
+            if (v && stride && base>=0) {
+                v.data->filterLookup=[binding=s.vb[i],stride,base,count,first] {
+                    const auto pos=binding.offset+uint64_t(base)*stride;
+                    auto bytes=mapped_bytes({binding.buffer,pos},uint64_t(stride)*((3ull*count+10)/20+3));
+                    if (bytes.empty()) return 0.f;
+                    auto hash=region_crc(rt->buffers.at(binding.buffer),pos,bytes);
+                    return rt->scripts.filter(hash,count,first);
+                };
+            }
+            return v;
+        }
         if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
-        return binding_view(s,layout,name);
+        auto v=binding_view(s,layout,name);
+        if (auto i=slot_of(name,"ps-t");i>=0 && i<128 && v.data && v.data->image) {
+            auto fmt=v.data->format.starts_with("dxgi")?std::atoi(v.data->format.c_str()+4):0;
+            v.filter=rt->scripts.filter(in.imageHashes[i],count,first,fmt);
+        }
+        return v;
     };
     auto result=[&]{ Timing::Measure timer{rt->scriptCost};return rt->scripts.execute(in); }();
     Timing::Measure bindTimer{rt->bindCost};
@@ -153,6 +170,16 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     if (!layout.fixed) {++rt->unavailable;return false;}
     std::vector<BatchDraw> batch(result.draws.size());
     for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i])) {
+        if (rt->reasons.size()<512) {
+            std::ostringstream msg;
+            msg<<"ib="<<std::hex<<hash<<std::dec<<" count="<<count<<" draw="<<i<<" strides(game/mod)";
+            for (size_t j=0;j<layout.stride.size();++j) if (layout.perVertex[j]) {
+                const auto &v=result.draws[i].slots.vb[j];
+                msg<<" vb"<<j<<"="<<layout.stride[j]<<"/"<<(v.data?v.data->stride:0);
+            }
+            msg<<" wide="<<result.draws[i].slots.wideBlend<<" variant="<<bool(layout.wide);
+            ++rt->reasons[msg.str()];
+        }
         ++rt->fallback;
         return false;
     }

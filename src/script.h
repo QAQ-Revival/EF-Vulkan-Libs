@@ -21,6 +21,7 @@ struct Data {
     // Borrow mapped bytes under the recording registry lock. No pointer
     // to game memory is retained when that lock is released.
     std::function<std::span<const unsigned char>()> mapped;
+    std::function<float()> filterLookup;
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
     bool image{};
@@ -58,6 +59,8 @@ struct Input {
     std::array<u32, 128> imageHashes{};
     std::array<int,3> materials{-1,-1,-1};
     float vertexFilter=-1, pixelFilter=-1;
+    u32 outputs{};
+    bool depth{};
     std::function<View(std::string_view)> resolve;
 };
 struct Packet {
@@ -100,6 +103,7 @@ public:
     const std::vector<OverlayItem> &overlay() const;
     void persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first) const;
+    float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
     bool wants_count(u32 count) const;
     Output execute(const Input &draw);
     const Statistics &stats() const;

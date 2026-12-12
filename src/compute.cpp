@@ -262,6 +262,10 @@ struct Kernels::Impl {
                 VkBufferViewCreateInfo vi{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
                 vi.buffer=scratch;vi.offset=info.offset;vi.range=info.range;
                 vi.format=format(*v.data);
+                if (r.uintImage && vi.format==VK_FORMAT_R32_SFLOAT) vi.format=VK_FORMAT_R32_UINT;
+                if (r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_SFLOAT) vi.format=VK_FORMAT_R32G32B32A32_UINT;
+                if (!r.uintImage && vi.format==VK_FORMAT_R32_UINT) vi.format=VK_FORMAT_R32_SFLOAT;
+                if (!r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_UINT) vi.format=VK_FORMAT_R32G32B32A32_SFLOAT;
                 if (vi.format==VK_FORMAT_UNDEFINED || CreateBufferView(d,&vi,nullptr,&views[i])!=VK_SUCCESS) return false;
                 w.pTexelBufferView=&views[i];
             } else w.pBufferInfo=&info;

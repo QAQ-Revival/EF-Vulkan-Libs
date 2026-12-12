@@ -3,6 +3,7 @@
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/Public/ResourceLimits.h>
 #include <SPIRV/GlslangToSpv.h>
+#include <spirv-tools/optimizer.hpp>
 #include <algorithm>
 #include <mutex>
 #include <regex>
@@ -12,6 +13,10 @@ Interface reflect(std::span<const u32> words) {
     Interface out;
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
+    for (u32 i=0;i<module.output_variable_count;++i) {
+        auto location=module.output_variables[i]->location;
+        if (location<8) out.outputs|=1u<<location;
+    }
     // Descriptor binding numbers need not follow the order of the shader's
     // declarations. EFMI addresses CBs and views by declaration order.
     std::unordered_map<u32,size_t> order;
@@ -100,10 +105,24 @@ std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits sta
         if (!n || pos+n>words.size()) return {};
         if ((words[pos]&65535)==SpvOpTypeImage && n>=9 && words[pos+3]==SpvDim2D &&
             words[pos+7]==2 && words[pos+8]==SpvImageFormatRgba32f) words[pos+8]=SpvImageFormatRgba8;
+        // Sampled texel buffers get their channel count and width from
+        // VkBufferView. EFMI binds R16_FLOAT to a Buffer<float4> and uses x.
+        if ((words[pos]&65535)==SpvOpTypeImage && n>=9 && words[pos+7]==1)
+            words[pos+8]=SpvImageFormatUnknown;
         pos+=n;
     }
     error=logger.getAllMessages();
     if (error.find("error:")!=std::string::npos) return {};
-    return words;
+    // The format rewrite can collapse two previously distinct OpTypeImage
+    // declarations. Fold those before validating the final module.
+    spvtools::Optimizer optimizer(SPV_ENV_VULKAN_1_1);
+    optimizer.RegisterPass(spvtools::CreateRemoveDuplicatesPass());
+    spvtools::OptimizerOptions opts;
+    opts.set_run_validator(false);
+    std::vector<u32> normalized;
+    spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_1);
+    validator.SetMessageConsumer([&](auto,auto,auto,auto message){error+=message;});
+    if (!optimizer.Run(words.data(),words.size(),&normalized,opts) || !validator.Validate(normalized)) return {};
+    return normalized;
 }
 }

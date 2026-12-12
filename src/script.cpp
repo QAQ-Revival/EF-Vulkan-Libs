@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <set>
 #include <utility>
 
 namespace ef {
@@ -115,6 +116,7 @@ struct Trigger {
     Id command{}, post{};
     u32 count{};
     bool indexRule{};
+    u32 format{};
     int first=-1, base=INT_MIN, priority{};
     float filter{};
 };
@@ -127,7 +129,7 @@ struct Key {
 };
 struct Symbol {
     string name;
-    float val{};
+    float val{},persistBase{};
     Id alias{};
     View resource;
     bool assigned{},persist{};
@@ -462,7 +464,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             } else if (key=="clear") {
                 code.push_back({Op::Clear,resolve(split(value,' ')[0])});
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
-                take(value,"ref ");
+                if (!take(value,"ref ")) take(value,"reference ");
                 code.push_back({Op::Alias,resolve(key),resolve(value)});
             } else if (key.starts_with("vb") && key.find("->elementformat(")!=string::npos) {
                 if (key.starts_with("vb2->elementformat(blendindices") && value.ends_with("r16g16b16a16_uint"))
@@ -490,7 +492,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key=="o0" || key=="o1" || key=="od") {
                 bool copy=take(value,"copy ");
-                take(value,"ref ");
+                if (!take(value,"ref ")) take(value,"reference ");
                 if (take(value,"unless_null ")) take(value,"ref ");
                 auto dst=address(key), src=address(value);
                 transfers.push_back({dst,src,copy});
@@ -595,11 +597,18 @@ void Scripts::Impl::load_file(const File &f) {
                 else if (k=="match_first_index") t.first=number(v);
                 else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
                 else if (k=="match_priority") t.priority=number(v,0);
+                else if (k=="match_format") {
+                    static const std::map<string,u32> formats={{"bc7_unorm",98},{"bc7_unorm_srgb",99},{"bc5_unorm",83},
+                        {"r16_unorm",56},{"r32_float",41},{"r10g10b10a2_unorm",24}};
+                    take(v,"dxgi_format_");
+                    auto found=formats.find(v);
+                    if (found!=formats.end()) t.format=found->second;
+                }
                 else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
                 else if (k=="handling" && v=="skip") t.indexRule=true;
                 else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++stats.callbacks;
             }
-            if (!hash) continue;
+            if (!hash && (!t.format || !t.filter)) continue;
             ++stats.overrides;
             if (t.count) { counts.insert(t.count); ++stats.selectors; t.indexRule=true; }
             else if (t.indexRule) anyCount=true;
@@ -636,7 +645,34 @@ void Scripts::Impl::load(const fs::path &mods) {
         }
         std::sort(files.begin()+first,files.end());
     }
-    for (auto &path:files) load_file(read_file(path,root));
+    // Explicit includes are relative to the referring file. Follow the
+    // active bridge list rather than scanning state for disabled Mods.
+    std::set<std::wstring> loaded;
+    auto include=[&](auto &&self,fs::path path,unsigned depth)->void {
+        if (depth>48 || !inside(root,path)) return;
+        std::error_code ec;
+        if (!fs::is_regular_file(path,ec)) return;
+        auto key=path.native();
+        std::transform(key.begin(),key.end(),key.begin(),::towlower);
+        if (!loaded.insert(key).second) return;
+        auto file=read_file(path,root);
+        for (const auto &section:file.sections) {
+            if (!section.name.starts_with("include")) continue;
+            for (const auto &line:section.lines) {
+                auto [k,value]=pair_of(line);
+                if (k!="include") continue;
+                auto child=asset(root,file.dir,value);
+                if (child.empty()) continue;
+                auto sibling=child;
+                if (lower(utf(child.extension()))==".ini" && fs::is_regular_file(sibling.replace_extension(".vkini"),ec))
+                    child=std::move(sibling);
+                self(self,std::move(child),depth+1);
+            }
+        }
+        if (depth || path.filename()!="d3dx.ini") load_file(file);
+    };
+    include(include,root/"d3dx.ini",0);
+    for (auto &path:files) include(include,path,0);
     for (auto &[hash,v]:triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
     locals.clear();
@@ -645,6 +681,7 @@ void Scripts::Impl::load(const fs::path &mods) {
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}
     }
     for(auto file:{root/"d3dx_user.ini",root/"ef-vulkan-user.ini"}) {
+        if (file.filename()=="ef-vulkan-user.ini") for(auto &s:symbols) if (s.persist) s.persistBase=s.val;
         std::ifstream f(file);
         for (string line;std::getline(f,line);) {
             auto [k,v]=pair_of(line);
@@ -778,6 +815,10 @@ float Scripts::Impl::read(Id id) {
     if (n=="frame_number") return float(frameNo);
     if (n=="vs") return input?input->vertexFilter:-1;
     if (n=="ps") return input?input->pixelFilter:-1;
+    if (n=="od") return input && input->depth;
+    if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i));
+    if (n=="dxgi_format_r11g11b10_float") return 26;
+    if (n=="dxgi_format_r32_float") return 41;
     if (n=="draw_number") return float(serial);
     if (n=="draw_type") return input?4.f:0.f;
     if (n=="index_count") return input?float(input->count):0;
@@ -796,7 +837,14 @@ float Scripts::Impl::read(Id id) {
     if (n=="cursor_window_y" || n=="cursor_screen_y") return frame.cursorY*frame.height;
     auto i=param_index(n);
     if (i>=0) return cs.params[i];
-    if (n=="ib" || n.starts_with("vb") || n.starts_with("ps-t") || n.starts_with("vs-t")) return view(id).filter;
+    if (n=="ib" || n.starts_with("vb") || n.starts_with("ps-t") || n.starts_with("vs-t")) {
+        auto &v=view(id);
+        if (v.data && v.data->filterLookup) {
+            v.filter=v.data->filterLookup();
+            v.data->filterLookup={};
+        }
+        return v.filter;
+    }
     if (n=="nan") return NAN;
     if (n=="inf") return INFINITY;
     throw Fault{"unknown operand "+n.substr(0,48)};
@@ -1014,16 +1062,12 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
             View &dst=view(to.name,to.index);
             if (transfer.copy && value) {
-                auto previous=dst.data;
                 value=value.copy();
                 if (!value) throw Fault{"unreadable copy"};
-                if (previous) {
-                    if (!previous->format.empty()) value.data->format=previous->format;
-                    if (previous->stride) value.data->stride=previous->stride;
-                }
-                if (to.index) {
-                    auto it=declarations.find(target(to.name));
-                    if (it!=declarations.end() && !it->second.fmt.empty()) value.data->format=it->second.fmt;
+                auto it=declarations.find(target(to.name));
+                if (it!=declarations.end()) {
+                    if (!it->second.fmt.empty()) value.data->format=it->second.fmt;
+                    if (it->second.stride) value.data->stride=positive(eval(it->second.stride));
                 }
             }
             if (to.offset) {
@@ -1150,7 +1194,7 @@ void Scripts::persist(const fs::path &path) {
     std::ofstream f(tmp,std::ios::trunc);
     f << "[Constants]\n";
     f.precision(9);
-    for(const auto &s:impl->symbols) if (s.persist && std::isfinite(s.val)) f<<s.name<<" = "<<s.val<<'\n';
+    for(const auto &s:impl->symbols) if (s.persist && s.val!=s.persistBase && std::isfinite(s.val)) f<<s.name<<" = "<<s.val<<'\n';
     f.close();
     if (!f) return;
     std::error_code ec;
@@ -1158,6 +1202,21 @@ void Scripts::persist(const fs::path &path) {
     if (!ec) impl->dirty=false;
 }
 bool Scripts::wants_count(u32 count) const { return impl->anyCount || impl->counts.contains(count); }
+float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
+    int priority=INT_MIN;
+    float index=0;
+    for (u32 id:{hash,0u}) {
+        auto found=impl->triggers.find(id);
+        if (found==impl->triggers.end()) continue;
+        for(const auto &t:found->second) {
+            if (!t.filter || (t.count && t.count!=count) || (t.first>=0 && u32(t.first)!=first) ||
+                (t.format && t.format!=format) || t.priority<priority) continue;
+            index=t.filter;priority=t.priority;
+        }
+        if (!hash) break;
+    }
+    return index;
+}
 bool Scripts::interested(u32 hash,u32 count,u32 first) const {
     auto it=impl->triggers.find(hash);
     if (it==impl->triggers.end()) return false;

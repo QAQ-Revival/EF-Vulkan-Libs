@@ -12,6 +12,7 @@
 #include <chrono>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <utility>
 #include <mutex>
 #include <shared_mutex>
@@ -119,6 +120,10 @@ struct Runtime {
     uint64_t nextBuffer{};
     u32 frame=1,lastFrame=1;
     uint64_t hashBytes{},streamBytes{};
+    struct KernelTime {uint64_t ns{};u32 calls{};};
+    std::map<std::string,KernelTime> costs;
+    std::unordered_map<std::string,u32> reasons;
+    uint64_t cacheHits{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
@@ -140,6 +145,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     it->second.descriptors.clear();
     it->second.setPools.clear();
     it->second.pins.clear();
+    it->second.snapshots.clear();
     for (auto &p:it->second.pages) {
         if (free) {
             api.UnmapMemory(rt->device,p.memory);
@@ -190,6 +196,23 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
     return {};
 }
 
+Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum=0) {
+    const auto bytes=v.read();
+    if (!v.data || bytes.empty() || v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
+    auto &record=rt->recordings[cmd];
+    auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum);
+    if (auto found=record.snapshots.find(key);found!=record.snapshots.end()) {
+        ++rt->cacheHits;
+        return found->second;
+    }
+    auto bound=stream(cmd,bytes,minimum);
+    if (bound.buffer) {
+        record.snapshots.emplace(key,bound);
+        record.pins.push_back(v.data);
+    }
+    return bound;
+}
+
 std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes=VK_WHOLE_SIZE) {
     auto it=rt->buffers.find(b.buffer);
     if (it==rt->buffers.end() || b.offset>=it->second.size) return {};
@@ -227,6 +250,22 @@ void log_frame() {
         << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
         << " unmapped=" << rt->unmapped.exchange(0) << std::endl;
     rt->log<<rt->scripts.diagnostics(5);
+    std::vector<std::pair<uint64_t,std::string>> costs;
+    for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
+    std::sort(costs.rbegin(),costs.rend());
+    rt->log<<"snapshot hits="<<std::exchange(rt->cacheHits,0ull)<<"; GPU dispatch time per frame:";
+    for (size_t i=0;i<std::min<size_t>(costs.size(),6);++i) {
+        auto &[ns,name]=costs[i];
+        rt->log<<" "<<name<<" "<<double(ns)/1e6/std::max(1u,frames)<<"ms/"<<rt->costs[name].calls;
+    }
+    rt->costs.clear();
+    rt->log<<std::endl;
+    std::vector<std::pair<u32,std::string>> reasons;
+    for(auto &[why,n]:rt->reasons) reasons.emplace_back(n,why);
+    std::sort(reasons.rbegin(),reasons.rend());
+    for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
+        rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
+    rt->reasons.clear();
 }
 
 void release(Upload &u) {
@@ -302,7 +341,12 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
         rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
             Timing::Measure measure{rt->gpuCost};
-            return rt->kernels.execute(path,cs);
+            const auto result=rt->kernels.execute(path,cs);
+            auto u8=path.filename().u8string();
+            auto &cost=rt->costs[std::string(u8.begin(),u8.end())];
+            cost.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-measure.start).count();
+            ++cost.calls;
+            return result;
         });
         rt->scripts.load(rt->base / "Mods");
         const auto &stats=rt->scripts.stats();

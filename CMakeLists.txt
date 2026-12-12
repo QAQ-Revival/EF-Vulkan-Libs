@@ -48,7 +48,7 @@ add_library(efruntime STATIC src/runtime.cpp src/shader.cpp src/compute.cpp src/
 target_compile_definitions(efruntime PRIVATE ENABLE_HLSL)
 target_include_directories(efruntime PRIVATE vendor/glslang)
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
-target_link_libraries(efruntime PUBLIC efrules minhook reflect glslang glslang-default-resource-limits SPIRV windowscodecs ole32)
+target_link_libraries(efruntime PUBLIC efrules minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt windowscodecs ole32)
 add_library(efvulkan SHARED src/entry.cpp src/host_graphics.cpp src/exports.def "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 set_target_properties(efvulkan PROPERTIES OUTPUT_NAME d3d11)
 target_link_libraries(efvulkan PRIVATE efruntime user32)
