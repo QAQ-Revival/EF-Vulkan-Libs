@@ -28,18 +28,66 @@ SmallKernel recognize_kernel(std::string_view s) {
     case 0x94821f15e7a2015dull: return SmallKernel::Hide;
     case 0xaa6ef394125c1fc2ull: return SmallKernel::Owner;
     case 0x8b512770452e5e91ull: return SmallKernel::OwnerOffset;
+    case 0xa4d1ff8b7cee77f9ull: return SmallKernel::OwnerSelect;
+    case 0x54477ff739362acbull:
+    case 0x88ad643830416223ull: return SmallKernel::SelectedMorph;
     default:return SmallKernel::None;
     }
 }
 static u32 as_uint(float x) {
     return x>=0 && x<4294967296.f ? static_cast<u32>(x) : 0;
 }
+
+// Match one of 32 spatial records without a queue round trip. The short
+// camera layout shares its current camera with the previous-frame test.
+static bool select_owner(Compute &cs) {
+    const auto config=cs.cb[0].read(), camera=cs.cb[1].read(), records=cs.inputs[1].read();
+    const bool shortCamera=cs.params[4]==45;
+    if (config.size()<10*16 || camera.size()<(shortCamera?45:82)*16 ||
+        records.size()<32*6*16 || cs.uav[6].size()<4*16) return false;
+    const auto dst=cs.uav[6].write();
+    if (dst.size()<4*16) return false;
+    auto matches=[](const unsigned char *a,const unsigned char *b) {
+        float x[3],y[3];
+        memcpy(x,a,12);memcpy(y,b,12);
+        float sum=0;
+        for (int i=0;i<3;++i) sum+=(x[i]-y[i])*(x[i]-y[i]);
+        return sum<1e-6f;
+    };
+    memset(dst.data(),0,4*16);
+    for (unsigned slot=0;slot<32;++slot) {
+        const auto *row=records.data()+slot*6*16;
+        float frame;
+        memcpy(&frame,row+12,4);
+        const auto age=cs.params[1]-frame;
+        if (!(age>=0 && age<=1)) continue;
+        if (!matches(config.data()+(age==0?3:9)*16,row) ||
+            !matches(camera.data()+(age==0 || shortCamera?44:81)*16,row+16)) continue;
+        const float owned=1;
+        memcpy(dst.data(),&owned,4);
+        memcpy(dst.data()+4,row+28,4);
+        memcpy(dst.data()+16,row+32,48);
+        break;
+    }
+    return true;
+}
+
 bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::None) return false;
+    if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
+    if (kernel==SmallKernel::OwnerSelect) return select_owner(cs);
+    if (kernel==SmallKernel::SelectedMorph) {
+        // Only the shader's no-op branch is specialized. Keep the complete
+        // GPU program for a selected instance with a valid head transform.
+        const auto selected=cs.inputs[1].read();
+        float flags[2];
+        if (selected.size()<sizeof(flags) || !cs.uav[5].data || cs.uav[5].data->mapped || !cs.uav[5].size()) return false;
+        memcpy(flags,selected.data(),sizeof(flags));
+        return flags[0]==0 || flags[1]==0;
+    }
     const bool owner=kernel==SmallKernel::Owner || kernel==SmallKernel::OwnerOffset;
     auto &output=cs.uav[owner?6:0];
     if (!output.data || output.data->mapped || output.read().empty()) return false;
-    if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
     auto *dst=output.write().data();
     auto size=output.size()/16;
     const auto *p=cs.params.data();
