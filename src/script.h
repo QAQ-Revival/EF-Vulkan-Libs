@@ -48,6 +48,12 @@ struct View {
     float filter{};
     explicit operator bool() const { return data || original >= 0; }
     size_t size() const;
+    u32 index_width() const {
+        if (!data) return 0;
+        if (data->format=="r16_uint") return 2;
+        if (data->format=="r32_uint") return 4;
+        return data->stride==2 || data->stride==4?data->stride:0;
+    }
     std::span<const unsigned char> read() const;
     std::span<unsigned char> write() const;
     View copy() const;

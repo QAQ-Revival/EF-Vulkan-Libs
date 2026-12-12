@@ -75,9 +75,8 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
     if (slots.wideBlend && layout.wide) draw.pipeline=layout.wide;
     if (slots.ib.original==-2) return false;
     if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
-        const auto &f=slots.ib.data->format;
-        auto width=f=="r16_uint"?2u:f=="r32_uint"?4u:slots.ib.data->stride;
-        if (width!=2 && width!=4) return false;
+        const auto width=slots.ib.index_width();
+        if (!width) return false;
         auto data=slots.ib.read();
         if ((uint64_t(draw.draw.first)+draw.draw.count)*width>data.size()) return false;
         Upload *cached{};

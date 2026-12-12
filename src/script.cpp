@@ -85,7 +85,7 @@ struct Expr {
 };
 enum class Op : unsigned char {
     Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
-    Check, Wide, Invalid, Render, Store
+    Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced
 };
 struct Instruction {
     Op op;
@@ -525,10 +525,17 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             if (key=="run") {
                 code.push_back({Op::Call,resolve(value)});
             } else if (key=="handling" && value=="skip") code.push_back({Op::Skip});
+            else if (key=="draw" && value=="from_caller") code.push_back({Op::Caller});
             else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
                 const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;
-                if (value=="auto" || value=="from_caller") value="index_count,first_index,first_vertex";
-                code.push_back({op,arguments(value)});
+                if (value=="auto" && op!=Op::Dispatch) {
+                    code.push_back({op==Op::Instanced?Op::AutoInstanced:Op::AutoIndexed});
+                } else {
+                    if (value=="from_caller" && op!=Op::Dispatch)
+                        value=op==Op::Instanced?"index_count,instance_count,first_index,first_vertex,first_instance":
+                            "index_count,first_index,first_vertex";
+                    code.push_back({op,arguments(value)});
+                }
             } else if (key=="checktextureoverride") {
                 auto a=address(value);
                 code.push_back({Op::Check,a.name,a.index});
@@ -1345,13 +1352,29 @@ void Scripts::Impl::capture(Packet &packet) {
     }
 }
 void Scripts::Impl::emit(const Instruction &cmd) {
+    if (cmd.op==Op::Caller && !input) return;
     if (!out || !input) throw Fault{"draw outside a render pass"};
     if (out->draws.size()>=1024) throw Fault{"draw count"};
-    auto &a=args[cmd.a];
-    const bool instanced=cmd.op==Op::Instanced;
-    Draw d{positive(eval(a[0])), positive(eval(a[instanced?2:1])), integer(eval(a[instanced?3:2]))};
-    const u32 instances=instanced?positive(eval(a[1])):1;
-    const u32 start=instanced?positive(eval(a[4])):0;
+    Draw d{};
+    u32 instances=1,start=0;
+    if (cmd.op==Op::Caller) {
+        // Replaying a caller with a different shader also requires its
+        // custom graphics pipeline. Do not substitute the game's shader.
+        if (drawing && (!drawing->pixel.empty() || !drawing->vertex.empty())) throw Fault{"custom graphics replay"};
+        d={input->count,input->first,input->base};
+        instances=input->instances;start=input->start;
+    } else if (cmd.op==Op::AutoIndexed || cmd.op==Op::AutoInstanced) {
+        const auto &ib=view(intern("ib"));
+        const auto width=ib.index_width();
+        if (!width || ib.size()/width>UINT32_MAX) throw Fault{"automatic index count"};
+        d.count=u32(ib.size()/width);
+        if (cmd.op==Op::AutoInstanced) {instances=input->instances;start=input->start;}
+    } else {
+        const auto &a=args[cmd.a];
+        const bool instanced=cmd.op==Op::Instanced;
+        d={positive(eval(a[0])),positive(eval(a[instanced?2:1])),integer(eval(a[instanced?3:2]))};
+        if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
+    }
     if (instances && d.count) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         capture(packet);
@@ -1544,7 +1567,8 @@ void Scripts::Impl::run(Id id,unsigned depth) {
         }
         case Op::Skip: if (out) out->skip=true; break;
         case Op::Wide: slots.wideBlend=true;break;
-        case Op::Draw: case Op::Instanced: emit(i);break;
+        case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
+            emit(i);break;
         case Op::Dispatch: {
             auto &values=args[i.a];
             for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));

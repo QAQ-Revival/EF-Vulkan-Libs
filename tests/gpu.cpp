@@ -41,7 +41,7 @@ int main() {
     std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
         << "[TextureOverrideReplace]\nhash=" << std::setw(8) << ef::crc32c(indices,6)
-        << "\nmatch_first_index=0\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\ndrawindexed=3,0,0\n"
+        << "\nmatch_first_index=0\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\ndrawindexed=auto\n"
         << "[ResourceIB]\nfilename=m.ib\nformat=R16_UINT\n"
         << "[ResourceVB]\nfilename=m.vb\nstride=8\n"
         << "[TextureOverrideSkip]\nhash=" << std::setw(8) << ef::crc32c(indices+3,6) << "\nhandling=skip\n"

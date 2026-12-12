@@ -98,6 +98,23 @@ handling=skip
 hash=2fab0fab
 match_first_index=99
 handling=skip
+[ResourceShortIndices]
+type=Buffer
+format=R16_UINT
+data=0 1 2 3 4 5 6
+[ResourceLongIndices]
+type=Buffer
+format=R32_UINT
+data=0 1 2 3
+[TextureOverrideReplay]
+hash=3fab0fab
+match_index_count=3
+handling=skip
+draw=from_caller
+ib=ref ResourceShortIndices->Region(2,12)
+drawindexed=auto
+ib=ref ResourceLongIndices
+drawindexedinstanced=auto
 [ResourceSource]
 type=RWTexture2D
 width=128
@@ -184,6 +201,14 @@ post vs-cb2=null
         CHECK(result.draws[0].instances==2 && result.draws[0].start==4);
     }
     CHECK(vm.value("$\\test\\builds")==1);
+    auto caller=in;
+    caller.hash=0x3fab0fab;caller.base=-3;
+    auto replay=vm.execute(caller);
+    CHECK(!replay.failed && replay.skip && replay.draws.size()==3);
+    const auto &orig=replay.draws[0],&one=replay.draws[1],&many=replay.draws[2];
+    CHECK(orig.draw.count==3 && orig.draw.first==18 && orig.draw.base==-3 && orig.instances==2 && orig.start==4);
+    CHECK(one.draw.count==6 && one.draw.first==0 && one.draw.base==0 && one.instances==1 && one.start==0);
+    CHECK(many.draw.count==4 && many.draw.first==0 && many.draw.base==0 && many.instances==2 && many.start==4);
     std::ofstream(dir/"seed.bin",std::ios::binary).write("ABCDEFGH",8);
     std::ofstream(dir/"versions.ini") << R"(namespace=cache
 [ResourceSeed]

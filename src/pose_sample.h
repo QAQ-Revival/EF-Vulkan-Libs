@@ -25,8 +25,8 @@ struct PoseSample {
         }
         const auto ib=resident(s.ib);
         if (ib.empty() || !p.draw.count) return;
-        const auto width=s.ib.data->format=="r16_uint"?2u:s.ib.data->format=="r32_uint"?4u:s.ib.data->stride;
-        if ((width!=2 && width!=4) || uint64_t(p.draw.first)+p.draw.count>ib.size()/width) return;
+        const auto width=s.ib.index_width();
+        if (!width || uint64_t(p.draw.first)+p.draw.count>ib.size()/width) return;
         const auto pos=resident(s.vb[0]),old=resident(s.vb[3]),weights=resident(s.vb[2]);
         const auto skeleton=resident(s.get(DrawSlots::VertexViews,0));
         const auto stride=weights.empty()?0:s.vb[2].data->stride;
