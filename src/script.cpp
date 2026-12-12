@@ -75,7 +75,7 @@ static string qualify(SV space, SV name) {
 }
 enum class Code : unsigned char {
     Num,Value,Index,Query,FloorDiv,Identity,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
-    Eq,Ne,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func
+    Eq,Ne,Identical,Different,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func
 };
 struct Expr {
     Code op{};
@@ -123,7 +123,7 @@ struct Trigger {
     bool indexRule{};
     u32 format{};
     int first=-1, base=INT_MIN, priority{};
-    float filter{};
+    std::optional<float> filter;
 };
 struct Key {
     std::vector<string> chords;
@@ -157,7 +157,7 @@ static File read_file(const fs::path &path, const fs::path &base) {
 }
 struct Operator { SV token; int priority; Code code; };
 constexpr Operator ops[]={
-    {"||",1,Code::Or},{"&&",2,Code::And},{"===",6,Code::Eq},{"!==",6,Code::Ne},
+    {"||",1,Code::Or},{"&&",2,Code::And},{"===",6,Code::Identical},{"!==",6,Code::Different},
     {"==",6,Code::Eq},{"!=",6,Code::Ne},{"<=",7,Code::Le},{">=",7,Code::Ge},
     {"<<",8,Code::Shl},{">>",8,Code::Shr},{"**",11,Code::Pow},
     {"|",3,Code::Bor},{"^",4,Code::Bxor},{"&",5,Code::Band},
@@ -917,14 +917,17 @@ View Scripts::Impl::source(const Address &a) {
 float Scripts::Impl::read(Id id) {
     auto &s=symbols[id];
     const auto &n=s.name;
-    if (n.empty() || n=="false" || n=="null") return 0;
+    // The resource filter convention reserves negative zero for an
+    // unbound slot. Numeric equality still treats both zeros as equal.
+    if (n.empty() || n=="null") return -0.0f;
+    if (n=="false" || n=="iniparams") return 0;
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n=="true") return 1;
     if (n=="frame_number") return float(frameNo);
     if (n=="vs") return input?input->vertexFilter:-1;
     if (n=="ps") return input?input->pixelFilter:-1;
-    if (n=="od") return input && input->depth;
-    if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i));
+    if (n=="od") return input && input->depth?0.f:-0.f;
+    if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i))?0.f:-0.f;
     if (n=="dxgi_format_r11g11b10_float") return 26;
     if (n=="dxgi_format_r32_float") return 41;
     if (n=="draw_number") return float(serial);
@@ -936,7 +939,6 @@ float Scripts::Impl::read(Id id) {
     if (n=="first_instance") return input?float(input->start):0;
     if (n=="time") return frame.time;
     if (n=="effective_dpi") return frame.dpi;
-    if (n.starts_with("resource")) return bool(view(id));
     if (n=="res_width" || n=="window_width" || n=="rt_width") return float(input?input->width:frame.width);
     if (n=="res_height" || n=="window_height" || n=="rt_height") return float(input?input->height:frame.height);
     if (n=="cursor_x") return frame.cursorX;
@@ -945,8 +947,10 @@ float Scripts::Impl::read(Id id) {
     if (n=="cursor_window_y" || n=="cursor_screen_y") return frame.cursorY*frame.height;
     auto i=param_index(n);
     if (i>=0) return cs.params[i];
-    if (n=="ib" || n.starts_with("vb") || n.starts_with("ps-t") || n.starts_with("vs-t")) {
+    if (n=="ib" || n=="this" || n.starts_with("resource") || n.starts_with("vb") ||
+        n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-")) {
         auto &v=view(id);
+        if (!v) return -0.f;
         if (v.data && v.data->filterLookup) {
             v.filter=v.data->filterLookup();
             v.data->filterLookup={};
@@ -1099,6 +1103,8 @@ float Scripts::Impl::eval(Id id) {
     case Code::Pow: return std::pow(x,y);
     case Code::Eq: return x==y;
     case Code::Ne: return x!=y;
+    case Code::Identical: return std::bit_cast<u32>(x)==std::bit_cast<u32>(y);
+    case Code::Different: return std::bit_cast<u32>(x)!=std::bit_cast<u32>(y);
     case Code::Le: return x<=y;
     case Code::Lt: return x<y;
     case Code::Ge: return x>=y;
@@ -1364,17 +1370,19 @@ bool Scripts::wants_count(u32 count) const { return impl->anyCount || impl->coun
 float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
     int priority=INT_MIN;
     float index=0;
+    bool matched=false;
     for (u32 id:{hash,0u}) {
         auto found=impl->triggers.find(id);
         if (found==impl->triggers.end()) continue;
         for(const auto &t:found->second) {
-            if (!t.filter || (t.count && t.count!=count) || (t.first>=0 && u32(t.first)!=first) ||
+            if ((t.count && t.count!=count) || (t.first>=0 && u32(t.first)!=first) ||
                 (t.format && t.format!=format) || t.priority<priority) continue;
-            index=t.filter;priority=t.priority;
+            matched=true;
+            if (t.filter) {index=*t.filter;priority=t.priority;}
         }
         if (!hash) break;
     }
-    return index;
+    return matched && priority==INT_MIN?1.f:index;
 }
 bool Scripts::interested(u32 hash,u32 count,u32 first) const {
     auto it=impl->triggers.find(hash);

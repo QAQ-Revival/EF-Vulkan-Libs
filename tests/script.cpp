@@ -256,6 +256,33 @@ pool_size=2
 type=RWBuffer
 format=R32G32B32A32_FLOAT
 array=32
+[TextureOverrideFilters]
+hash=58585858
+match_index_count=3
+ps-t2=ref ResourceMap
+cs-t0=ref ResourceMap
+if ps-t1 === null && ps-t2 !== null && ps-t2 == 0 && ps-t1 == 0
+    $textureBound=1
+endif
+if cs-t0 !== null && cs-u0 === null && iniparams !== null && vs-cb0 !== null
+    $computeBound=1
+endif
+if o0 !== null && o1 === null && od !== null && -0 === null && 0 !== null
+    $targets=1
+endif
+ps-t2=null
+if ps-t2 === null && @ps-t2 == 0
+    $cleared=1
+endif
+[ResourceMap]
+type=Texture2D
+width=2
+height=2
+[TextureOverrideWithoutFilter]
+hash=59595959
+[TextureOverrideExplicitZero]
+hash=60606060
+filter_index=0
 [TextureOverrideActors]
 hash=57575757
 match_index_count=3
@@ -308,4 +335,10 @@ $secondSlot=PoolActors[$b]->Index
     CHECK(!vm.execute(in).failed && value("first")==41 && value("second")==73);
     vm.present(frame);vm.present(frame);
     CHECK(!vm.execute(in).failed && value("first")==-1 && value("second")==-1);
+    in.hash=0x58585858;
+    in.outputs=1;in.depth=true;
+    in.resolve=[&](std::string_view n)->ef::View {return n=="vs-cb0"?ef::View{config}:ef::View{};};
+    CHECK(!vm.execute(in).failed);
+    CHECK(value("textureBound")==1 && value("computeBound")==1 && value("targets")==1 && value("cleared")==1);
+    CHECK(vm.filter(0x59595959,3,0)==1 && vm.filter(0x60606060,3,0)==0);
 }

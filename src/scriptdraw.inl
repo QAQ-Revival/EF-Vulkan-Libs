@@ -215,7 +215,11 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
             }
             return v;
         }
-        if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
+        if (name=="ib") {
+            auto v=game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
+            v.filter=rt->scripts.filter(hash,count,first);
+            return v;
+        }
         auto v=binding_view(s,layout,name);
         if (auto i=slot_of(name,"ps-t");i>=0 && i<128 && v.data && v.data->image) {
             auto fmt=v.data->format.starts_with("dxgi")?std::atoi(v.data->format.c_str()+4):0;
