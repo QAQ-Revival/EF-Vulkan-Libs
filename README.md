@@ -8,6 +8,7 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 
 * Load explicit includes, the QAQR active persist list, EFMI Core and enabled Mods. A sibling `.vkini` takes precedence over the matching INI.
 * Compile command lists, expressions, scoped variables, pools, callbacks and texture overrides. Read existing persisted values and keep native changes in `ef-vulkan-user.ini`.
+* When a draw script aborts, restore the previous variables, callback aliases, named resource bindings and shader parameters before running another draw. Completed GPU writes and previously submitted commands retain their own lifetime.
 * Match indexed draws, reflect SPIR-V bindings and restore game bindings after replacement. The EFMI reference kernels operate on mapped data. Custom HLSL kernels use a separate compute queue if the device has one available.
 * Process DDS mip chains, WIC images, linear and sRGB texture views, scripted menu quads, EFMI text and hotkeys. F10 reloads scripts and file resources. Recorded commands retain their own uploads.
 * Compute shaders can read sampled game textures from complete host uploads. When a game slot feeds a compute input through a named resource, a fixed-size copy_desc target can identify which uploads to retain before staging memory is reused. The cache is capped at 128 MiB. Other sources require a matching buffer and content checksum. Missing uploads and GPU-only sources fall back to the original draw.

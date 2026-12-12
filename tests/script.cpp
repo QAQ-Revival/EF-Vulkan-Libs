@@ -622,6 +622,67 @@ cs-u1=ref ResourceTint
     CHECK(prior==value("againKey") && prior!=value("nextKey"));
     positions[12]=3;
     CHECK(!vm.execute(in).failed && reads==4 && prior!=value("startKey"));
+    fs::create_directories("failure-case/Mods");
+    std::ofstream("failure-case/Mods/draw.ini") << R"(namespace=State
+[Constants]
+global $skip=0
+global persist $height=1
+[ResourceNormal]
+type=Buffer
+data=R32_UINT 77
+[ResourceNext]
+type=Buffer
+data=R32_UINT 22
+[ResourceActive]
+[CommandListCallback]
+[CommandListGood]
+$used=$used+1
+[CommandListWrong]
+$used=-1
+[CustomShaderColour]
+cs=tone.hlsl
+dispatch=1,1,1
+[CommandListScale]
+$skip=1
+$height=0.8
+x93=20
+ResourceActive=ref ResourceNext
+CommandListCallback=ref CommandListWrong
+run=CustomShaderColour
+$skip=0
+[TextureOverrideFirst]
+hash=18181818
+match_index_count=3
+ResourceActive=ref ResourceNormal
+CommandListCallback=ref CommandListGood
+$height=0.75
+x93=9
+[TextureOverrideBroken]
+hash=19191919
+match_index_count=3
+handling=skip
+drawindexed=3,0,0
+run=CommandListScale
+[TextureOverrideSecond]
+hash=20202020
+match_index_count=3
+if $skip==0 && $height==0.75 && x93==9 && @ResourceActive === @ResourceNormal
+    run=CommandListCallback
+    vb0=ref ResourceActive
+    drawindexed=3,0,0
+endif
+)";
+    vm.set_dispatch([](const auto &,ef::Compute &){return false;});
+    vm.load("failure-case/Mods");
+    in.hash=0x18181818;
+    CHECK(!vm.execute(in).failed);
+    in.hash=0x19191919;
+    auto broken=vm.execute(in);
+    CHECK(broken.failed && !broken.skip && broken.draws.empty());
+    in.hash=0x20202020;
+    auto next=vm.execute(in);
+    CHECK(!next.failed && next.draws.size()==1 && vm.value("$\\state\\used")==1);
+    CHECK(next.draws[0].slots.vb[0].read()[0]==77 && vm.stats().errors==1);
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
     std::ofstream("text-case/Core/EFMI/text.ini") << R"(namespace=TextChecks

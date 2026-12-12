@@ -158,6 +158,7 @@ struct Symbol {
     Id alias{};
     View resource;
     bool assigned{},persist{};
+    bool savedValue{},savedBinding{};
 };
 struct Section { string name; std::vector<string> lines; };
 struct File { string ns; fs::path dir; std::vector<Section> sections; };
@@ -239,6 +240,49 @@ struct Scripts::Impl {
     std::map<string,float> saved;
     std::unordered_set<Id> changedValues;
     bool loadedValues{};
+    // Commands can abort before their matching unbind and post commands.
+    // Save the first value of each modified symbol for this draw only.
+    struct SavedValue { Id id,alias; float value; bool dirty; };
+    struct SavedBinding { Symbol *symbol; View view; bool assigned; };
+    std::vector<SavedValue> savedValues;
+    std::vector<SavedBinding> savedBindings;
+    std::array<float,1024> savedParams;
+    bool paramsSaved{};
+    void remember_value(Id id) {
+        auto &s=symbols[id];
+        if (!out || s.savedValue) return;
+        savedValues.push_back({id,s.alias,s.val,s.persist && changedValues.contains(id)});
+        s.savedValue=true;
+    }
+    void finish_draw(bool failed) {
+        for (const auto &previous:savedValues) {
+            auto &s=symbols[previous.id];
+            s.savedValue=false;
+            if (failed) {
+                s.val=previous.value;
+                s.alias=previous.alias;
+                if (s.persist && !previous.dirty) changedValues.erase(previous.id);
+            }
+        }
+        for (auto &previous:savedBindings) {
+            auto &s=*previous.symbol;
+            s.savedBinding=false;
+            if (failed) {
+                s.resource=std::move(previous.view);
+                s.assigned=previous.assigned;
+            }
+        }
+        if (failed) {
+            if (paramsSaved) cs.params=savedParams;
+            cs.inputs={};cs.uav={};cs.cb={};
+            slots={};targets={};snapshots.clear();
+            textureSlot=-1;material=nullptr;
+        }
+        paramsSaved=false;
+        savedValues.clear();
+        savedBindings.clear();
+        input=nullptr;out=nullptr;
+    }
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));
         if (added) symbols.push_back({std::move(n)});
@@ -1215,8 +1259,14 @@ float Scripts::Impl::read(Id id) {
 void Scripts::Impl::set(Id id,float value) {
     auto &s=symbols[id];
     int k=param_index(s.name);
-    if (k>=0) cs.params[k]=value;
+    if (k>=0) {
+        if (std::bit_cast<u32>(cs.params[k])==std::bit_cast<u32>(value)) return;
+        if (out && !paramsSaved) {savedParams=cs.params;paramsSaved=true;}
+        cs.params[k]=value;
+    }
     else {
+        if (std::bit_cast<u32>(s.val)==std::bit_cast<u32>(value)) return;
+        remember_value(id);
         if (s.persist && loadedValues && s.val!=value) changedValues.insert(id);
         s.val=value;
     }
@@ -1536,6 +1586,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         }
         case Op::Alias:
+            remember_value(i.a);
             symbols[i.a].alias=i.b?target(i.b):0;
             if (symbols[i.a].alias==i.a) symbols[i.a].alias=0;
             break;
@@ -1606,6 +1657,13 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 memmove(bytes.data()+start,src.data(),count);
             } else {
                 if (!value) value.original=-2;
+                if (out && !to.index) {
+                    auto &s=symbols[target(to.name)];
+                    if (&s.resource==&dst && !s.savedBinding) {
+                        savedBindings.push_back({&s,std::move(dst),s.assigned});
+                        s.savedBinding=true;
+                    }
+                }
                 dst=std::move(value);
                 if (!to.index && symbols[to.name].name.starts_with("resource")) symbols[to.name].assigned=true;
             }
@@ -1832,6 +1890,11 @@ Output Scripts::execute(const Input &draw) {
     if (enabled!=m.names.end() && !m.symbols[enabled->second].val) { m.input=nullptr; return result; }
     m.textureSlot=-1;
     m.out=&result;
+    struct DrawScope {
+        Impl &vm;
+        bool failed=true;
+        ~DrawScope(){vm.finish_draw(failed);}
+    } scope{m};
     m.budget=500000;
     if (draw.number) m.serial=draw.number; else ++m.serial;
     try {
@@ -1875,7 +1938,7 @@ Output Scripts::execute(const Input &draw) {
         result.draws.clear();
         result.skip=false;
     }
-    m.input=nullptr; m.out=nullptr;
+    scope.failed=result.failed;
     return result;
 }
 const Statistics &Scripts::stats() const { return impl->stats; }
