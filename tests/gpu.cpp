@@ -25,10 +25,23 @@ VkShaderModule shader(VkDevice device, const char *file) {
     return create(device, &info, nullptr, &m) == VK_SUCCESS ? m : nullptr;
 }
 
-int main() {
+int main(int argc,char **argv) {
+    const bool retain=argc==2 && std::string_view(argv[1])=="--retain";
     const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1, 2,0,1, 2,0,1, 2,2,2, 2,0,1};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
+    std::ofstream input("gpu-case/Mods/source.ini");
+    if (retain) input << R"([ResourceSource]
+[ResourceTarget]
+type=RWTexture2D
+width=1
+height=1
+[CustomShaderCapture]
+ResourceSource=ref ps-t0
+ResourceTarget=copy_desc ResourceSource
+cs-t40=ref ResourceSource
+)";
+    input.close();
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
     std::ofstream("gpu-case/Mods/m.vb", std::ios::binary).write(reinterpret_cast<const char*>(vertices),sizeof(vertices));
     const u32 faces[]{1,2,3, 4,5,6, 7,8,9};
@@ -79,6 +92,7 @@ int main() {
         << "store=$colour,ResourceColour,0\nif $colour==1\nib=ResourceIB\nvb0=ResourceVB\nvb2=ResourceVB\ndrawindexed=auto\nendif\n"
         << "[TextureOverrideReusedUpload]\nhash="<<std::setw(8)<<ef::crc32c(indices+45,6)
         << "\nmatch_index_count=3\nmatch_first_index=45\nhandling=skip\nrun=CustomShaderReadImage\n"
+        << "store=$colour,ResourceColour,0\nif $colour==1\nib=ResourceIB\nvb0=ResourceVB\nvb2=ResourceVB\ndrawindexed=auto\nendif\n"
         << "[ResourceColour]\ntype=RWStructuredBuffer\nstride=4\narray=1\n"
         << "[CustomShaderReadImage]\ncs=colour.hlsl\ncs-t0=ref ps-t0\ncs-t1=ref ps-t1\ncs-u0=ResourceColour\ndispatch=1,1,1\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
@@ -136,7 +150,7 @@ $validPose=$first==1 && $second==1 && $last==0
         RWStructuredBuffer<float> result : register(u0);
         [numthreads(1,1,1)] void main() {
             float4 p=a.Load(int3(0,0,0)), q=b.Load(int3(0,0,0));
-            result[0]=(p.r==1 && p.g>.24 && p.g<.26 && q.r==0 && q.g==p.g)?1:0;
+            result[0]=(p.r==1 && p.g>.24 && p.g<.26 && p.a==1 && q.r==0 && q.g==p.g)?1:0;
         }
     )";
     std::ofstream("gpu-case/Mods/packed.hlsl") << R"(
@@ -510,7 +524,7 @@ ${end} = OpLabel\n
     CHECK(!samples[14] && !samples[15]);
     CHECK(!samples[16] && samples[17]==samples[13]);
     CHECK(samples[18]==samples[13] && !samples[19] && samples[20]==samples[13]);
-    CHECK(samples[21]==samples[0] && samples[22]==samples[13]);
+    CHECK(samples[21]==samples[0] && samples[22]==(retain?samples[0]:samples[13]));
     CHECK(samples[23]==samples[0] && samples[24]==samples[0]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);

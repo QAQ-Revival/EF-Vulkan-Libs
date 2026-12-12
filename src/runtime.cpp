@@ -22,6 +22,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -378,6 +379,11 @@ void log_frame() {
     if (rt->textureHashBytes || rt->gameImagesRead)
         rt->log<<"texture uploads KB="<<std::exchange(rt->textureHashBytes,0ull)/1024
                <<" hash ms="<<rt->textureHashCost.per(1)<<" restored views="<<std::exchange(rt->gameImagesRead,0ull)<<'\n';
+    if (rt->desc.retainedUploads || rt->desc.retainedHits || rt->desc.staleUploads)
+        rt->log<<"texture sources retainedKB="<<rt->desc.retainedBytes/1024
+               <<" saved="<<std::exchange(rt->desc.retainedUploads,0ull)
+               <<" hits="<<std::exchange(rt->desc.retainedHits,0ull)
+               <<" stale="<<std::exchange(rt->desc.staleUploads,0ull)<<'\n';
     if (rt->checkedWindows || rt->unavailableWindows)
         rt->log<<"instance windows checked="<<std::exchange(rt->checkedWindows,0u)
             <<" changed="<<std::exchange(rt->changedWindows,0u)<<" unavailable="<<std::exchange(rt->unavailableWindows,0u)<<'\n';

@@ -59,12 +59,16 @@ struct DescriptorState {
             uint64_t serial{};
             VkDeviceSize offset{};
             u32 crc{};
+            std::weak_ptr<const ef::Bytes> retained;
         };
         bool sampledUpload{};
         uint64_t revision{};
         std::vector<Level> uploads;
     };
     std::unordered_map<VkImage,ImageInfo> images;
+    std::deque<std::shared_ptr<const ef::Bytes>> retained;
+    size_t retainedBytes{};
+    uint64_t retainedHits{},retainedUploads{},staleUploads{};
     struct ViewInfo {
         VkImage image;
         u32 format,level;

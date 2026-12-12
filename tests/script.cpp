@@ -494,6 +494,19 @@ ResourceLive=ref vs-cb0
 $startKey=ResourceLive->SpatialHash(12,13,14,1)
 $againKey=vs-cb0->SpatialHash(12,13,14,1)
 $nextKey=ResourceLive->SpatialHash(76,77,78,1)
+[ResourceCandidate]
+[ResourceCandidateAlias]
+[ResourceTint]
+type=RWTexture2D
+width=1280
+height=256
+[CommandListReceive]
+ResourceCandidate=ref ps-t1
+ResourceCandidateAlias=ref ResourceCandidate
+[CustomShaderTint]
+ResourceTint=copy_desc ResourceCandidateAlias
+cs-t3=ref ResourceCandidateAlias
+cs-u1=ref ResourceTint
 )";
     // EFMI needs the file's colour space before dispatching a tint shader.
     // Header-only files ensure the query does not require pixel decoding.
@@ -505,6 +518,8 @@ $nextKey=ResourceLive->SpatialHash(76,77,78,1)
     std::ofstream(dir/"detail.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
     vm.load(dir);
     auto config=std::make_shared<ef::Data>();
+    CHECK(vm.reads_game_texture(1280,256) && !vm.reads_game_texture(256,1280));
+    CHECK(!vm.reads_game_texture(128,64)); // file and Mod sources need no game upload
     config->bytes=std::make_shared<ef::Bytes>(32);
     auto place=[&](float a,float b) {
         float rows[8]{a,0,0,0,b};

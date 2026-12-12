@@ -204,6 +204,7 @@ struct Scripts::Impl {
     std::deque<Symbol> symbols{Symbol{}};
     std::vector<Expr> exprs{Expr{}};
     std::vector<Transfer> transfers;
+    std::unordered_set<uint64_t> computeExtents;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;
     std::vector<Id> constants,afterConstants,present,post;
@@ -393,6 +394,7 @@ struct Scripts::Impl {
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void load_file(const File &file);
     void load(const fs::path &mods);
+    void find_compute_inputs();
     void run(Id id, unsigned depth=0);
     void present_frame(const Frame &f);
     float eval(Id id);
@@ -802,6 +804,43 @@ void Scripts::Impl::load_file(const File &f) {
     }
 }
 
+// A source that flows from a game SRV through named aliases to a compute
+// input can outlive its staging buffer. A copy_desc destination supplies
+// an extent hint for retaining uploads. It never selects the source image.
+void Scripts::Impl::find_compute_inputs() {
+    std::unordered_set<Id> compute,game;
+    std::unordered_map<Id,std::vector<Id>> aliases;
+    std::vector<Id> queue;
+    for (auto &t:transfers) {
+        if (t.description || !t.from.name) continue;
+        auto &dst=symbols[t.to.name].name;
+        auto &src=symbols[t.from.name].name;
+        if (dst.starts_with("cs-t")) compute.insert(t.from.name);
+        if (!dst.starts_with("resource") && !dst.starts_with("pool")) continue;
+        if (src.starts_with("ps-t") || src.starts_with("vs-t") || src=="this") {
+            if (game.insert(t.to.name).second) queue.push_back(t.to.name);
+        } else if (src.starts_with("resource") || src.starts_with("pool")) {
+            aliases[t.from.name].push_back(t.to.name);
+        }
+    }
+    for (size_t i=0;i<queue.size();++i) {
+        auto it=aliases.find(queue[i]);
+        if (it==aliases.end()) continue;
+        for (auto id:it->second) if (game.insert(id).second) queue.push_back(id);
+    }
+    auto literal=[&](Id id) {
+        auto &e=exprs[id];
+        return e.op==Code::Num && e.value>=1 && e.value<=16384?u32(e.value):0u;
+    };
+    for (const auto &t:transfers) {
+        if (!t.description || !game.contains(t.from.name) || !compute.contains(t.from.name)) continue;
+        auto it=declarations.find(t.to.name);
+        if (it==declarations.end() || !it->second.image) continue;
+        const auto width=literal(it->second.width),height=literal(it->second.height);
+        if (width && height) computeExtents.insert((uint64_t(width)<<32)|height);
+    }
+}
+
 void Scripts::Impl::load(const fs::path &mods) {
     root=fs::absolute(mods).parent_path();
     std::vector<fs::path> files;
@@ -850,6 +889,7 @@ void Scripts::Impl::load(const fs::path &mods) {
     };
     include(include,root/"d3dx.ini",0);
     for (auto &path:files) include(include,path,0);
+    find_compute_inputs();
     for (auto &[hash,v]:triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
     locals.clear();
@@ -1699,6 +1739,9 @@ void Scripts::load(const fs::path &mods) {
     impl=std::move(next);
 }
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
+bool Scripts::reads_game_texture(u32 width,u32 height) const {
+    return impl->computeExtents.contains((uint64_t(width)<<32)|height);
+}
 std::vector<fs::path> Scripts::compute_files() const {
     std::set<fs::path> files;
     for (const auto &[id,list]:impl->lists) {
