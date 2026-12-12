@@ -312,7 +312,7 @@ void log_frame() {
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
-    rt->log << "presents=" << presented << " indexed=" << rt->draws.exchange(0)
+    rt->log << "unavailableTextures="<<rt->scripts.stats().missingTextures<<" presents=" << presented << " indexed=" << rt->draws.exchange(0)
         << " hashed=" << rt->tested.exchange(0) << " skipped=" << rt->skipped.exchange(0)
         << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
         << " unmapped=" << rt->unmapped.exchange(0) << std::endl;

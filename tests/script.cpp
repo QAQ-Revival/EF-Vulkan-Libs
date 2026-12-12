@@ -671,6 +671,31 @@ if $skip==0 && $height==0.75 && x93==9 && @ResourceActive === @ResourceNormal
     vb0=ref ResourceActive
     drawindexed=3,0,0
 endif
+[ResourceGame]
+[ResourceTint]
+type=RWTexture2D
+width=128
+height=128
+[CustomShaderAdjust]
+cs=tint.hlsl
+ResourceTint=copy_desc ResourceGame
+cs-t40=ref ResourceGame
+cs-u5=ref ResourceTint
+dispatch=8,8,1
+cs-t40=null
+cs-u5=null
+[TextureOverrideAdjust]
+hash=21212121
+match_index_count=3
+handling=skip
+vb0=ref ResourceNormal
+if !$built
+    ResourceGame=ref ps-t0
+    run=CustomShaderAdjust
+    $built=1
+endif
+ps-t0=ref ResourceTint
+drawindexed=3,0,0
 )";
     vm.set_dispatch([](const auto &,ef::Compute &){return false;});
     vm.load("failure-case/Mods");
@@ -683,6 +708,26 @@ endif
     auto next=vm.execute(in);
     CHECK(!next.failed && next.draws.size()==1 && vm.value("$\\state\\used")==1);
     CHECK(next.draws[0].slots.vb[0].read()[0]==77 && vm.stats().errors==1);
+    bool readable=false;
+    unsigned attempts=0;
+    normal->gamePixels=[&](ef::ImagePixels *) {return readable;};
+    in.resolve=[&](std::string_view name)->ef::View {
+        return name=="ps-t0"?ef::View{normal,0,0,ef::DrawSlots::source_slot(ef::DrawSlots::PixelViews,0)}:ef::View{};
+    };
+    vm.set_dispatch([&](const auto &,ef::Compute &cs) {
+        ++attempts;
+        return cs.inputs[40].data==normal && readable;
+    });
+    in.hash=0x21212121;
+    auto missing=vm.execute(in);
+    CHECK(!missing.failed && missing.missingTexture && missing.draws.size()==1);
+    CHECK(missing.draws[0].slots.vb[0].read()[0]==77 && !missing.draws[0].slots.get(ef::DrawSlots::PixelViews,0).data);
+    CHECK(vm.value("$\\state\\built")==0 && attempts==1);
+    readable=true;
+    auto rebuilt=vm.execute(in);
+    CHECK(!rebuilt.failed && !rebuilt.missingTexture && rebuilt.draws.size()==1);
+    CHECK(rebuilt.draws[0].slots.get(ef::DrawSlots::PixelViews,0).data);
+    CHECK(vm.value("$\\state\\built")==1 && !vm.execute(in).failed && attempts==2);
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
     std::ofstream("text-case/Core/EFMI/text.ini") << R"(namespace=TextChecks

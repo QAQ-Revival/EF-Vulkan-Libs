@@ -135,10 +135,11 @@ struct Output {
     std::vector<Packet> draws;
     bool matched{}, skip{}, failed{};
     std::string reason;
+    bool missingTexture{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
-    uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{};
+    uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
 struct ShaderRule {
     struct Step { std::string search,replace; };

@@ -52,7 +52,6 @@ static bool original_pixels(VkImageView handle,uint64_t serial,uint64_t revision
     if (meta==rt->desc.images.end()) return false;
     const auto &im=meta->second;
     if (im.revision!=revision || !im.sampledUpload || im.uploads.empty() || view.level>=im.mips) return false;
-    if (!out) return true;
     const auto levels=std::min(view.levels,im.mips-view.level);
     for (u32 j=0;j<levels;++j) {
         const auto &level=im.uploads[view.level+j];
@@ -60,6 +59,7 @@ static bool original_pixels(VkImageView handle,uint64_t serial,uint64_t revision
         auto src=rt->buffers.find(level.buffer);
         if (src==rt->buffers.end() || src->second.serial!=level.serial) return false;
     }
+    if (!out) return true;
     out->format=ef::image_format(view.format?view.format:im.format);
     out->components=view.components;
     out->width=std::max(1u,im.width>>view.level);out->height=std::max(1u,im.height>>view.level);

@@ -246,6 +246,31 @@ struct Scripts::Impl {
     struct SavedBinding { Symbol *symbol; View view; bool assigned; };
     std::vector<SavedValue> savedValues;
     std::vector<SavedBinding> savedBindings;
+    struct ImageCopy {
+        std::shared_ptr<Data> source,target;
+        bool missing{};
+    };
+    std::vector<ImageCopy> imageCopies;
+    // If a single, newly allocated image cannot be populated because
+    // its game source disappeared, keep the geometry and the original
+    // material. Do not commit a script's "already processed" marker.
+    bool omit_unavailable_texture() {
+        if (!out || imageCopies.empty()) return false;
+        const Data *output=nullptr;
+        for (auto &v:cs.uav) if (v.data) {
+            if (output && output!=v.data.get()) return false;
+            output=v.data.get();
+        }
+        for (auto &copy:imageCopies) {
+            if (copy.target.get()!=output || copy.missing || copy.source->gamePixels(nullptr)) continue;
+            if (std::none_of(cs.inputs.begin(),cs.inputs.end(),[&](const auto &v){return v.data==copy.source;})) continue;
+            copy.missing=true;
+            out->missingTexture=true;
+            ++stats.missingTextures;
+            return true;
+        }
+        return false;
+    }
     std::array<float,1024> savedParams;
     bool paramsSaved{};
     void remember_value(Id id) {
@@ -279,6 +304,7 @@ struct Scripts::Impl {
             textureSlot=-1;material=nullptr;
         }
         paramsSaved=false;
+        imageCopies.clear();
         savedValues.clear();
         savedBindings.clear();
         input=nullptr;out=nullptr;
@@ -1199,6 +1225,8 @@ View &Scripts::Impl::view(Id id,Id index,bool assign) {
 }
 View Scripts::Impl::source(const Address &a) {
     auto v=view(a.name,a.index);
+    if (v.data && v.data->image)
+        for (const auto &copy:imageCopies) if (copy.missing && copy.target==v.data) return {};
     if (a.offset && v) {
         const auto pos=positive(eval(a.offset)), size=positive(eval(a.length));
         if (!size || pos<v.offset || pos-v.offset>=v.size()) return {};
@@ -1625,6 +1653,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                     d->bytes=std::make_shared<Bytes>(size);
                     d->zeroFrom=0;
                 }
+                if (out && d->image && src.gamePixels) imageCopies.push_back({value.data,d});
                 value=View{std::move(d)};
             }
             if (!value && transfer.from.name && (symbols[to.name].name=="ib" ||
@@ -1717,7 +1746,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 if (ok) break;
                 throw Fault{"text layout"};
             }
-            if (!(dispatch && dispatch(path,cs)))
+            if (!(dispatch && dispatch(path,cs)) && !omit_unavailable_texture())
                 throw Fault{"compute "+utf(path.filename())};
             break;
         }
@@ -1938,7 +1967,7 @@ Output Scripts::execute(const Input &draw) {
         result.draws.clear();
         result.skip=false;
     }
-    scope.failed=result.failed;
+    scope.failed=result.failed || result.missingTexture;
     return result;
 }
 const Statistics &Scripts::stats() const { return impl->stats; }
