@@ -153,20 +153,20 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
     api.UpdateDescriptorSets(d,writes,w,copies,c);
 }
 
-VkResult VKAPI_CALL onCreateDescriptorUpdateTemplate(VkDevice d,const VkDescriptorUpdateTemplateCreateInfo *ci,
+VkResult onCreateDescriptorUpdateTemplate(PFN_vkCreateDescriptorUpdateTemplate next,VkDevice d,const VkDescriptorUpdateTemplateCreateInfo *ci,
         const VkAllocationCallbacks *a,VkDescriptorUpdateTemplate *out) {
-    auto r=api.CreateDescriptorUpdateTemplate(d,ci,a,out);
+    auto r=next(d,ci,a,out);
     if (r==VK_SUCCESS && d==active.load() && ci->templateType==VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET) {
         std::unique_lock lock(rt->guard);
         rt->desc.templates[*out].assign(ci->pDescriptorUpdateEntries,ci->pDescriptorUpdateEntries+ci->descriptorUpdateEntryCount);
     }
     return r;
 }
-void VKAPI_CALL onDestroyDescriptorUpdateTemplate(VkDevice d,VkDescriptorUpdateTemplate t,const VkAllocationCallbacks *a) {
+void onDestroyDescriptorUpdateTemplate(PFN_vkDestroyDescriptorUpdateTemplate next,VkDevice d,VkDescriptorUpdateTemplate t,const VkAllocationCallbacks *a) {
     if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.templates.erase(t);}
-    api.DestroyDescriptorUpdateTemplate(d,t,a);
+    next(d,t,a);
 }
-void VKAPI_CALL onUpdateDescriptorSetWithTemplate(VkDevice d,VkDescriptorSet set,VkDescriptorUpdateTemplate t,const void *data) {
+void onUpdateDescriptorSetWithTemplate(PFN_vkUpdateDescriptorSetWithTemplate next,VkDevice d,VkDescriptorSet set,VkDescriptorUpdateTemplate t,const void *data) {
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
         auto &registry=rt->desc;
@@ -177,11 +177,10 @@ void VKAPI_CALL onUpdateDescriptorSetWithTemplate(VkDevice d,VkDescriptorSet set
                 track_write(found->second,e.dstBinding,e.dstArrayElement+j,e.descriptorType,
                     static_cast<const unsigned char *>(data)+e.offset+e.stride*j);
     }
-    api.UpdateDescriptorSetWithTemplate(d,set,t,data);
+    next(d,set,t,data);
 }
-void VKAPI_CALL onCmdBindDescriptorSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,
-        u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
-    if (point==VK_PIPELINE_BIND_POINT_GRAPHICS && active.load()) {
+static void track_sets(VkCommandBuffer cmd,u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
+    if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
         u32 pos=0;
@@ -197,7 +196,16 @@ void VKAPI_CALL onCmdBindDescriptorSets(VkCommandBuffer cmd,VkPipelineBindPoint 
             }
         }
     }
+}
+void VKAPI_CALL onCmdBindDescriptorSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,
+        u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
+    if (point==VK_PIPELINE_BIND_POINT_GRAPHICS) track_sets(cmd,first,n,sets,m,offsets);
     api.CmdBindDescriptorSets(cmd,point,layout,first,n,sets,m,offsets);
+}
+void onCmdBindDescriptorSets2(PFN_vkCmdBindDescriptorSets2 next,VkCommandBuffer cmd,const VkBindDescriptorSetsInfo *i) {
+    if (i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)
+        track_sets(cmd,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,i->pDynamicOffsets);
+    next(cmd,i);
 }
 
 static const Descriptor *descriptor(const State &s,const ef::Register &slot,u32 &offset) {

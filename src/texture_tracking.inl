@@ -23,8 +23,7 @@ void VKAPI_CALL onDestroyImageView(VkDevice d,VkImageView v,const VkAllocationCa
     if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.imageViews.erase(v);}
     api.DestroyImageView(d,v,a);
 }
-void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkImage image,VkImageLayout layout,
-        u32 count,const VkBufferImageCopy *copies) {
+static void track_texture_upload(VkBuffer buffer,VkImage image,u32 count,const auto *copies) {
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto found=rt->desc.images.find(image);
@@ -44,9 +43,17 @@ void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkIma
             }
         }
     }
+}
+void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkImage image,VkImageLayout layout,
+        u32 count,const VkBufferImageCopy *copies) {
+    track_texture_upload(buffer,image,count,copies);
     api.CmdCopyBufferToImage(cmd,buffer,image,layout,count,copies);
 }
-void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 count,const VkBufferCopy *copies) {
+void onCmdCopyBufferToImage2(PFN_vkCmdCopyBufferToImage2 next,VkCommandBuffer cmd,const VkCopyBufferToImageInfo2 *i) {
+    track_texture_upload(i->srcBuffer,i->dstImage,i->regionCount,i->pRegions);
+    next(cmd,i);
+}
+static void track_buffer_upload(VkBuffer src,VkBuffer dst,u32 count,const auto *copies) {
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto it=rt->buffers.find(dst);
@@ -65,7 +72,14 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
             }
         }
     }
+}
+void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 count,const VkBufferCopy *copies) {
+    track_buffer_upload(src,dst,count,copies);
     api.CmdCopyBuffer(cmd,src,dst,count,copies);
+}
+void onCmdCopyBuffer2(PFN_vkCmdCopyBuffer2 next,VkCommandBuffer cmd,const VkCopyBufferInfo2 *i) {
+    track_buffer_upload(i->srcBuffer,i->dstBuffer,i->regionCount,i->pRegions);
+    next(cmd,i);
 }
 
 void material_bindings(const State &state,Layout &layout,ef::Input &input) {

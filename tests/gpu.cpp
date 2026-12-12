@@ -161,13 +161,15 @@ ${end} = OpLabel\n
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex=family; qi.queueCount=1; qi.pQueuePriorities=&priority;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    const char *bindExtension=VK_KHR_BIND_MEMORY_2_EXTENSION_NAME;
+    di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&bindExtension;
     di.queueCreateInfoCount=1; di.pQueueCreateInfos=&qi;
     VkDevice d;
     const auto create = reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(instance,"vkCreateDevice"));
     VK(create(physical,&di,nullptr,&d));
     const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
 #define API(name) const auto name = reinterpret_cast<PFN_vk##name>(get(d,"vk" #name)); CHECK(name)
-    API(CreateBuffer); API(BindBufferMemory); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
+    API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
@@ -200,7 +202,9 @@ ${end} = OpLabel\n
     CHECK(ma.memoryTypeIndex<mem.memoryTypeCount);
     VkDeviceMemory memory;
     VK(vkAllocateMemory(d,&ma,nullptr,&memory));
-    VK(BindBufferMemory(d,b,memory,0));
+    VkBindBufferMemoryInfo binding{VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
+    binding.buffer=b;binding.memory=memory;
+    VK(BindBufferMemory2KHR(d,1,&binding));
     void *dst;
     VK(MapMemory(d,memory,0,bi.size,0,&dst));
     memcpy(dst,indices,sizeof(indices));

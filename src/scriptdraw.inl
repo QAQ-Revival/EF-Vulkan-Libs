@@ -108,7 +108,7 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         if (!gameStride && !v.data) continue;
         if (!s.vb[j].buffer) return false;
         if (!v.data || v.original>=0) continue;
-        if (layout.dynamicStride && (!s.dynamicStride[j] || !api.CmdBindVertexBuffers2)) return false;
+        if (layout.dynamicStride && (!s.dynamicStride[j] || !s.bindVertices2)) return false;
         auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
         auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
         if (layout.dynamicStride && src>4) stride=src;
@@ -154,17 +154,17 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
     if (draw.extra) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->extended,layout.layout->extras,1,&draw.extra,0,nullptr);
     for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
-        if (draw.stride[i]) api.CmdBindVertexBuffers2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
+        if (draw.stride[i]) s.bindVertices2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
         else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
     }
     if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
     api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
     if (draw.ib.buffer) {
-        if (s.indexSize) api.CmdBindIndexBuffer2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
+        if (s.indexSize) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
         else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
     }
     for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
-        if (s.sized[i] || draw.stride[i]) api.CmdBindVertexBuffers2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,
+        if (s.sized[i] || draw.stride[i]) s.bindVertices2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,
             s.sized[i]?&s.sizes[i]:nullptr,draw.stride[i]?&s.strides[i]:nullptr);
         else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
     }

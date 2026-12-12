@@ -30,16 +30,15 @@ namespace fs = std::filesystem;
     X(CreateBuffer) X(GetBufferMemoryRequirements) X(AllocateMemory) X(BindBufferMemory) X(MapMemory) \
     X(UnmapMemory) X(FreeMemory) X(DestroyBuffer) X(DestroyDevice) X(BeginCommandBuffer) X(FreeCommandBuffers) X(DestroyCommandPool) X(AllocateCommandBuffers) \
     X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdDrawIndexed) X(QueuePresentKHR) \
-    X(CreateGraphicsPipelines) X(DestroyPipeline) X(CmdBindPipeline) X(BindBufferMemory2) \
-    X(ResetCommandPool) X(DestroyDescriptorPool) X(CmdBindVertexBuffers2) X(CmdBindIndexBuffer2) X(MapMemory2) X(UnmapMemory2) \
+    X(CreateGraphicsPipelines) X(DestroyPipeline) X(CmdBindPipeline) \
+    X(ResetCommandPool) X(DestroyDescriptorPool) \
     X(CreateShaderModule) X(DestroyShaderModule) X(CreatePipelineLayout) X(DestroyPipelineLayout) \
     X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(ResetDescriptorPool) \
     X(AllocateDescriptorSets) X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) \
-    X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) X(DestroyDescriptorUpdateTemplate) \
     X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer) \
     X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateSampler) X(DestroySampler) \
-    X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) X(QueueSubmit2) \
+    X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) \
     X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
@@ -86,6 +85,8 @@ struct State {
     std::array<bool,16> sized{},dynamicStride{};
     VkDeviceSize indexSize{};
     bool dynamicBindings{};
+    PFN_vkCmdBindIndexBuffer2 bindIndex2{};
+    PFN_vkCmdBindVertexBuffers2 bindVertices2{};
 };
 struct Layout {
     std::array<u32,128> materialFormats{};
@@ -155,7 +156,6 @@ struct Runtime {
     uint64_t lastKeySample{};
     u32 traceMenu{};
     bool reloadKey{}, paintedOnce{};
-    std::atomic<PFN_vkSetLatencyMarkerNV> marker{};
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -494,8 +494,8 @@ VkResult VKAPI_CALL onBindBufferMemory(VkDevice d, VkBuffer b, VkDeviceMemory m,
     }
     return r;
 }
-VkResult VKAPI_CALL onBindBufferMemory2(VkDevice d, u32 count, const VkBindBufferMemoryInfo *infos) {
-    auto r = api.BindBufferMemory2(d, count, infos);
+VkResult onBindBufferMemory2(PFN_vkBindBufferMemory2 next,VkDevice d, u32 count, const VkBindBufferMemoryInfo *infos) {
+    auto r = next(d, count, infos);
     if (r == VK_SUCCESS && d == active.load()) {
         std::unique_lock lock(rt->guard);
         for (u32 i = 0; i < count; ++i) bind(infos[i].buffer, infos[i].memory, infos[i].memoryOffset);
@@ -519,8 +519,8 @@ VkResult VKAPI_CALL onMapMemory(VkDevice d, VkDeviceMemory m, VkDeviceSize off, 
     if (r == VK_SUCCESS) record_map(d, m, off, size, *out);
     return r;
 }
-VkResult VKAPI_CALL onMapMemory2(VkDevice d, const VkMemoryMapInfo *i, void **out) {
-    auto r = api.MapMemory2(d, i, out);
+VkResult onMapMemory2(PFN_vkMapMemory2 next,VkDevice d, const VkMemoryMapInfo *i, void **out) {
+    auto r = next(d, i, out);
     if (r == VK_SUCCESS) record_map(d, i->memory, i->offset, i->size, *out);
     return r;
 }
@@ -528,9 +528,10 @@ void VKAPI_CALL onUnmapMemory(VkDevice d, VkDeviceMemory m) {
     forget(d, m);
     api.UnmapMemory(d, m);
 }
-VkResult VKAPI_CALL onUnmapMemory2(VkDevice d, const VkMemoryUnmapInfo *i) {
-    forget(d, i->memory);
-    return api.UnmapMemory2(d, i);
+VkResult onUnmapMemory2(PFN_vkUnmapMemory2 next,VkDevice d, const VkMemoryUnmapInfo *i) {
+    auto r=next(d,i);
+    if (r==VK_SUCCESS) forget(d,i->memory);
+    return r;
 }
 void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) {
     forget(d, m);
@@ -678,13 +679,14 @@ void VKAPI_CALL onCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer b, VkDeviceSi
     }
     api.CmdBindIndexBuffer(cmd, b, off, type);
 }
-void VKAPI_CALL onCmdBindIndexBuffer2(VkCommandBuffer cmd, VkBuffer b, VkDeviceSize off, VkDeviceSize size, VkIndexType type) {
+void onCmdBindIndexBuffer2(PFN_vkCmdBindIndexBuffer2 next,VkCommandBuffer cmd, VkBuffer b, VkDeviceSize off, VkDeviceSize size, VkIndexType type) {
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto &s=rt->commands[cmd];
         s.ib={b,off}; s.type=type; s.indexSize=size;
+        s.bindIndex2=next;
     }
-    api.CmdBindIndexBuffer2(cmd, b, off, size, type);
+    next(cmd, b, off, size, type);
 }
 void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, const VkBuffer *b, const VkDeviceSize *o) {
     if (track_meshes.load()) {
@@ -696,7 +698,7 @@ void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, co
     }
     api.CmdBindVertexBuffers(cmd, first, n, b, o);
 }
-void VKAPI_CALL onCmdBindVertexBuffers2(VkCommandBuffer cmd, u32 first, u32 n, const VkBuffer *b,
+void onCmdBindVertexBuffers2(PFN_vkCmdBindVertexBuffers2 next,VkCommandBuffer cmd, u32 first, u32 n, const VkBuffer *b,
         const VkDeviceSize *off, const VkDeviceSize *sizes, const VkDeviceSize *strides) {
     if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
@@ -707,9 +709,10 @@ void VKAPI_CALL onCmdBindVertexBuffers2(VkCommandBuffer cmd, u32 first, u32 n, c
             if (sizes) s.sizes[first+i]=sizes[i];
             if (strides) {s.strides[first+i]=strides[i];s.dynamicStride[first+i]=true;}
         }
+        s.bindVertices2=next;
         s.dynamicBindings=std::any_of(s.sized.begin(),s.sized.end(),[](bool v){return v;});
     }
-    api.CmdBindVertexBuffers2(cmd, first, n, b, off, sizes, strides);
+    next(cmd, first, n, b, off, sizes, strides);
 }
 
 u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char> bytes) {
@@ -777,12 +780,12 @@ void end_frame() {
     Timing::Measure timer{rt->uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
 }
-void VKAPI_CALL onLatency(VkDevice device,VkSwapchainKHR swapchain,const VkSetLatencyMarkerInfoNV *info) {
+void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapchainKHR swapchain,const VkSetLatencyMarkerInfoNV *info) {
+    next(device,swapchain,info);
     if (device==active.load() && info && info->marker==VK_LATENCY_MARKER_PRESENT_START_NV) {
         std::unique_lock lock(rt->guard);
         if (rt->clock.marker(info->presentID,GetTickCount64())) end_frame();
     }
-    rt->marker.load()(device,swapchain,info);
 }
 template<class Submit> void note_submission(u32 n,const Submit *submits) {
     if (!active.load()) return;
@@ -808,9 +811,9 @@ VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,Vk
     note_submission(n,submits);
     return api.QueueSubmit(q,n,submits,fence);
 }
-VkResult VKAPI_CALL onQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
+VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
     note_submission(n,submits);
-    return api.QueueSubmit2(q,n,submits,fence);
+    return next(q,n,submits,fence);
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->presents;
@@ -839,19 +842,49 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
 }
 
 namespace {
+// Promoted commands can have distinct core and extension entry points.
+// Keep the original function for each name and lookup route: forwarding
+// through the core export can fail on a device using only the extension.
+template<class Fn,auto handler,bool deviceLookup,bool extension> struct Route;
+template<typename R,typename... Args,auto handler,bool deviceLookup,bool extension>
+struct Route<R (VKAPI_PTR *)(Args...),handler,deviceLookup,extension> {
+    using Fn=R (VKAPI_PTR *)(Args...);
+    static inline std::atomic<Fn> next{};
+    static R VKAPI_CALL call(Args... args) {return handler(next.load(),args...);}
+    static PFN_vkVoidFunction bind(PFN_vkVoidFunction real) {
+        next.store(reinterpret_cast<Fn>(real));
+        return reinterpret_cast<PFN_vkVoidFunction>(call);
+    }
+};
+
+template<bool deviceLookup>
 PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     if (!real) return nullptr;
+#define ROUTE(fn,suffix,alias) if (!std::strcmp(name,"vk" #fn suffix)) return Route<PFN_vk##fn,on##fn,deviceLookup,alias>::bind(real);
+#define PROMOTED(fn,suffix) ROUTE(fn,"",false) ROUTE(fn,#suffix,true)
+    PROMOTED(BindBufferMemory2,KHR)
+    PROMOTED(MapMemory2,KHR)
+    PROMOTED(UnmapMemory2,KHR)
+    PROMOTED(CreateDescriptorUpdateTemplate,KHR)
+    PROMOTED(UpdateDescriptorSetWithTemplate,KHR)
+    PROMOTED(DestroyDescriptorUpdateTemplate,KHR)
+    PROMOTED(CmdBindDescriptorSets2,KHR)
+    PROMOTED(CmdBindIndexBuffer2,KHR)
+    PROMOTED(CmdBindVertexBuffers2,EXT)
+    PROMOTED(CmdCopyBufferToImage2,KHR)
+    PROMOTED(CmdCopyBuffer2,KHR)
+    PROMOTED(QueueSubmit2,KHR)
+    ROUTE(SetLatencyMarkerNV,"",false)
+#undef PROMOTED
+#undef ROUTE
 #define ENTRY(fn) if (api.fn && !std::strcmp(name, "vk" #fn)) return reinterpret_cast<PFN_vkVoidFunction>(&on##fn);
     ENTRY(CreateDevice)
     ENTRY(DestroyDevice)
     ENTRY(CreateBuffer)
     ENTRY(DestroyBuffer)
     ENTRY(BindBufferMemory)
-    ENTRY(BindBufferMemory2)
     ENTRY(MapMemory)
-    ENTRY(MapMemory2)
     ENTRY(UnmapMemory)
-    ENTRY(UnmapMemory2)
     ENTRY(FreeMemory)
     ENTRY(BeginCommandBuffer)
     ENTRY(AllocateCommandBuffers)
@@ -877,19 +910,13 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(CmdBindDescriptorSets)
     ENTRY(ResetDescriptorPool)
     ENTRY(DestroyDescriptorPool)
-    ENTRY(CreateDescriptorUpdateTemplate)
-    ENTRY(UpdateDescriptorSetWithTemplate)
-    ENTRY(DestroyDescriptorUpdateTemplate)
     ENTRY(DestroyPipeline)
     ENTRY(CmdBindPipeline)
     ENTRY(CmdBindIndexBuffer)
-    ENTRY(CmdBindIndexBuffer2)
     ENTRY(CmdBindVertexBuffers)
-    ENTRY(CmdBindVertexBuffers2)
     ENTRY(CmdDrawIndexed)
     ENTRY(QueuePresentKHR)
     ENTRY(QueueSubmit)
-    ENTRY(QueueSubmit2)
     ENTRY(CreateSwapchainKHR)
     ENTRY(DestroySwapchainKHR)
     ENTRY(GetDeviceQueue)
@@ -900,16 +927,12 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
 
 PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice d, const char *name) {
     auto real = api.device(d, name);
-    if (real && d==active.load() && !std::strcmp(name,"vkSetLatencyMarkerNV")) {
-        rt->marker.store(reinterpret_cast<PFN_vkSetLatencyMarkerNV>(real));
-        return reinterpret_cast<PFN_vkVoidFunction>(onLatency);
-    }
-    return d && d == active.load() ? intercept(name, real) : real;
+    return d && d == active.load() ? intercept<true>(name, real) : real;
 }
 PFN_vkVoidFunction VKAPI_CALL instance_proc(VkInstance i, const char *name) {
     auto real = api.instance(i, name);
     if (real && !std::strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(device_proc);
-    return intercept(name, real);
+    return intercept<false>(name, real);
 }
 }
 
