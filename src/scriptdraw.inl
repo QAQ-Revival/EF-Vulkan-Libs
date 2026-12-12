@@ -39,19 +39,31 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
 }
 
 #include "sets.inl"
-Bound geometry(VkCommandBuffer cmd,const ef::View &v) {
+static std::shared_ptr<Upload> mesh_upload(const ef::Data &source) {
+    auto buffer=std::shared_ptr<Upload>(new Upload{},[](Upload *p){release(*p);delete p;});
+    if (!source.bytes || !upload(*source.bytes,*buffer)) return {};
+    return buffer;
+}
+Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=nullptr) {
     if (!v.data) return {};
+    std::shared_ptr<Upload> gpu;
+    auto &cache=rt->meshes;
     if (!v.data->file.empty() && !v.data->revision) {
-        auto [entry,inserted]=rt->uploads.try_emplace(v.data->file);
-        if (inserted) {
-            entry->second=std::shared_ptr<Upload>(new Upload{},[](Upload *p){release(*p);delete p;});
-            if (!upload(v.data->file,*entry->second)) return {};
-        }
-        if (entry->second->bytes<=v.offset) return {};
-        rt->recordings[cmd].pins.push_back(entry->second);
-        return {entry->second->buffer,v.offset};
+        auto &file=rt->uploads[v.data->file];
+        if (!file && v.data->load()) file=mesh_upload(*v.data);
+        if (!file) return {};
+        gpu=file;
+    } else gpu=cache.find(v,rt->frame,mesh_upload);
+    if (!gpu) {
+        const auto before=rt->streamBytes;
+        auto result=snapshot(cmd,v);
+        cache.streamed+=rt->streamBytes-before;
+        return result;
     }
-    return snapshot(cmd,v);
+    if (gpu->bytes<=v.offset) return {};
+    if (cached) *cached=gpu.get();
+    rt->recordings[cmd].pins.push_back(gpu);
+    return {gpu->buffer,v.offset};
 }
 
 bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
@@ -67,13 +79,22 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         if (width!=2 && width!=4) return false;
         auto data=slots.ib.read();
         if ((uint64_t(draw.draw.first)+draw.draw.count)*width>data.size()) return false;
-        draw.ib=geometry(cmd,slots.ib);
+        Upload *cached{};
+        draw.ib=geometry(cmd,slots.ib,&cached);
         if (!draw.ib.buffer || draw.ib.offset%width!=0) return false;
         draw.type=width==2?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
         u32 largest=0,smallest=UINT32_MAX;
-        for (size_t i=draw.draw.first;i<uint64_t(draw.draw.first)+draw.draw.count;++i) {
-            const auto idx=index_at(data.data(),i,width);
-            largest=std::max(largest,idx);smallest=std::min(smallest,idx);
+        const auto key=std::make_tuple(slots.ib.offset+size_t(draw.draw.first)*width,draw.draw.count,width);
+        if (cached && cached->bounds.contains(key)) {
+            std::tie(smallest,largest)=cached->bounds.at(key);
+            ++rt->meshes.indexHits;
+        } else {
+            for (size_t i=draw.draw.first;i<uint64_t(draw.draw.first)+draw.draw.count;++i) {
+                const auto idx=index_at(data.data(),i,width);
+                largest=std::max(largest,idx);smallest=std::min(smallest,idx);
+            }
+            if (cached && cached->bounds.size()<1024) cached->bounds.emplace(key,std::pair{smallest,largest});
+            ++rt->meshes.indexChecks;
         }
         if (int64_t(smallest)+draw.draw.base<0) return false;
         draw.maxVertex=int64_t(largest)+draw.draw.base;

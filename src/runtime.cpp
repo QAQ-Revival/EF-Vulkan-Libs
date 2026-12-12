@@ -10,6 +10,7 @@
 #include "images.h"
 #include "activity.h"
 #include "frame_clock.h"
+#include "mesh_cache.h"
 #include "patch.h"
 #include <array>
 #include <atomic>
@@ -100,6 +101,7 @@ struct Upload {
     VkBuffer buffer{};
     VkDeviceMemory memory{};
     size_t bytes{};
+    std::map<std::tuple<size_t,u32,u32>,std::pair<u32,u32>> bounds;
 };
 
 struct Runtime {
@@ -110,6 +112,7 @@ struct Runtime {
     ef::Activity activity;
     ef::Kernels kernels;
     std::map<fs::path, std::shared_ptr<Upload>> uploads;
+    ef::MeshCache<Upload> meshes;
     std::unordered_map<VkBuffer, Region> buffers;
     std::unordered_map<VkDeviceMemory, Mapping> mapped;
     std::unordered_map<VkCommandBuffer, State> commands;
@@ -269,6 +272,11 @@ void log_frame() {
     rt->log<<rt->scripts.diagnostics(5);
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
+    auto &mesh=rt->meshes;
+    rt->log<<"mesh hits="<<std::exchange(mesh.hits,0ull)<<" residentKB="<<mesh.bytes/1024
+           <<" residentUploadKB/frame="<<std::exchange(mesh.uploaded,0ull)*perFrame/1024
+           <<" streamedKB/frame="<<std::exchange(mesh.streamed,0ull)*perFrame/1024
+           <<" indexHits="<<std::exchange(mesh.indexHits,0ull)<<" scans="<<std::exchange(mesh.indexChecks,0ull)<<std::endl;
     const auto coreNs=rt->scripts.stats().coreNs;
     const auto previous=std::exchange(rt->lastCoreNs,coreNs);
     rt->log<<"compute CPU ms/frame submit="<<compute.submitNs*perFrame/1e6
@@ -304,12 +312,10 @@ void release(Upload &u) {
     u = {};
 }
 
-bool upload(const fs::path &file, Upload &out) {
-    std::ifstream stream(file, std::ios::binary | std::ios::ate);
-    const std::streamoff length = stream.tellg();
-    if (length <= 0 || length > 256ll * 1024 * 1024) return false;
+bool upload(std::span<const unsigned char> source, Upload &out) {
+    if (source.empty() || source.size()>256ull*1024*1024) return false;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.size = static_cast<size_t>(length);
+    info.size=source.size();
     info.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VkDevice d = rt->device;
@@ -327,10 +333,8 @@ bool upload(const fs::path &file, Upload &out) {
         if (api.BindBufferMemory(d, out.buffer, out.memory, 0) != VK_SUCCESS) break;
         void *dst{};
         if (api.MapMemory(d, out.memory, 0, info.size, 0, &dst) != VK_SUCCESS) break;
-        stream.seekg(0);
-        stream.read(static_cast<char *>(dst), length);
+        memcpy(dst,source.data(),source.size());
         api.UnmapMemory(d, out.memory);
-        if (!stream) break;
         out.bytes = info.size;
         return true;
     }
@@ -423,6 +427,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
         rt->kernels.stop();
         rt->uploads.clear();
+        rt->meshes={};
         rt->buffers.clear();
         rt->mapped.clear();
         rt->commands.clear();
@@ -747,6 +752,7 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
 #include "present.inl"
 void end_frame() {
     ++rt->frame;
+    rt->meshes.expire(rt->frame);
     Timing::Measure timer{rt->uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
 }

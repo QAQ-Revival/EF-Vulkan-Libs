@@ -1,6 +1,7 @@
 #include "script.h"
 #include "small_kernels.h"
 #include "frame_clock.h"
+#include "mesh_cache.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -40,6 +41,21 @@ int main() {
     CHECK(padded.size()==24 && word<unsigned>(padded,2)==0 && word<unsigned>(padded,3)==42);
     CHECK(uv.repack(12).data==padded.data && *padded.repack(8).data->bytes==*uv.data->bytes);
     CHECK(uv.repack(20).size()==40);
+    struct Mesh {size_t bytes;unsigned first;};
+    ef::MeshCache<Mesh> meshes;
+    auto upload=[](const ef::Data &d){return std::make_shared<Mesh>(d.bytes->size(),d.bytes->front());};
+    auto live=allocate(65536);
+    auto first=live.record();
+    CHECK(!meshes.find(first,1,upload) && !meshes.find(first,1,upload));
+    auto held=meshes.find(first,2,upload);
+    CHECK(held && meshes.find(first,3,upload)==held && meshes.hits==1);
+    live.write()[0]=8;
+    first={};
+    meshes.expire(4);
+    CHECK(!meshes.bytes && held->first==0 && !meshes.find(live.record(),4,upload));
+    CHECK(meshes.find(live.record(),5,upload)->first==8);
+    meshes.expire(125);
+    CHECK(!meshes.bytes && meshes.items.empty());
     auto saved=uv.record(), copy=uv.copy();
     CHECK(saved.data==uv.record().data && saved.read().data()==uv.read().data());
     uv.write()[8]=17;

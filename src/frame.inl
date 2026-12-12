@@ -125,6 +125,7 @@ static void present_scripts() {
         rt->activity.configure(rt->scripts);
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
+        rt->meshes={};
         rt->log<<"F10 reloaded "<<rt->scripts.stats().files<<" scripts"<<std::endl;
     }
     rt->reloadKey=reload;
