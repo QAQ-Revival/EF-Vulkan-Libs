@@ -4,6 +4,7 @@ struct BatchDraw {
     std::array<Bound,16> vb{};
     std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
+    VkDescriptorSet extra{};
     ef::Draw draw{};
     u32 instances{},start{};
     struct Set { u32 slot; VkDescriptorSet original, replacement; std::vector<u32> offsets; };
@@ -96,6 +97,8 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         }
     } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
                draw.draw.base!=in.base) return false;
+    if (packet.params && (draw.pipeline?layout.wideFx:layout.fx))
+        prepare_fx(cmd,layout,packet,draw);
     return prepare_sets(cmd,s,layout,slots,draw);
 }
 
@@ -103,6 +106,8 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
     for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
+    if (draw.extra) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+        layout.layout->extended,layout.layout->extras,1,&draw.extra,0,nullptr);
     for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
         if (draw.stride[i]) api.CmdBindVertexBuffers2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
         else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);

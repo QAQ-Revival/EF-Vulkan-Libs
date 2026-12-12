@@ -1,4 +1,5 @@
 #include "shader.h"
+#include "patch.h"
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -26,7 +27,28 @@ int wmain(int argc,wchar_t **argv) {
     std::set<unsigned> slots;
     for (auto &b:info.bindings) slots.insert(b.binding);
     if(slots!=std::set<unsigned>{0,15,32,192}) {test(shader);return 1;}
-    if (argc==2) for(const auto &f:std::filesystem::directory_iterator(argv[1])) {
+    auto fragment=ef::compile_hlsl(R"(
+        void main(float2 uv:TEXCOORD0, out float4 c:SV_Target0, out float4 d:SV_Target1) {
+            c=float4(uv,1,1);d=float4(0,0,0,uv.x);
+        })",VK_SHADER_STAGE_FRAGMENT_BIT,error);
+    if (fragment.empty()) return 2;
+    ef::ShaderRule extra{};
+    extra.temporaries="flag";
+    extra.pattern=R"(dcl_output o1\.xyzw\ndcl_temps 1\n\z)";
+    extra.steps.push_back({R"(^%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input$)",""});
+    extra.steps.push_back({"^@zz_globals$",R"(${flag} = OpConstant %zz_int 1\n@zz_globals)"});
+    auto layout=ef::reflect(fragment);
+    auto patched=ef::patch_fragment(fragment,layout,2,{extra},error);
+    if(patched.words.empty()){std::cerr<<"Patch outputs="<<layout.outputs<<" "<<error<<"\n";return 3;}
+    if(argc>2) {
+        ef::Scripts mods;
+        mods.load(argv[2]);
+        error.clear();
+        auto result=ef::patch_fragment(fragment,layout,2,mods.shader_rules(),error);
+        std::cout<<"Actual Vulkan patch groups "<<mods.shader_rules().size()<<" matched "<<result.matched<<" "<<error.substr(0,300)<<"\n";
+        if(!result.matched) return 4;
+    }
+    if (argc>=2) for(const auto &f:std::filesystem::directory_iterator(argv[1])) {
         if (f.path().extension()!=L".hlsl" || f.path().stem()==L"TextPrinter") continue;
         std::ifstream src(f.path());
         std::cout<<f.path().filename().string()<<' ';

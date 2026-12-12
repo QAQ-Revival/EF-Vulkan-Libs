@@ -8,6 +8,7 @@
 #include "rules.h"
 #include "shader.h"
 #include "images.h"
+#include "patch.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -85,6 +86,7 @@ struct Layout {
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
     VkPipeline wide{};
+    VkPipeline fx{},wideFx{};
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};
     bool dynamicStride{};
@@ -113,6 +115,10 @@ struct Runtime {
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, Layout> pipelines;
     DescriptorState desc;
+    VkDescriptorSetLayout fxLayout{};
+    u32 maxSets{};
+    ef::View transparent,opaque;
+    u32 patched{},patchFailed{};
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;
     std::unordered_map<VkQueue,u32> queues;
     std::vector<VkQueueFamilyProperties> families;
@@ -254,7 +260,8 @@ void log_frame() {
     std::vector<std::pair<uint64_t,std::string>> costs;
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
     std::sort(costs.rbegin(),costs.rend());
-    rt->log<<"snapshot hits="<<std::exchange(rt->cacheHits,0ull)<<"; GPU dispatch time per frame:";
+    rt->log<<"snapshot hits="<<std::exchange(rt->cacheHits,0ull)<<" patched="<<rt->patched
+           <<" patch failures="<<rt->patchFailed<<"; GPU dispatch time per frame:";
     for (size_t i=0;i<std::min<size_t>(costs.size(),6);++i) {
         auto &[ns,name]=costs[i];
         rt->log<<" "<<name<<" "<<double(ns)/1e6/std::max(1u,frames)<<"ms/"<<rt->costs[name].calls;
@@ -333,6 +340,20 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
+    rt->maxSets=p.limits.maxBoundDescriptorSets;
+    VkDescriptorSetLayoutBinding extras[]={
+        {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}
+    };
+    VkDescriptorSetLayoutCreateInfo fx{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    fx.bindingCount=3;fx.pBindings=extras;
+    if (api.CreateDescriptorSetLayout(*device,&fx,nullptr,&rt->fxLayout)!=VK_SUCCESS) rt->fxLayout=nullptr;
+    rt->transparent.data=std::make_shared<ef::Data>();
+    rt->transparent.data->image=true;
+    rt->transparent.data->width=rt->transparent.data->height=1;
+    rt->opaque.data=std::make_shared<ef::Data>(*rt->transparent.data);
+    rt->opaque.data->opaqueBlank=true;
     api.GetPhysicalDeviceMemoryProperties(gpu, &rt->memory);
     u32 familyCount=0;
     api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,nullptr);
@@ -380,10 +401,16 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->mapped.clear();
         rt->commands.clear();
         rt->pools.clear();
-        for(auto &[_,p]:rt->pipelines) if (p.wide) api.DestroyPipeline(d,p.wide,nullptr);
+        for(auto &[_,p]:rt->pipelines)
+            for (auto extra:{p.wide,p.fx,p.wideFx}) if (extra) api.DestroyPipeline(d,extra,nullptr);
+        for(auto &[_,shader]:rt->desc.fragments)
+            for (auto &[_,module]:shader.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
         rt->pipelines.clear();
         rt->layouts.clear();
         rt->desc={};
+        rt->transparent={};rt->opaque={};
+        if (rt->fxLayout) api.DestroyDescriptorSetLayout(d,rt->fxLayout,nullptr);
+        rt->fxLayout=nullptr;
         rt->device = nullptr;
     }
     api.DestroyDevice(d, a);
@@ -498,6 +525,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.perVertex[b.binding]=true;
             layout.stride[b.binding]=b.stride;
         }
+        make_fx_pipeline(info[i],cache,layout,layout.fx);
         // Build the wider bone-index variant while the game still owns the
         // shader modules, render pass and the full pipeline create chain.
         if (layout.fixed && layout.perVertex[2] && input.vertexAttributeDescriptionCount) {
@@ -516,6 +544,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
                 auto variant=info[i];
                 variant.pVertexInputState=&vertex;
                 api.CreateGraphicsPipelines(d,cache,1,&variant,nullptr,&layout.wide);
+                if (layout.wide) make_fx_pipeline(variant,cache,layout,layout.wideFx);
             }
         }
         rt->pipelines[out[i]] = std::move(layout);
@@ -527,7 +556,8 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
         std::unique_lock lock(rt->guard);
         auto it=rt->pipelines.find(p);
         if (it!=rt->pipelines.end()) {
-            if (it->second.wide) api.DestroyPipeline(d,it->second.wide,nullptr);
+            for (auto extra:{it->second.wide,it->second.fx,it->second.wideFx})
+                if (extra) api.DestroyPipeline(d,extra,nullptr);
             rt->pipelines.erase(it);
         }
     }

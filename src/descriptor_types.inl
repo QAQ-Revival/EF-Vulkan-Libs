@@ -20,6 +20,11 @@ struct UseSet {
     std::vector<u32> offsets;
 };
 struct DescriptorState {
+    struct Fragment {
+        std::vector<u32> original;
+        std::map<u32,VkShaderModule> variants;
+    };
+    std::unordered_map<VkShaderModule,Fragment> fragments;
     struct ImageInfo {
         u32 width,height,mips,format,hash{};
     };
@@ -33,5 +38,10 @@ struct DescriptorState {
 struct PipelineLayout {
     VkDevice d{};
     VkPipelineLayout layout{};
-    ~PipelineLayout() { if (layout) api.DestroyPipelineLayout(d,layout,nullptr); }
+    VkPipelineLayout extended{};
+    u32 extras{};
+    ~PipelineLayout() {
+        if (extended) api.DestroyPipelineLayout(d,extended,nullptr);
+        if (layout) api.DestroyPipelineLayout(d,layout,nullptr);
+    }
 };

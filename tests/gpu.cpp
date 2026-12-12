@@ -26,7 +26,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 0};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 0};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -62,6 +62,40 @@ int main() {
         [numthreads(1,1,1)]
         void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x;}
     )";
+    std::ofstream("gpu-case/Mods/fx.vkini") << std::hex << std::setfill('0')
+        << "[TextureOverrideFX]\nhash="<<std::setw(8)<<ef::crc32c(indices+27,6)
+        << "\nmatch_index_count=3\nmatch_first_index=27\nhandling=skip\nx172=1\nps-t60=ResourceMask\ndrawindexed=3,27,0\n"
+        << R"([ResourceMask]
+type=RWTexture2D
+format=R8G8B8A8_UNORM
+width=1
+height=1
+[ShaderRegexFX]
+shader_model = ps_5_0
+temps = zero row addr param flag yes end kill
+[ShaderRegexFX.Pattern]
+dcl_output o1\.xyzw\ndcl_temps 1\n\z
+[ShaderRegexFX.SpirvPatternA]
+^@zz_globals$
+[ShaderRegexFX.SpirvPatternA.Replace]
+${zero} = OpConstant %zz_int 0\n
+${row} = OpConstant %zz_int 172\n
+%efzero = OpConstant %zz_float 0\n
+@zz_globals
+[ShaderRegexFX.SpirvPatternB]
+^@zz_entry$
+[ShaderRegexFX.SpirvPatternB.Replace]
+${addr} = OpAccessChain %zz_ptr_Uniform_v4float %IniParams ${zero} ${row}\n
+${param} = OpLoad %zz_v4float ${addr}\n
+${flag} = OpCompositeExtract %zz_float ${param} 0\n
+${yes} = OpFOrdGreaterThan %zz_bool ${flag} %efzero\n
+OpSelectionMerge ${end} None\n
+OpBranchConditional ${yes} ${kill} ${end}\n
+${kill} = OpLabel\n
+OpKill\n
+${end} = OpLabel\n
+@zz_entry
+)";
     CHECK(start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -180,13 +214,40 @@ int main() {
     write.dstBinding=6;write.descriptorType=ub[1].descriptorType;write.pImageInfo=&image;
     UpdateDescriptorSets(d,1,&write,0,nullptr);
 
+    VkImage targets[2]{};
+    VkDeviceMemory storage[2]{};
+    VkImageView views[2]{};
+    VkAttachmentDescription attachments[2]{};
+    VkAttachmentReference refs[2]{};
+    imageInfo.extent={32,32,1};
+    imageInfo.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    for (u32 i=0;i<2;++i) {
+        VK(vkCreateImage(d,&imageInfo,nullptr,&targets[i]));
+        vkGetImageMemoryRequirements(d,targets[i],&requirements);
+        ma.allocationSize=requirements.size;
+        for(ma.memoryTypeIndex=0;ma.memoryTypeIndex<mem.memoryTypeCount;++ma.memoryTypeIndex)
+            if(requirements.memoryTypeBits&(1u<<ma.memoryTypeIndex)) break;
+        VK(vkAllocateMemory(d,&ma,nullptr,&storage[i]));
+        VK(vkBindImageMemory(d,targets[i],storage[i],0));
+        viewInfo.image=targets[i];
+        VK(vkCreateImageView(d,&viewInfo,nullptr,&views[i]));
+        refs[i]={i,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        attachments[i].format=imageInfo.format;
+        attachments[i].samples=VK_SAMPLE_COUNT_1_BIT;
+        attachments[i].loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachments[i].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[i].finalLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
     VkSubpassDescription subpass{};
+    subpass.colorAttachmentCount=2;subpass.pColorAttachments=refs;
     VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     ri.subpassCount=1; ri.pSubpasses=&subpass;
+    ri.attachmentCount=2; ri.pAttachments=attachments;
     VkRenderPass pass;
     VK(vkCreateRenderPass(d,&ri,nullptr,&pass));
     VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fi.renderPass=pass; fi.width=32; fi.height=32; fi.layers=1;
+    fi.attachmentCount=2;fi.pAttachments=views;
     VkFramebuffer fb;
     VK(vkCreateFramebuffer(d,&fi,nullptr,&fb));
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -198,10 +259,10 @@ int main() {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,shader(d,"triangle.frag.spv"),"main"}
     };
     CHECK(stages[0].module && stages[1].module);
-    VkVertexInputBindingDescription vb{0,8,VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputBindingDescription vb[]={{0,8,VK_VERTEX_INPUT_RATE_VERTEX},{2,8,VK_VERTEX_INPUT_RATE_VERTEX}};
     VkVertexInputAttributeDescription attr{0,0,VK_FORMAT_R32G32_SFLOAT,0};
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vi.vertexBindingDescriptionCount=1; vi.pVertexBindingDescriptions=&vb;
+    vi.vertexBindingDescriptionCount=2; vi.pVertexBindingDescriptions=vb;
     vi.vertexAttributeDescriptionCount=1; vi.pVertexAttributeDescriptions=&attr;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -214,6 +275,9 @@ int main() {
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState blend[2]{};
+    blend[0].colorWriteMask=blend[1].colorWriteMask=15;
+    cb.attachmentCount=2;cb.pAttachments=blend;
     VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     pi.stageCount=2; pi.pStages=stages; pi.pVertexInputState=&vi; pi.pInputAssemblyState=&ia;
     pi.pViewportState=&vs; pi.pRasterizationState=&rs; pi.pMultisampleState=&ms;
@@ -221,12 +285,12 @@ int main() {
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=9;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=11;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,9);
+    vkCmdResetQueryPool(cmd,qp,0,11);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
     barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
@@ -244,8 +308,9 @@ int main() {
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,1,&dynamic);
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
+    CmdBindVertexBuffers(cmd,2,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<9;++i) {
+    for (u32 i=0;i<11;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -256,12 +321,12 @@ int main() {
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    u32 samples[9]{};
-    VK(vkGetQueryPoolResults(d,qp,0,9,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore:";
+    u32 samples[11]{};
+    VK(vkGetQueryPoolResults(d,qp,0,11,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
-    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6] && !samples[7] && samples[8]);
+    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
@@ -270,6 +335,11 @@ int main() {
     DestroyDescriptorSetLayout(d,sl,nullptr);
     for(auto &s:stages) DestroyShaderModule(d,s.module,nullptr);
     vkDestroyFramebuffer(d,fb,nullptr);
+    for (u32 i=0;i<2;++i) {
+        vkDestroyImageView(d,views[i],nullptr);
+        vkDestroyImage(d,targets[i],nullptr);
+        vkFreeMemory(d,storage[i],nullptr);
+    }
     vkDestroyRenderPass(d,pass,nullptr);
     vkDestroyImageView(d,originalView,nullptr);
     vkDestroyImage(d,original,nullptr);

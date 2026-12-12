@@ -126,6 +126,47 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
     api.UpdateDescriptorSets(rt->device,u32(writes.size()),writes.data(),u32(copies.size()),copies.data());
     return true;
 }
+static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet &packet,BatchDraw &draw) {
+    auto d=rt->device;
+    auto &recording=rt->recordings[cmd];
+    auto &bank=recording.setPools[rt->fxLayout];
+    if (!bank.remaining) {
+        VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,32},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,64}};
+        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        info.maxSets=32;info.poolSizeCount=2;info.pPoolSizes=sizes;
+        if (api.CreateDescriptorPool(d,&info,nullptr,&bank.pool)!=VK_SUCCESS) return;
+        recording.descriptors.push_back(bank.pool);
+        bank.remaining=32;
+    }
+    VkDescriptorImageInfo images[2]{};
+    for(u32 i=0;i<2;++i) {
+        auto &v=packet.slots.ps[60+i];
+        // A missing glow map contributes nothing. A missing cutout mask
+        // must leave all pixels intact, including when only glow is bound.
+        auto texture=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
+        if (!texture) return;
+        recording.pins.push_back(texture);
+        images[i]={nullptr,texture->view,VK_IMAGE_LAYOUT_GENERAL};
+    }
+    auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(packet.params->data()),sizeof(*packet.params)});
+    if (!data.buffer) return;
+    VkDescriptorBufferInfo buffer{data.buffer,data.offset,sizeof(*packet.params)};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool=bank.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&rt->fxLayout;
+    if (api.AllocateDescriptorSets(d,&ai,&draw.extra)!=VK_SUCCESS) return;
+    --bank.remaining;
+    VkWriteDescriptorSet writes[3]{};
+    for(u32 i=0;i<3;++i) {
+        auto &w=writes[i];
+        w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet=draw.extra;w.dstBinding=i;w.descriptorCount=1;
+        w.descriptorType=i?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        if(i) w.pImageInfo=&images[i-1];else w.pBufferInfo=&buffer;
+    }
+    api.UpdateDescriptorSets(d,3,writes,0,nullptr);
+    draw.pipeline=draw.pipeline?layout.wideFx:layout.fx;
+}
+
 static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout,const ef::Slots &slots,BatchDraw &draw) {
     SetChanges changes;
     change_buffers(layout.vs.cb,slots.vsCB,changes);

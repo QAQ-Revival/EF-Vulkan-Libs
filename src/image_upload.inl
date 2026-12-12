@@ -109,6 +109,7 @@
             CmdCopyImage(cmd,old->image,VK_IMAGE_LAYOUT_GENERAL,t->image,barrier.newLayout,1,&copy);
         } else {
             VkClearColorValue zero{};
+            if (data->opaqueBlank) zero.float32[3]=1;
             CmdClearColorImage(cmd,t->image,barrier.newLayout,&zero,1,&vi.subresourceRange);
         }
         barrier.oldLayout=barrier.newLayout;

@@ -29,6 +29,7 @@ function build({ output = path.join(__dirname, 'out'), work = path.join(__dirnam
   pack('d3d11.dll', path.join(work, 'Release/d3d11.dll'));
   pack('LICENSE', path.join(__dirname, 'LICENSE'));
   pack('licenses/MinHook.txt', path.join(__dirname, 'vendor/minhook/LICENSE.txt'));
+  pack('licenses/PCRE2.md', path.join(__dirname, 'vendor/pcre2/LICENCE.md'));
   pack('licenses/SPIRV-Reflect.txt', path.join(__dirname, 'vendor/spirv-reflect/LICENSE'));
   pack('licenses/glslang.txt', path.join(__dirname, 'vendor/glslang/LICENSE.txt'));
   pack('licenses/SPIRV-Tools.txt', path.join(__dirname, 'vendor/SPIRV-Tools/LICENSE'));

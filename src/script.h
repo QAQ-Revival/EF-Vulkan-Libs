@@ -24,7 +24,7 @@ struct Data {
     std::function<float()> filterLookup;
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
-    bool image{};
+    bool image{},opaqueBlank{};
     bool load();
 };
 struct View {
@@ -67,6 +67,7 @@ struct Packet {
     Slots slots;
     Draw draw;
     u32 instances{}, start{};
+    std::shared_ptr<std::array<float,1024>> params;
 };
 struct Output {
     std::vector<Packet> draws;
@@ -76,6 +77,11 @@ struct Output {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     uint64_t instructions{}, dispatches{}, matches{}, errors{};
+};
+struct ShaderRule {
+    struct Step { std::string search,replace; };
+    std::string name,pattern,temporaries,declarations;
+    std::vector<Step> steps;
 };
 struct Frame {
     float time{}, cursorX{}, cursorY{};
@@ -101,6 +107,7 @@ public:
     void set_dispatch(Dispatch run);
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
+    const std::vector<ShaderRule> &shader_rules() const;
     void persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first) const;
     float filter(u32 hash, u32 count, u32 first, u32 format=0) const;

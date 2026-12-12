@@ -4,13 +4,23 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
         try {
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             std::unique_lock lock(rt->guard);
+            if ((reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty() && rt->fxLayout)
+                rt->desc.fragments[*out].original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
             rt->desc.shaders[*out]=std::move(reflected);
         } catch (...) { ++rt->unavailable; }
     }
     return result;
 }
 void VKAPI_CALL onDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks *a) {
-    if (d==active.load()) {std::unique_lock lock(rt->guard);rt->desc.shaders.erase(m);}
+    if (d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        auto it=rt->desc.fragments.find(m);
+        if (it!=rt->desc.fragments.end()) {
+            for (auto &[_,module]:it->second.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
+            rt->desc.fragments.erase(it);
+        }
+        rt->desc.shaders.erase(m);
+    }
     api.DestroyShaderModule(d,m,a);
 }
 VkResult VKAPI_CALL onCreatePipelineLayout(VkDevice d,const VkPipelineLayoutCreateInfo *ci,const VkAllocationCallbacks *a,VkPipelineLayout *out) {
@@ -19,6 +29,14 @@ VkResult VKAPI_CALL onCreatePipelineLayout(VkDevice d,const VkPipelineLayoutCrea
         auto clone=std::make_shared<PipelineLayout>();
         clone->d=d;
         if (api.CreatePipelineLayout(d,ci,nullptr,&clone->layout)==VK_SUCCESS) {
+            if (rt->fxLayout && !ci->flags && ci->setLayoutCount && ci->setLayoutCount<rt->maxSets) {
+                auto more=*ci;
+                std::vector<VkDescriptorSetLayout> sets(ci->pSetLayouts,ci->pSetLayouts+ci->setLayoutCount);
+                sets.push_back(rt->fxLayout);
+                more.setLayoutCount=u32(sets.size());more.pSetLayouts=sets.data();
+                clone->extras=ci->setLayoutCount;
+                if (api.CreatePipelineLayout(d,&more,nullptr,&clone->extended)!=VK_SUCCESS) clone->extended=nullptr;
+            }
             std::unique_lock lock(rt->guard);
             rt->layouts[*out]=clone;
         }
@@ -201,4 +219,40 @@ static const Descriptor *descriptor(const State &s,const ef::Register &slot,u32 
         if (dynamic(b.descriptorType)) index+=b.descriptorCount;
     }
     return nullptr;
+}
+
+void make_fx_pipeline(const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
+                      const Layout &layout,VkPipeline &out) {
+    if (!layout.layout || !layout.layout->extended || (layout.ps.outputs!=3 && layout.ps.outputs!=31) ||
+        !layout.perVertex[0] || !layout.perVertex[2] || (original.flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) return;
+    for(u32 i=0;i<original.stageCount;++i) {
+        if (original.pStages[i].stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
+        auto entry=rt->desc.fragments.find(original.pStages[i].module);
+        if(entry==rt->desc.fragments.end()) return;
+        auto &fragment=entry->second;
+        auto [it,created]=fragment.variants.try_emplace(layout.layout->extras);
+        if (created) {
+            std::string error;
+            auto patch=ef::patch_fragment(fragment.original,layout.ps,layout.layout->extras,
+                                          rt->scripts.shader_rules(),error);
+            if (patch.words.empty()) {
+                if (!error.empty() && ++rt->patchFailed<=10) rt->log<<"ShaderRegex: "<<error.substr(0,220)<<std::endl;
+                return;
+            }
+            VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            shader.codeSize=patch.words.size()*4;shader.pCode=patch.words.data();
+            if (api.CreateShaderModule(rt->device,&shader,nullptr,&it->second)!=VK_SUCCESS) {
+                it->second=nullptr;return;
+            }
+            ++rt->patched;
+        }
+        if (!it->second) return;
+        auto variant=original;
+        auto stages=std::vector(original.pStages,original.pStages+original.stageCount);
+        stages[i].module=it->second;
+        variant.pStages=stages.data();
+        variant.layout=layout.layout->extended;
+        if (api.CreateGraphicsPipelines(rt->device,cache,1,&variant,nullptr,&out)!=VK_SUCCESS) out=nullptr;
+        return;
+    }
 }

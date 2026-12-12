@@ -194,6 +194,8 @@ struct Scripts::Impl {
     Output *out{};
     Slots slots;
     std::vector<OverlayItem> menu;
+    std::vector<ShaderRule> patches;
+    std::vector<std::pair<float,Id>> materialBefore,materialAfter;
     const List *drawing{};
     std::vector<std::array<View,128>> snapshots;
     Compute cs;
@@ -519,6 +521,44 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
 void Scripts::Impl::load_file(const File &f) {
     ++stats.files;
     space=f.ns;
+    for(const auto &group:f.sections) {
+        if (!group.name.starts_with("shaderregex") || group.name.find('.')!=string::npos) continue;
+        ShaderRule rule;
+        rule.name=group.name;
+        Section actions{group.name};
+        float filter=0;
+        bool fragment=false,material=false;
+        for (const auto &line:group.lines) {
+            auto [k,v]=pair_of(line);
+            if (k=="shader_model") fragment=lower(v).find("ps_")!=string::npos;
+            else if (k=="temps") rule.temporaries=v;
+            else if (k=="filter_index") filter=std::strtof(v.c_str(),nullptr);
+            else if (k=="vk_material_textures") material=true;
+            else actions.lines.push_back(line);
+        }
+        if (!fragment) continue;
+        if (material && filter) {
+            auto before=intern("#before"+space+group.name);
+            auto after=intern("#after"+space+group.name);
+            compile(before,actions,f.dir);compile(after,actions,f.dir,true);
+            materialBefore.emplace_back(filter,before);materialAfter.emplace_back(filter,after);
+        }
+        std::map<string,ShaderRule::Step> sections;
+        for(const auto &sub:f.sections) {
+            if (!sub.name.starts_with(group.name+".")) continue;
+            string content;
+            for(auto &line:sub.lines) content+=line;
+            auto key=sub.name.substr(group.name.size()+1);
+            if (key=="pattern") rule.pattern=std::move(content);
+            else if (key=="insertdeclarations") rule.declarations=std::move(content);
+            else if (key.starts_with("spirvpattern")) {
+                if (key.ends_with(".replace")) sections[key.substr(0,key.size()-8)].replace=std::move(content);
+                else sections[key].search=std::move(content);
+            }
+        }
+        for(auto &[k,step]:sections) if (!step.search.empty()) rule.steps.emplace_back(std::move(step));
+        if (!rule.steps.empty()) patches.emplace_back(std::move(rule));
+    }
     for (auto &s:f.sections) {
         ++stats.sections;
         locals.clear();
@@ -991,6 +1031,8 @@ void Scripts::Impl::emit(const Instruction &cmd) {
     const u32 start=instanced?positive(eval(a[4])):0;
     if (instances && d.count) {
         auto &packet=out->draws.emplace_back(Packet{slots,d,instances,start});
+        if (!patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
+            packet.params=std::make_shared<std::array<float,1024>>(cs.params);
         for (size_t i=0;i<input->materials.size();++i) {
             auto n=input->materials[i];
             if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.ps[n]=slots.ps[70+i];
@@ -1188,6 +1230,7 @@ void Scripts::load(const fs::path &mods) {
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
 void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
 const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
+const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->patches;}
 void Scripts::persist(const fs::path &path) {
     if (!impl->dirty) return;
     auto tmp=path;tmp+=".tmp";
@@ -1240,6 +1283,7 @@ Output Scripts::execute(const Input &draw) {
     m.budget=500000;
     if (draw.number) m.serial=draw.number; else ++m.serial;
     try {
+        for (auto [filter,id]:m.materialBefore) if (draw.pixelFilter==filter) m.run(id);
         for (const auto &t:it->second) {
             if (!t.indexRule || (t.count && t.count!=draw.count) || (t.first>=0 && u32(t.first)!=draw.first) ||
                 (t.base!=INT_MIN && t.base!=draw.base)) continue;
@@ -1249,6 +1293,7 @@ Output Scripts::execute(const Input &draw) {
         }
         for (const auto &t:it->second) if (t.post && t.indexRule && (!t.count || t.count==draw.count) &&
             (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
+        for (auto [filter,id]:m.materialAfter) if (draw.pixelFilter==filter) m.run(id);
     } catch (const Fault &e) {
         m.record_fault(e.what);
         result.draws.clear();
