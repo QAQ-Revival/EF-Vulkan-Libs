@@ -27,6 +27,25 @@ void copy_mapped(void *to,const void *from,size_t n) {
     }
     if (n) std::memcpy(dst,src,n);
 }
+std::array<unsigned char,64> region_sample(const unsigned char *data,size_t length) {
+    std::array<unsigned char,64> result{};
+    if (length<=result.size()) {
+        if (length) copy_mapped(result.data(),data,length);
+        return result;
+    }
+    // Sample the same four 16-byte intervals on every memory type.
+    // Ordinary loads from write-combined mappings can serialize on PCIe.
+    const bool aligned=(uintptr_t(data)&15)==0;
+    for (size_t i=0;i<4;++i) {
+        const auto pos=((length-16)*i/3)&~size_t(15);
+        auto *dst=result.data()+i*16;
+        if (aligned) {
+            const auto v=_mm_stream_load_si128((__m128i *)(data+pos));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst),v);
+        } else std::memcpy(dst,data+pos,16);
+    }
+    return result;
+}
 u32 mapped_crc(const unsigned char *data,size_t length,u32 seed) {
     alignas(64) unsigned char local[16384];
     u32 hash=seed;

@@ -814,12 +814,7 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
     auto &memo=region.regions[{offset,bytes.size()}];
     if (memo.checked==rt->frame) return memo.hash;
     memo.checked=rt->frame;
-    std::array<unsigned char,64> sample{};
-    if (bytes.size()<=sample.size()) memcpy(sample.data(),bytes.data(),bytes.size());
-    else for (size_t i=0;i<4;++i) {
-        auto pos=((bytes.size()-16)*i/3)&~size_t(15);
-        memcpy(sample.data()+i*16,bytes.data()+pos,16);
-    }
+    const auto sample=ef::region_sample(bytes.data(),bytes.size());
     if (!memo.last || memo.samples!=sample || rt->frame-memo.last>=120) {
         memo.samples=sample;
         memo.hash=ef::mapped_crc(bytes.data(),bytes.size());
