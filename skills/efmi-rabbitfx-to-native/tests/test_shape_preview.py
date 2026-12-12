@@ -117,7 +117,7 @@ class ShapeTests(unittest.TestCase):
         self.assertNotIn(b"cs-u5 = copy ResourceOut", result.files["main.efvk"])
         (self.root / "B.buf").write_bytes(b"short")
         with self.assertRaises(ValueError):
-            result.write(HERE / "tmp" / self.root.parent.name / "output")
+            result.write(self.root.parent / "output")
         _, report = scan(self.root, self.text)
         self.assertEqual(report["shape_review"]["removed"], 0)
 
@@ -139,6 +139,21 @@ class ShapeTests(unittest.TestCase):
                 self.assertNotIn("shape-keys", report["requires"])
                 self.assertNotIn("main.efvk", candidate.files)
                 self.assertTrue(all(i["file"] and i["section"] and i["line"] for i in report["issues"]))
+
+    def test_installed_preview_is_recognised_but_user_edits_are_preserved(self):
+        first, _ = scan(self.root, self.text)
+        active = self.root / "main.efvk"
+        active.write_bytes(first.files["main.efvk"])
+        (self.root / "ef-vulkan.mod").write_bytes(first.files["ef-vulkan.mod.preview"])
+        repeat, report = scan(self.root, self.text)
+        self.assertEqual(report["entry_review"]["status"], "matches-preview")
+        self.assertEqual(report["shape_review"]["removed"], 2)
+        self.assertEqual(repeat.files["main.efvk"], active.read_bytes())
+        edited = active.read_bytes() + b"; preserve this edit\n"
+        active.write_bytes(edited)
+        _, report = scan(self.root, self.text)
+        self.assertFalse(report["shape_review"]["groups"])
+        self.assertEqual(active.read_bytes(), edited)
 
     def test_changed_shader_and_handwritten_native(self):
         shader = self.root / "BodyAdjustShapeKey.hlsl"

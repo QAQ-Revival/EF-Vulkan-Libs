@@ -132,7 +132,7 @@ def inspect_term(mod, block, call, first, base, uses, declarations):
     return Term(block, target[1], weight, output, path)
 
 
-def apply_group(mod, migration, start, calls, following, terms, reserved):
+def plan_group(mod, start, calls, following, terms, reserved):
     """Retain the first helper's physical lines as an ordinary command list.
     No insertion shifts any diagnostic location. All writes outside the pure
     runs remain byte-identical, including any later snapshots and final copy.
@@ -161,18 +161,10 @@ def apply_group(mod, migration, start, calls, following, terms, reserved):
             changes.extend(zip(body[:7], ("[" + name + "]", action, "", "", "", "",
                                            "cs-u5 = copy " + out if writable else "")))
             # Preserve x88 = 0, cs-t50 = null, cs-t51 = null exactly once.
-    lines, codec, _ = mod.scripts[start.file]
+    lines, _, _ = mod.scripts[start.file]
     for row, _ in changes:
         ensure(row.code in lines[row.line - 1], row, "该行已被另一处预览改写")
-    for row, new in changes:
-        lines[row.line - 1] = lines[row.line - 1].replace(row.code, new, 1)
-    path = Path(start.file)
-    native = path.with_suffix(".efvk").as_posix()
-    migration.files[native] = "".join(lines).encode(codec)
-    migration.requires.add("shape-keys")
-    meta = mod.sources[start.file.lower()]
-    meta.update(preview=native, entry=path.with_suffix(".ini").as_posix(), edits=meta.get("edits", 0) + len(changes))
-    return {**start.where(), "end": calls[-1].line, "command": name, "base": base, "output": out,
+    return changes, {**start.where(), "end": calls[-1].line, "command": name, "base": base, "output": out,
             "writable_copy": writable, "shape": action, "shape_line": mod.rows[terms[0].block][1].line,
             "replaced": [r.id for r in calls], "shader": terms[0].shader,
             "removed_copybacks": [mod.rows[t.block][6].id for t in terms],
@@ -197,7 +189,7 @@ def review_shapes(mod, migration):
                 shaders[block] = row
             for token in TOKEN.findall(row.code):
                 uses[symbol(token, ns)].append(row)
-    baseline = {name.lower(): sha256(raw).hexdigest() for name, raw in migration.files.items()}
+    planned = defaultdict(list)
     native = {name.lower(): h for name, h in mod.native.items()}
     unsafe = {i["file"] for i in mod.issues if i["reason"] in ("condition", "preprocessor")}
     incomplete = any(i["reason"].startswith("include-") or i["reason"] == "encoding" for i in mod.issues)
@@ -229,27 +221,49 @@ def review_shapes(mod, migration):
             attempted.update(r.id for r in calls)
             try:
                 script = Path(start.file)
-                name = script.with_suffix(".efvk").as_posix().lower()
                 ensure(sum(r.code.startswith("[") for r in rows) == 1 and all(r.file == start.file for r in rows),
                        start, "同名段重复定义，无法确认完整调用范围")
                 ensure(not incomplete and start.file not in unsafe and ";" not in start.file and script.suffix.lower() in (".ini", ".vkini"),
                        start, "入口、条件或预处理语义未验证")
                 ensure(script.suffix.lower() != ".vkini" or mod.scripts[start.file][2], start, "隐式命名空间会改变")
-                if name in native:
-                    source = baseline.get(name, mod.sources[start.file.lower()]["sha256"])
-                    ensure(source == native[name], start, "现有原生入口与转换前的基线不一致，需先核对原生专属改动")
                 for later in rows[stop:]:
                     if parse(later)[0] == "cs-u5":
                         break
                     ensure(not lookup(later), later, "形变调用被条件或其他命令隔开，不折叠该组")
                 terms = [inspect_term(mod, lookup(c), c, start, seed[1], uses, declarations) for c in calls]
                 following = rows[stop] if stop < len(rows) else None
-                result = apply_group(mod, migration, start, calls, following, terms, reserved)
-                converted.append(result)
-                consumed.update(t.block for t in terms)
-                paths.update({edit["id"]:edit["preview"] for edit in result["edits"]})
+                changes, result = plan_group(mod, start, calls, following, terms, reserved)
+                planned[start.file].append((start, terms, changes, result))
             except Reject as error:
                 mod.issue(error.row, "shape-preserved", error.reason, "shape-keys")
+
+    # Compare the whole file. A previously generated entry can contain
+    # several groups and never matches a partly converted intermediate.
+    for file, groups in planned.items():
+        path = Path(file)
+        name = path.with_suffix(".efvk").as_posix()
+        lines, codec, _ = mod.scripts[file]
+        updated = lines.copy()
+        for _, _, changes, _ in groups:
+            for row, new in changes:
+                updated[row.line - 1] = updated[row.line - 1].replace(row.code, new, 1)
+        generated = "".join(updated).encode(codec)
+        meta = mod.sources[file.lower()]
+        baseline = sha256(migration.files[name]).hexdigest() if name in migration.files else meta["sha256"]
+        existing = native.get(name.lower())
+        if existing is not None and existing not in (baseline, sha256(generated).hexdigest()):
+            for start, *_ in groups:
+                mod.issue(start, "shape-preserved", "原生入口与基线和完整预览均不一致，保留手改内容。", "shape-keys")
+            continue
+        lines[:] = updated
+        migration.files[name] = generated
+        migration.requires.add("shape-keys")
+        meta.update(preview=name, entry=path.with_suffix(".ini").as_posix(),
+                    edits=meta.get("edits", 0) + sum(len(g[2]) for g in groups))
+        for _, terms, _, result in groups:
+            converted.append(result)
+            consumed.update(t.block for t in terms)
+            paths.update({edit["id"]: edit["preview"] for edit in result["edits"]})
 
     for key, shader in shaders.items():
         if key in consumed:
