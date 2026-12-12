@@ -1,13 +1,9 @@
 #include "images.h"
-#include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
-#include <fstream>
+#include "image_file.h"
 #include <algorithm>
 #include <bit>
 
 namespace ef {
-using Microsoft::WRL::ComPtr;
 struct PixelType { u32 dxgi; VkFormat format; u32 bytes; bool block; };
 static constexpr PixelType pixelTypes[]{
     {2,VK_FORMAT_R32G32B32A32_SFLOAT,16}, {10,VK_FORMAT_R16G16B16A16_SFLOAT,8},
@@ -111,70 +107,18 @@ static bool plan_levels(ImagePixels &out,u32 count) {
     return true;
 }
 
-static bool read_dds(std::ifstream &f,ImagePixels &out) {
-    u32 h[32]{};
-    if (!f.read(reinterpret_cast<char *>(h),sizeof(h)) || h[1]!=124 || h[19]!=32 ||
-        !h[3] || !h[4] || h[3]>16384 || h[4]>16384 || (h[28]&0x200)) return false;
-    out.width=h[4];out.height=h[3];
-    switch(h[21]) {
-    case 0x30315844: {
-        u32 extra[5]{};
-        if (!f.read(reinterpret_cast<char *>(extra),sizeof(extra)) || extra[1]!=3 || extra[3]!=1) return false;
-        out.format=image_format(extra[0]); break;
-    }
-    case 0x31545844: out.format=image_format(71);break;
-    case 0x33545844: out.format=image_format(74);break;
-    case 0x35545844: out.format=image_format(77);break;
-    case 0x31495441: case 0x55344342: out.format=image_format(80);break;
-    case 0x32495441: case 0x55354342: out.format=image_format(83);break;
-    case 0: if (h[22]!=32) return false; out.format=image_format(h[23]==255?28:87);break;
-    default: return false;
-    }
-    if (!plan_levels(out,std::max(1u,h[7]))) return false;
+bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
+    ImageFile source;
+    std::ifstream f;
+    if (!open_image(file,f,source,&out.bytes)) return false;
+    out.width=source.width;out.height=source.height;
+    out.format=image_format(source.dxgi);
+    if (!plan_levels(out,source.mips)) return false;
+    if (!source.dds) return true;
     for (const auto &level:out.levels) {
         const auto size=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
         if (!f.read(reinterpret_cast<char *>(out.bytes.data()+level.bufferOffset),size)) return false;
     }
     return true;
-}
-
-static bool srgb_png(IWICBitmapFrameDecode *frame) {
-    ComPtr<IWICMetadataQueryReader> metadata;
-    if (FAILED(frame->GetMetadataQueryReader(&metadata))) return false;
-    PROPVARIANT tag{};
-    const bool srgb=SUCCEEDED(metadata->GetMetadataByName(L"/sRGB/RenderingIntent",&tag)) && tag.vt==VT_UI1;
-    PropVariantClear(&tag);
-    if (srgb) return true;
-    const bool gamma=SUCCEEDED(metadata->GetMetadataByName(L"/gAMA/ImageGamma",&tag)) &&
-        tag.vt==VT_UI4 && tag.ulVal==45455;
-    PropVariantClear(&tag);
-    return gamma;
-}
-
-bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
-    std::ifstream f(file,std::ios::binary);
-    u32 magic{};
-    if (!f.read(reinterpret_cast<char *>(&magic),4)) return false;
-    if (magic==0x20534444) {f.seekg(0);return read_dds(f,out);}
-    struct Apartment {
-        HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-        ~Apartment(){if (SUCCEEDED(hr)) CoUninitialize();}
-    } apartment;
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> converter;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->CreateDecoderFromFilename(file.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder)) ||
-        FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&out.width,&out.height)) ||
-        !out.width || !out.height || out.width>16384 || out.height>16384 ||
-        FAILED(factory->CreateFormatConverter(&converter)) ||
-        FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,
-            nullptr,0,WICBitmapPaletteTypeCustom))) return false;
-    // Preserve the file's encoded bytes. Sampling an sRGB view performs
-    // the conversion exactly once, including when a compute shader merges layers.
-    out.format=magic==0x474e5089 && srgb_png(frame.Get())?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM;
-    if (!plan_levels(out,1)) return false;
-    return SUCCEEDED(converter->CopyPixels(nullptr,out.width*4,static_cast<UINT>(out.bytes.size()),out.bytes.data()));
 }
 }

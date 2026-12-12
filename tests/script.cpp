@@ -399,7 +399,29 @@ hash=58606058
 match_index_count=3
 vb1=vb0
 post vb1=null
+[ResourceBody]
+filename=body.dds
+[ResourceDetail]
+filename=detail.dds
+[ResourceLinear]
+type=Texture2D
+format=R8G8B8A8_UNORM
+[TextureOverrideImageMetadata]
+hash=58585859
+match_index_count=3
+ResourceLinear=ref ResourceBody
+if ResourceBody->Format==29 && ResourceDetail->Format==99 && ResourceLinear->Format==28 && ResourceDetail->Width==4 && ResourceDetail->Mips==2
+    $sRGB=1
+endif
 )";
+    // EFMI needs the file's colour space before dispatching a tint shader.
+    // Header-only files ensure the query does not require pixel decoding.
+    unsigned dds[37]{};
+    dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=4;dds[7]=2;dds[19]=32;
+    dds[21]=0x30315844;dds[32]=29;dds[33]=3;dds[35]=1;
+    std::ofstream(dir/"body.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
+    dds[32]=99;
+    std::ofstream(dir/"detail.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
     vm.load(dir);
     auto config=std::make_shared<ef::Data>();
     config->bytes=std::make_shared<ef::Bytes>(32);
@@ -442,6 +464,8 @@ post vb1=null
     CHECK(vm.filter(0x59595959,3,0)==1 && vm.filter(0x60606060,3,0)==0);
     in.hash=0x62626262;
     CHECK(!vm.execute(in).failed && value("sameStorage")==1);
+    in.hash=0x58585859;
+    CHECK(!vm.execute(in).failed && value("srgb")==1);
     in.hash=0x63636363;
     in.pixelFilter=vm.material_filter(false);
     in.materials={8,10,12};in.pixelViews=16;

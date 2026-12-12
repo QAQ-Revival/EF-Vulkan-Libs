@@ -1,4 +1,5 @@
 #include "script.h"
+#include "image_file.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -13,15 +14,15 @@ void Data::identify_game_view(uint64_t serial,uint64_t offset,uint64_t size) {
     identity=0x20000000u | (crc32c(key,sizeof(key))&0x1fffffffu);
 }
 void Data::dimensions() {
-    if (!image || file.empty() || (width && height)) return;
-    std::ifstream fileStream(file,std::ios::binary);
-    u32 header[8]{};
-    if (!fileStream.read(reinterpret_cast<char *>(header),sizeof(header))) return;
-    if (header[0]==0x20534444 && header[1]==124) {
-        height=header[3];width=header[4];mips=std::max(1u,header[7]);
-    } else if (header[0]==0x474e5089 && header[1]==0x0a1a0a0d) {
-        width=_byteswap_ulong(header[4]);height=_byteswap_ulong(header[5]);
-    }
+    if (!image || file.empty() || fileInspected) return;
+    fileInspected=true;
+    ImageFile info;
+    std::ifstream stream;
+    if (!open_image(file,stream,info)) return;
+    if (!width) width=info.width;
+    if (!height) height=info.height;
+    mips=info.mips;
+    if (format.empty()) format="dxgi"+std::to_string(info.dxgi);
 }
 bool Data::load() {
     if (bytes) return !bytes->empty();

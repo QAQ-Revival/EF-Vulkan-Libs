@@ -24,6 +24,12 @@ int wmain(int argc,wchar_t **argv) {
         ef::ImagePixels image;
         if (!ef::read_pixels("shader-case/sample.buf",image) || image.bytes!=ef::Bytes{128,128,128,255} ||
             image.format!=(tag?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM)) return 7;
+        ef::Data source;
+        source.file="shader-case/sample.buf";
+        source.image=true;
+        source.dimensions();
+        if (source.width!=image.width || source.height!=image.height ||
+            source.format!="dxgi"+std::to_string(ef::dxgi_format(image.format))) return 11;
     }
     std::string error;
     for (auto stage:{VK_SHADER_STAGE_VERTEX_BIT,VK_SHADER_STAGE_FRAGMENT_BIT}) {

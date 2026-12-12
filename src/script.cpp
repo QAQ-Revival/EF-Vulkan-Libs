@@ -1191,6 +1191,7 @@ float Scripts::Impl::query(const Expr &e) {
     if (method=="format") {
         if (!v.data) return 0;
         if (v.viewFormat) return float(v.viewFormat);
+        if (v.data->format.empty()) v.data->dimensions();
         if (v.data->format.starts_with("dxgi")) return float(number(SV(v.data->format).substr(4),0));
         return float(format_code(v.data->format));
     }

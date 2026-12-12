@@ -35,7 +35,7 @@ struct Data {
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
     std::unordered_map<u32,std::shared_ptr<Data>> converted;
-    bool image{},opaqueBlank{};
+    bool image{},opaqueBlank{},fileInspected{};
     bool load();
     void dimensions();
     void before_write();

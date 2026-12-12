@@ -62,6 +62,8 @@
             data->image=true;
             data->width=pixels.width;data->height=pixels.height;
             data->mips=u32(pixels.levels.size());
+            data->fileInspected=true;
+            if (data->format.empty()) data->format="dxgi"+std::to_string(dxgi_format(pixels.format));
             if (pixels.format==VK_FORMAT_R8G8B8A8_UNORM || pixels.format==VK_FORMAT_R8G8B8A8_SRGB) {
                 if (data->format=="r8g8b8a8_unorm_srgb") pixels.format=VK_FORMAT_R8G8B8A8_SRGB;
                 if (data->format=="r8g8b8a8_unorm") pixels.format=VK_FORMAT_R8G8B8A8_UNORM;
