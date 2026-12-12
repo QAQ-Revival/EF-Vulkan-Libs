@@ -2,6 +2,7 @@
 #include "images.h"
 #include "small_kernels.h"
 #include "dispatch_cache.h"
+#include "upload_ranges.h"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -128,6 +129,15 @@ struct Kernels::Impl {
         uint64_t lastUse{};
     };
     std::map<std::filesystem::path,StaticInput> staticInputs;
+    struct SparseInput {
+        VkBuffer buffer{};
+        VkDeviceMemory memory{};
+        unsigned char *mapped{};
+        size_t capacity{},offset{},length{};
+        UploadRanges ranges;
+        std::weak_ptr<Data> source;
+        uint64_t revision{},lastUse{};
+    } sparse;
     size_t staticBytes{};
     uint64_t serial{};
     std::vector<VkBufferView> views;
@@ -162,9 +172,19 @@ struct Kernels::Impl {
         if (memory) FreeMemory(d,memory,nullptr);
         mapped=nullptr;scratch=nullptr;memory=nullptr;capacity=0;
     }
+    void clear_sparse() {
+        if (sparse.mapped) UnmapMemory(d,sparse.memory);
+        if (sparse.buffer) {
+            recent.invalidate(sparse.buffer);
+            DestroyBuffer(d,sparse.buffer,nullptr);
+        }
+        if (sparse.memory) FreeMemory(d,sparse.memory,nullptr);
+        sparse={};
+    }
     void clear_cache() {
         cancel_prewarm();
         recent.reset();
+        clear_sparse();
         paths.clear();
         reported.clear();
         for (auto &[source,k]:programs) {
@@ -221,10 +241,45 @@ struct Kernels::Impl {
         return true;
     }
     void release_input(StaticInput &input) {
-        recent.reset();
+        if (input.buffer) recent.invalidate(input.buffer);
         if (input.buffer) DestroyBuffer(d,input.buffer,nullptr);
         if (input.memory) FreeMemory(d,input.memory,nullptr);
         staticBytes-=input.bytes;
+    }
+    // Large, zero-padded SRVs (notably merged skeletons) retain their
+    // full descriptor range. Refill the active prefix after a mutation.
+    // The compute fence completes before the next dispatch is prepared.
+    VkBuffer sparse_input(const View &v,std::span<const unsigned char> bytes) {
+        if (!v.data || v.data->mapped || bytes.size()<(512u<<10) || bytes.size()>(8u<<20) ||
+            v.data->zeroFrom>=v.offset+bytes.size()) return {};
+        if (sparse.buffer && sparse.revision==v.data->revision && sparse.offset==v.offset &&
+            sparse.length==bytes.size() && sparse.source.lock()==v.data) {
+            sparse.lastUse=serial;
+            ++stats.sparseHits;
+            stats.sparseBytesSaved+=bytes.size();
+            return sparse.buffer;
+        }
+        // Another binding of this dispatch still needs the earlier data.
+        if (sparse.lastUse==serial) return {};
+        if (bytes.size()>sparse.capacity) {
+            clear_sparse();
+            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bi.size=bytes.size();bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            if (!host_buffer(bi,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,sparse.buffer,sparse.memory,sparse.mapped)) {
+                clear_sparse();
+                return {};
+            }
+            sparse.capacity=bytes.size();
+        } else recent.invalidate(sparse.buffer);
+        const auto prefix=v.data->zeroFrom>v.offset?v.data->zeroFrom-v.offset:0;
+        sparse.ranges.rewind();
+        const auto written=sparse.ranges.put(sparse.mapped,0,sparse.capacity,bytes.first(prefix));
+        sparse.source=v.data;sparse.revision=v.data->revision;
+        sparse.offset=v.offset;sparse.length=bytes.size();sparse.lastUse=serial;
+        ++stats.sparseUploads;
+        stats.inputBytes+=written;
+        if (written<bytes.size()) stats.sparseBytesSaved+=bytes.size()-written;
+        return sparse.buffer;
     }
     VkBuffer resident(const View &v,std::span<const unsigned char> bytes) {
         constexpr size_t limit=128ull<<20;
@@ -418,7 +473,9 @@ struct Kernels::Impl {
             if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
             if (!packed && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.binding>=32 && r.binding<160 &&
                 length==data.size()) {
-                if (auto buffer=resident(v,data)) {
+                auto buffer=resident(v,data);
+                if (!buffer) buffer=sparse_input(v,data);
+                if (buffer) {
                     infos.push_back({buffer,0,length});
                     inputs.emplace_back();
                     continue;

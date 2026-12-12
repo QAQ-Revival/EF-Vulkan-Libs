@@ -83,6 +83,13 @@ int wmain(int argc,wchar_t **argv) {
     if (query()) return 16;
     buffers[1].buffer=file;
     if (!query()) return 17;
+    mapped[36]=0;
+    reuse.invalidate(reinterpret_cast<VkBuffer>(5));
+    if (!query() || mapped[36]!=9) return 19;
+    mapped[36]=0;
+    reuse.invalidate(file);
+    if (query()) return 20;
+    mapped[36]=9;reuse.complete(pipeline,mapped);
     mapped[36]=0;reuse.reset();
     if (query()) return 18;
     std::set<unsigned> slots;

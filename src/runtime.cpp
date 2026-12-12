@@ -343,6 +343,8 @@ void log_frame() {
            <<" repacked="<<compute.repacked<<" reusedDispatches="<<compute.replays<<"/"<<compute.comparisons
            <<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
            <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024
+           <<" sparseUploads="<<compute.sparseUploads<<" sparseHits="<<compute.sparseHits
+           <<" sparseSavedKB/frame="<<compute.sparseBytesSaved*perFrame/1024
            <<" inputKB/frame="<<compute.inputBytes*perFrame/1024<<" trimmedKB/frame="<<compute.trimmedBytes*perFrame/1024<<std::endl;
     std::vector<std::pair<uint64_t,std::string>> costs;
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);

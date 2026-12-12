@@ -51,7 +51,7 @@ int main() {
         << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4 && rt_width == 32 && rt_height == 32 && o0->Format == DXGI_FORMAT_R8G8B8A8_UNORM && o1 !== null && o2 === null && od === null\nrun=CommandListTriangle\nendif\n"
         << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPacked\n"
         << "store=$second,ResourceRecords,10\nstore=$third,ResourceRecords,20\nstore=$tail,ResourceRecords,29\n"
-        << "if $second == 16 && $third == 30 && $tail == 99\n"
+        << "run=CommandList\\Pose\\CheckPose\nif $second == 16 && $third == 30 && $tail == 99 && $\\Pose\\validPose\n"
         << "run=CustomShaderPosition\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
         << "clear=ResourceField\nrun=CustomShaderPosition\ndrawindexed=3,0,0\nendif\n"
         << "[ResourceField]\ntype=StructuredBuffer\nstride=4\nfilename=field.bin\n"
@@ -76,6 +76,51 @@ int main() {
         << "[ResourceSrgb]\ntype=Texture2D\nformat=R8G8B8A8_UNORM_SRGB\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
         << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
+    // Repeating a read can reuse the dispatch. After clearing the input
+    // the same descriptor handle and initial UAV must yield a new result.
+    std::ofstream("gpu-case/Mods/pose.ini") << R"(namespace=Pose
+[ResourceBones]
+type=RWStructuredBuffer
+stride=16
+array=100992
+[ResourceAnswer]
+type=RWStructuredBuffer
+stride=4
+array=1
+[CustomShaderInit]
+cs=../Core/EFMI/Shaders/MergedSkeleton_BoneDataInitializer.hlsl
+cs-u0=ref ResourceBones
+dispatch=1,1,1
+cs-u0=null
+[CustomShaderRead]
+cs=pose.hlsl
+cs-t0=ref ResourceBones
+cs-u0=ref ResourceAnswer
+dispatch=1,1,1
+cs-u0=null
+cs-t0=null
+[CommandListCheckPose]
+run=CustomShaderInit
+run=CustomShaderRead
+store=$first,ResourceAnswer,0
+clear=ResourceAnswer
+run=CustomShaderRead
+store=$second,ResourceAnswer,0
+clear=ResourceBones
+clear=ResourceAnswer
+run=CustomShaderRead
+store=$last,ResourceAnswer,0
+$validPose=$first==1 && $second==1 && $last==0
+)";
+    std::ofstream("gpu-case/Mods/pose.hlsl") << R"(
+        StructuredBuffer<float4> inputPose : register(t0);
+        RWStructuredBuffer<float> answer : register(u0);
+        [numthreads(1,1,1)] void main() {
+            uint count,stride;
+            inputPose.GetDimensions(count,stride);
+            answer[0]=(count==100992 && inputPose[100991].x==0)?inputPose[189].x:-1;
+        }
+    )";
     std::ofstream("gpu-case/Mods/packed.hlsl") << R"(
         struct Vertex { float3 position; uint rest[7]; };
         StructuredBuffer<uint3> Faces : register(t1);

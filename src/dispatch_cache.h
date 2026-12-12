@@ -18,6 +18,15 @@ class DispatchCache {
     Entry *pending{};
     size_t offset{},length{};
 public:
+    void invalidate(VkBuffer buffer) {
+        for (auto &e:entries) {
+            if (!e.pipeline) continue;
+            for (const auto &binding:e.inputs) if (binding.buffer==buffer) {
+                e.pipeline={};
+                break;
+            }
+        }
+    }
     void reset() {
         pending=nullptr;
         for (auto &e:entries) e.pipeline={};
@@ -35,8 +44,8 @@ public:
             bool same=true;
             for (size_t i=0;i<bindings.size();++i) {
                 const auto &a=bindings[i],&b=e.inputs[i];
-                // Static file buffers never change. Eviction and reload
-                // invalidate the cache before a handle can be recycled.
+                // Persistent inputs invalidate their entries on overwrite,
+                // eviction and reload before a handle can be reused.
                 if (a.range!=b.range || a.offset!=b.offset || (a.buffer==scratch?VK_NULL_HANDLE:a.buffer)!=b.buffer ||
                     (!b.buffer && std::memcmp(e.bytes.data()+a.offset,mapped+a.offset,a.range))) {
                     same=false;break;
