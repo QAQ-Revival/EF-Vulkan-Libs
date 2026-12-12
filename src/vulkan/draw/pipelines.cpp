@@ -107,7 +107,11 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             auto it=rt->desc.shaders.find(desc.module);
             if (it==rt->desc.shaders.end()) continue;
             if (desc.stage==VK_SHADER_STAGE_VERTEX_BIT) layout.vs=it->second;
-            if (desc.stage==VK_SHADER_STAGE_FRAGMENT_BIT) layout.ps=it->second;
+            if (desc.stage==VK_SHADER_STAGE_FRAGMENT_BIT) {
+                layout.ps=it->second;
+                auto pixel=rt->desc.graphicsShaders.find(desc.module);
+                if (pixel!=rt->desc.graphicsShaders.end()) layout.pixelSource=pixel->second;
+            }
         }
         auto sharedSlot=[&](int slot) {
             if (slot<0 || size_t(slot)>=layout.ps.t.size()) return false;

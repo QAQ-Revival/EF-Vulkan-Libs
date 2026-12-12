@@ -162,6 +162,7 @@ Output Machine::execute(const Input &draw) {
         // legacy material callbacks only for draws with a legacy participant.
         result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.count,draw.first,draw.base);});
+        for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         if (!result.nativeOnly) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
             run(rule.before);
@@ -184,6 +185,7 @@ Output Machine::execute(const Input &draw) {
         }
         for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) run(t.post);
         if (material) run(material->after);
+        for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
     } catch (const Fault &e) {
         record_fault(e.what);

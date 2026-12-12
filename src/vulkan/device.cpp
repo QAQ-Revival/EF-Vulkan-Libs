@@ -74,7 +74,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
-               <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+               <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
+               <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex<<std::endl;
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
         rt->log << p.deviceName << std::endl;
     } catch (...) {

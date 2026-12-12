@@ -2,6 +2,7 @@
 #include "vulkan/resources/descriptors.h"
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
+#include "shader/predicates.h"
 
 namespace ef {struct GraphicsPass;}
 namespace ef::vk {
@@ -42,6 +43,8 @@ struct GraphicsPipeline {
     VkCompareOp depthCompare{};
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
+    std::optional<ShaderMatches> shaderMatches;
+    std::shared_ptr<GraphicsShader> pixelSource;
     std::shared_ptr<PipelineLayout> layout;
     std::shared_ptr<PipelineRecipe> recipe;
     std::map<std::pair<std::shared_ptr<const GraphicsPass>,bool>,std::shared_ptr<CustomPipeline>> custom;

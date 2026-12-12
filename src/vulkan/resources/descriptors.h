@@ -3,6 +3,7 @@
 #include "efmi/resources.h"
 #include "shader/shader.h"
 #include "shader/rain.h"
+#include "shader/predicates.h"
 #include <map>
 #include <deque>
 
@@ -65,6 +66,7 @@ struct GraphicsShader {
     VkShaderModule replica{};
     std::vector<u32> original;
     std::optional<RainSample> rain;
+    std::optional<std::vector<TextureSample>> samples;
     std::map<std::tuple<u32,FragmentMode,bool>,VkShaderModule> variants;
     bool replayable{},effects{};
     ~GraphicsShader() {

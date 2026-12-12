@@ -28,6 +28,22 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
         in.targetHeight=(targets.colors&1)?int(extent.height):-1;
     }
     material_bindings(s,layout,in);
+    if (rt->scripts.stats().shaderPredicates) {
+        if (!layout.shaderMatches) {
+            const auto &rules=rt->scripts.shader_predicates();
+            std::span<const TextureSample> samples;
+            if (auto source=layout.pixelSource;source && !layout.ps.sampled.empty() &&
+                std::any_of(rules.begin(),rules.end(),[](const auto &r){return !r.samples.empty();})) {
+                if (!source->samples) source->samples=direct_samples(source->original,layout.ps);
+                samples=*source->samples;
+            }
+            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples);
+        }
+        const auto &matched=*layout.shaderMatches;
+        in.shaderCommands=matched.commands;
+        if (matched.vertex) in.vertexFilter=*matched.vertex;
+        if (matched.pixel && in.pixelFilter==-1.f) in.pixelFilter=*matched.pixel;
+    }
     auto declare=[](auto &shader,auto &sizes,auto &stage) {
         for(size_t i=0;i<shader.cb.size() && i<sizes.size();++i) {
             auto &r=shader.cb[i];

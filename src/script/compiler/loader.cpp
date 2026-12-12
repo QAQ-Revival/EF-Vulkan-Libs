@@ -126,6 +126,8 @@ void Compiler::load(const fs::path &mods) {
     for (auto *set:{&core,&entries})
         for (const auto &path:set->files) include(include,path,0);
     find_compute_inputs();
+    std::stable_sort(program.predicates.begin(),program.predicates.end(),
+        [](const auto &a,const auto &b){return a.name<b.name;});
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
 }

@@ -1,6 +1,7 @@
 #include "efmi/rules.h"
 #include "script/scripts.h"
 #include "material_report.h"
+#include "shader_report.h"
 #include <iostream>
 #ifdef EF_GPU_TEST
 #include "compute/kernels.h"
@@ -60,6 +61,7 @@ int wmain(int argc, wchar_t **argv) {
         return 2;
     }
     const auto mode=argc==3?std::wstring_view(argv[2]):std::wstring_view{};
+    if (mode==L"--shader-probe") return ef::audit::shader_report(std::filesystem::absolute(argv[1]));
     const bool shadow=mode==L"--shadow-probe";
     const bool inspect=shadow || mode==L"--material-probe";
 #ifndef EF_GPU_TEST
@@ -165,6 +167,8 @@ int wmain(int argc, wchar_t **argv) {
                  <<" ms image fence, "<<t.readbackNs/1e6<<" ms readback ("<<t.readbackBytes<<" bytes)\n";
     }
 #endif
+    std::cout << "Shader predicates="<<s.shaderPredicates<<" unsupported groups="<<s.unsupportedRegex
+              <<" indexed custom passes="<<s.graphicsPasses<<'\n';
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "
               << s.dispatches<<" dispatches, "<< s.errors << " execution failures\n" << vm.diagnostics(32);

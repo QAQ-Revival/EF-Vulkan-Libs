@@ -138,7 +138,10 @@ static void present_scripts() {
     } else if (reload && !rt->reloadKey) {
         rt->kernels.reload();
         rt->graphicsSources.clear();
-        for (auto &[_,pipeline]:rt->pipelines) pipeline.custom.clear();
+        for (auto &[_,pipeline]:rt->pipelines) {
+            pipeline.custom.clear();
+            pipeline.shaderMatches.reset();
+        }
         rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");
         rt->kernels.prewarm(rt->scripts.compute_files());

@@ -10,7 +10,7 @@ inline void custom_graphics_fixture(uint32_t hash) {
         <<"[TextureOverrideGraphics]\nhash="<<std::setw(8)<<hash<<R"(
 match_first_index=30
 match_index_count=3
-if first_instance == 10
+if first_instance == 10 && $signature && vs == 44
     handling=skip
     run=CustomShaderMask
 elif first_instance == 12
@@ -20,6 +20,15 @@ elif first_instance == 13
     handling=skip
     run=CustomShaderMismatch
 endif
+[ShaderRegexSignature]
+shader_model=ps_5_0
+$signature=1
+post $signature=0
+[ShaderRegexSignature.Pattern]
+dcl_output o1\.xyzw\n
+[ShaderRegexVertex]
+shader_model=vs_5_0
+filter_index=44
 [ResourceCoverage]
 filename=coverage.dds
 [CustomShaderMask]

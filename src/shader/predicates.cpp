@@ -1,0 +1,77 @@
+#include "predicates.h"
+#include "regex.h"
+#include <algorithm>
+
+namespace ef {
+namespace {
+std::string_view components(VkFormat format) {
+    switch (format) {
+    case VK_FORMAT_R32_SFLOAT:case VK_FORMAT_R32_UINT:case VK_FORMAT_R32_SINT:return "x";
+    case VK_FORMAT_R32G32_SFLOAT:case VK_FORMAT_R32G32_UINT:case VK_FORMAT_R32G32_SINT:return "xy";
+    case VK_FORMAT_R32G32B32_SFLOAT:case VK_FORMAT_R32G32B32_UINT:case VK_FORMAT_R32G32B32_SINT:return "xyz";
+    case VK_FORMAT_R32G32B32A32_SFLOAT:case VK_FORMAT_R32G32B32A32_UINT:case VK_FORMAT_R32G32B32A32_SINT:return "xyzw";
+    default:return {};
+    }
+}
+
+// Expose only the declaration evidence available from reflection. A
+// missing declaration must never be inferred from a neighbouring slot.
+std::string declarations(const Interface &s) {
+    std::string text=s.stage==VK_SHADER_STAGE_VERTEX_BIT?"vs_5_0\n":"ps_5_0\n";
+    for (u32 i=0;i<s.cb.size();++i) {
+        auto &r=s.cb[i];
+        if (!r.size || r.descriptors!=1) continue;
+        text+="dcl_constantbuffer CB"+std::to_string(i)+"["+std::to_string((r.size+15)/16)+"], ";
+        text+=r.indexed?"dynamicIndexed\n":"immediateIndexed\n";
+    }
+    for (u32 i=0;i<s.t.size();++i) {
+        auto &r=s.t[i];
+        if (r.descriptors!=1) continue;
+        if (r.sampled2D) {
+            text+="dcl_resource_texture2d ";
+            text+=r.uintImage?"(uint,uint,uint,uint) t":"(float,float,float,float) t";
+            text+=std::to_string(i)+"\n";
+        } else if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.stride) {
+            text+="dcl_resource_structured t"+std::to_string(i)+", "+std::to_string(r.stride)+"\n";
+        }
+    }
+    if (s.stage==VK_SHADER_STAGE_FRAGMENT_BIT && !s.complexIO)
+        for (u32 i=0;i<s.outputFormat.size();++i) {
+            const auto mask=components(s.outputFormat[i]);
+            if (!mask.empty()) text+="dcl_output o"+std::to_string(i)+"."+std::string(mask)+"\n";
+        }
+    return text;
+}
+}
+
+ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
+                                 std::span<const TextureSample> samples) {
+    ShaderMatches result;
+    for (bool vertex:{true,false}) {
+        const auto &shader=vertex?vs:ps;
+        if (shader.stage!=(vertex?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT)) continue;
+        std::string evidence;
+        auto &filter=vertex?result.vertex:result.pixel;
+        for (const auto &rule:rules) {
+            if (!(vertex?rule.vertex:rule.pixel)) continue;
+            if (!std::all_of(rule.samples.begin(),rule.samples.end(),[&](const SampleCondition &condition) {
+                for (auto sample:samples) {
+                    if (sample.slot>=24) continue;
+                    if (!sample.channels) return false;
+                    if (sample.channels<condition.firstMin || sample.channels>condition.firstMax) continue;
+                    return sample.channels>=condition.channelsMin && sample.channels<=condition.channelsMax &&
+                           (condition.slot<0 || int(sample.slot)==condition.slot);
+                }
+                return false;
+            })) continue;
+            if (!rule.patterns.empty() && evidence.empty()) evidence=declarations(shader);
+            if (!std::all_of(rule.patterns.begin(),rule.patterns.end(),[&](const auto &pattern) {
+                return apply_pattern(evidence,pattern,{});
+            })) continue;
+            if (rule.filter && !filter) filter=rule.filter;
+            if (rule.commands.before || rule.commands.after) result.commands.push_back(rule.commands);
+        }
+    }
+    return result;
+}
+} // namespace ef

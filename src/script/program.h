@@ -121,6 +121,7 @@ struct Program {
     std::vector<Key> keys;
     std::map<string,size_t> failures;
     std::vector<ShaderRule> patches;
+    std::vector<ShaderPredicate> predicates;
     std::vector<MaterialRule> materials;
 
     Id intern(string n) {

@@ -20,6 +20,7 @@ struct Input {
     bool singleRainSample{};
     u32 pixelViews{};
     float vertexFilter=-1, pixelFilter=-1;
+    std::span<const ShaderCommands> shaderCommands;
     u32 outputs{};
     bool depth{};
     int targetWidth{},targetHeight{};
@@ -58,6 +59,7 @@ struct MaterialFeatures {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
+    size_t shaderPredicates{},unsupportedRegex{};
     size_t uidLegacy{},uidConflicts{};
     MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
@@ -90,6 +92,7 @@ public:
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
     const std::vector<ShaderRule> &shader_rules() const;
+    const std::vector<ShaderPredicate> &shader_predicates() const;
     bool persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first,int base=0) const;
     float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
