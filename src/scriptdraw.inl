@@ -147,8 +147,22 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
     in.outputs=layout.ps.outputs;
     material_bindings(s,layout,in);
-    for (size_t i=0;i<layout.vs.cb.size() && i<16;++i) in.vsSize[i]=layout.vs.cb[i].size/16;
-    for (size_t i=0;i<layout.ps.cb.size() && i<16;++i) in.psSize[i]=layout.ps.cb[i].size/16;
+    auto declare=[](auto &shader,auto &sizes,auto &stage) {
+        for(size_t i=0;i<shader.cb.size() && i<sizes.size();++i) {
+            auto &r=shader.cb[i];
+            sizes[i]=(r.used+15)/16;
+            stage.cbType[i]=r.used?(r.indexed?2:1):0;
+        }
+        for(size_t i=0;i<shader.t.size() && i<stage.type.size();++i) {
+            auto &r=shader.t[i];
+            const bool structured=r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            stage.type[i]=structured?2:1;
+            stage.dimension[i]=r.sampled2D?4:1;
+            stage.stride[i]=structured?r.stride:0;
+        }
+    };
+    declare(layout.vs,in.vsSize,in.vertex);
+    declare(layout.ps,in.psSize,in.pixel);
     in.resolve=[&](std::string_view name)->ef::View {
         if (auto i=slot_of(name,"vb");i>=0 && i<16) {
             auto stride=layout.dynamicStride?u32(s.strides[i]):layout.stride[i];

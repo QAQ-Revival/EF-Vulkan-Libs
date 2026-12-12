@@ -929,9 +929,15 @@ float Scripts::Impl::query(const Expr &e) {
         if (!input) return 0;
         u32 index=positive(arg(0));
         if (method=="cb_size") return index<16?float((n=="vs"?input->vsSize:input->psSize)[index]):0;
-        if (method=="cb_type") return index<16 && (n=="vs"?input->vsSize:input->psSize)[index]?1:0;
+        const auto &stage=n=="vs"?input->vertex:input->pixel;
+        if (method=="cb_type") return index<16?float(stage.cbType[index]):0;
         if (method=="srv_stride" || method=="srv_type" || method=="srv_dimension") {
             if (index>=128) return 0;
+            if (stage.type[index]) {
+                if (method=="srv_type") return float(stage.type[index]);
+                if (method=="srv_dimension") return float(stage.dimension[index]);
+                return float(stage.stride[index]);
+            }
             auto &v=view(intern(n+"-t"+std::to_string(index)));
             if (method=="srv_stride") return v.data?float(v.data->stride):0;
             if (method=="srv_dimension") return v.data?(v.data->image?4.f:1.f):0.f;

@@ -9,6 +9,8 @@ struct Register {
     u32 size, stride;
     bool uintImage{};
     bool sampled2D{};
+    u32 used{};
+    bool indexed{};
 };
 struct Interface {
     u32 outputs{};

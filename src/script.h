@@ -59,6 +59,11 @@ struct Input {
     int base{};
     u32 width = 1, height = 1;
     std::array<u32, 16> vsSize{}, psSize{};
+    struct Stage {
+        std::array<u32,128> type{},stride{},dimension{};
+        std::array<u32,16> cbType{};
+    };
+    Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};
     std::array<int,3> materials{-1,-1,-1};
     float vertexFilter=-1, pixelFilter=-1;

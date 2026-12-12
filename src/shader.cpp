@@ -9,6 +9,53 @@
 #include <regex>
 
 namespace ef {
+namespace {
+// EFMI uses two sizes for one uniform binding. A resource copy needs the
+// whole block. A shader test counts float4 registers up to the last access,
+// including only the used prefix of the final dynamically indexed record.
+struct Accesses {
+    std::unordered_map<u32,u32> constants;
+    std::unordered_map<u32,std::vector<std::span<const u32>>> chains;
+    std::unordered_set<u32> loaded;
+    void add(std::span<const u32> instruction) {
+        const auto opcode=instruction.front()&0xffff;
+        if (instruction.size()<4) return;
+        if (opcode==SpvOpConstant) constants[instruction[2]]=instruction[3];
+        else if (opcode==SpvOpAccessChain || opcode==SpvOpInBoundsAccessChain)
+            chains[instruction[3]].push_back(instruction.subspan(4));
+        else if (opcode==SpvOpLoad) loaded.insert(instruction[3]);
+    }
+    void describe(const SpvReflectDescriptorBinding &binding,Register &r) const {
+        if (loaded.contains(binding.spirv_id)) r.used=r.size;
+        auto list=chains.find(binding.spirv_id);
+        if (list==chains.end()) {if (binding.accessed) r.used=r.size;return;}
+        for(auto path:list->second) {
+            const SpvReflectBlockVariable *node=&binding.block;
+            size_t offset=0;
+            u32 bytes=r.size;
+            size_t depth=0;
+            for(auto index:path) {
+                auto n=constants.find(index);
+                if (depth<node->array.dims_count) {
+                    auto count=node->array.dims[depth++];
+                    if (!count || !node->array.stride) break;
+                    if (n==constants.end()) r.indexed=true;
+                    auto element=n==constants.end()?count-1:n->second;
+                    if (element>=count) break;
+                    bytes=node->array.stride;
+                    offset+=size_t(bytes)*element;
+                } else if (node->member_count && n!=constants.end() && n->second<node->member_count) {
+                    node=node->members+n->second;
+                    offset+=node->offset;
+                    bytes=node->size;
+                    depth=0;
+                } else break;
+            }
+            r.used=std::max(r.used,u32(std::min<size_t>(offset+bytes,r.size)));
+        }
+    }
+};
+}
 Interface reflect(std::span<const u32> words) {
     Interface out;
     SpvReflectShaderModule module{};
@@ -23,9 +70,11 @@ Interface reflect(std::span<const u32> words) {
     std::unordered_map<u32,bool> unsignedType;
     std::unordered_map<u32,u32> source;
     std::vector<u32> samples;
+    Accesses access;
     for (size_t pos=5;pos<words.size();) {
         auto n=words[pos]>>16;
         if (!n || n>words.size()-pos) break;
+        access.add(words.subspan(pos,n));
         if ((words[pos]&65535)==SpvOpVariable && n>=4) order.emplace(words[pos+2],pos);
         // Follow a sampled operand through loads and combined samplers
         // back to its descriptor variable. Shader declarations alone
@@ -63,6 +112,7 @@ Interface reflect(std::span<const u32> words) {
             r.stride=member.array.stride;
             if (!r.stride && member.type_description) r.stride=member.type_description->traits.array.stride;
         }
+        if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) access.describe(*b,r);
         out.bindings.push_back(r);
         switch (r.type) {
         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: out.cb.push_back(r); break;

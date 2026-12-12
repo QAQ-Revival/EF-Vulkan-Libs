@@ -32,6 +32,16 @@ int wmain(int argc,wchar_t **argv) {
             c=float4(uv,1,1);d=float4(0,0,0,uv.x);
         })",VK_SHADER_STAGE_FRAGMENT_BIT,error);
     if (fragment.empty()) return 2;
+    auto uniforms=ef::compile_hlsl(R"(
+        struct Instance { float4 row[16]; };
+        cbuffer Objects : register(b2) { Instance items[256]; }
+        float4 main(uint id:SV_VertexID) : SV_Position { return items[id].row[10]; }
+    )",VK_SHADER_STAGE_VERTEX_BIT,error);
+    auto blocks=ef::reflect(uniforms);
+    if (blocks.cb.size()!=1 || blocks.cb[0].size!=65536 || !blocks.cb[0].indexed || blocks.cb[0].used!=4091*16) {
+        if (!blocks.cb.empty()) std::cerr<<"CB size="<<blocks.cb[0].size<<" used="<<blocks.cb[0].used<<"\n";
+        return 6;
+    }
     ef::ShaderRule extra{};
     extra.temporaries="flag";
     extra.pattern=R"(dcl_output o1\.xyzw\ndcl_temps 1\n\z)";
