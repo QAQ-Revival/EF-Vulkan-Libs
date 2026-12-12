@@ -17,6 +17,7 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 * With frame generation, the log separates submitted game frames from presentations. The runtime consumes a signalled batch of Mod draws before starting another one if its first presentation has yet to arrive.
 * In adjacent frame samples, compare the depth image, mip and layer range across passes. A value of -1 means a dynamic depth or stencil setting was unavailable during sampling. For large instance blocks the log separates the shader declaration, descriptor range and accessible byte window.
 * The position and bone checksums cover up to 24 indexed vertices per replacement draw in sampled colour passes. Each pair reports current and previous data. The sample counts list instance records, positions, previous positions, current matrices and previous matrices in order. A zero count means there was no comparable CPU snapshot.
+* When a Mod deforms an original mesh, sampling can follow the caller's mapped indices. The three vb3 counts show how often the fourth vertex binding kept the game stream, used the replacement position stream or used a separate replacement.
 
 This is an experimental backend. General DX11 ShaderRegex translation, arbitrary custom graphics pipelines, indirect draws, inaccessible GPU-only data and complex multi-pass rendering still have limitations. See the [roadmap](ROADMAP.md).
 

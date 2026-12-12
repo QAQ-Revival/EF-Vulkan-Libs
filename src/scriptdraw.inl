@@ -186,7 +186,8 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
 
 // Compare two adjacent game frames using mapped data and bindings. Never
 // issue a GPU readback or log raw transforms and coordinates.
-static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const ef::Output &out) {
+static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const ef::Output &out,
+    std::span<const BatchDraw> batch={}) {
     const auto start=rt->sampleStart.load();
     const u32 sample=rt->frame-start;
     if (!start || sample>=2 || rt->samples.size()>=384) return;
@@ -251,9 +252,27 @@ static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const 
             else row<<entry->buffer.range;
             auto window=binding_view(s,layout,"vs-cb"+std::to_string(index));
             row<<" window="<<index<<"/"<<window.size();
-            if (in.outputs) {
+            if (in.outputs && !batch.empty()) {
                 ef::PoseSample pose;
-                for (const auto &part:out.draws) pose.add(part,index,layout.wide?layout.blendOffset:UINT32_MAX);
+                ef::PoseSample::CallerIndices caller;
+                u32 native=0,shared=0,separate=0;
+                for (size_t i=0;i<batch.size();++i) {
+                    const auto &draw=batch[i];
+                    if (!draw.ib.buffer && !caller.width) {
+                        const auto width=s.type==VK_INDEX_TYPE_UINT16?2u:4u;
+                        const auto offset=s.ib.offset+uint64_t(in.first)*width;
+                        caller={mapped_bytes({s.ib.buffer,offset},uint64_t(in.count)*width),width,in.first};
+                    }
+                    const auto a=draw.vb[0],b=draw.vb[3];
+                    const bool same=b.buffer && b.buffer==a.buffer && b.offset==a.offset;
+                    if (layout.perVertex[3]) {
+                        if (!b.buffer) ++native;
+                        else if (same) ++shared;
+                        else ++separate;
+                    }
+                    pose.add(out.draws[i],index,layout.wide?layout.blendOffset:UINT32_MAX,caller,same);
+                }
+                if (layout.perVertex[3]) row<<" vb3="<<native<<"/"<<shared<<"/"<<separate;
                 if (pose.configs || pose.vertices) {
                     row<<" config="<<std::hex<<pose.config<<" pos="<<pose.positions<<"/"<<pose.history
                        <<" blend="<<pose.blend<<" bones="<<pose.current<<"/"<<pose.previous<<std::dec
@@ -364,7 +383,7 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         ++rt->fallback;
         return false;
     }
-    if (rt->sampleStart) sample_draw(s,layout,in,result);
+    if (rt->sampleStart) sample_draw(s,layout,in,result,batch);
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->replaced;
     return result.skip;

@@ -68,7 +68,7 @@ int main() {
     model.vs[0]=allocate(1620*16);
     auto sample=[&] {
         ef::PoseSample result;
-        result.add({model,ef::Draw{1,1,0},1,0},2,8);
+        result.add({model,ef::Draw{1,1,0},1,0},2,8,{});
         return result;
     };
     const auto firstPose=sample();
@@ -80,6 +80,15 @@ int main() {
     const auto moved=sample();
     CHECK(moved.current!=firstPose.current && moved.previous==firstPose.previous);
     CHECK(moved.positions!=firstPose.positions && moved.history==firstPose.history);
+    auto original=model.ib.read().subspan(2);
+    ef::Slots deformed;
+    deformed.vb[0]=model.vb[0];
+    ef::Packet native{deformed,ef::Draw{1,27,0},1,0};
+    ef::PoseSample part;
+    part.add(native,2,UINT32_MAX,{original,2,27},true);
+    CHECK(part.vertices==1 && part.positions==moved.positions && part.history==part.positions);
+    part.add(native,2,UINT32_MAX,{original,2,28});
+    CHECK(part.vertices==1);
     ef::UploadRanges ranges;
     std::array<unsigned char,1024> page;
     page.fill(255);

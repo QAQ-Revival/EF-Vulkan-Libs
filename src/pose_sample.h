@@ -14,7 +14,11 @@ struct PoseSample {
         if (!v.data || v.data->mapped || !v.data->bytes || v.original>=0) return {};
         return v.read();
     }
-    void add(const Packet &p,u32 configSlot,u32 blendOffset) {
+    struct CallerIndices {
+        std::span<const unsigned char> bytes;
+        u32 width{},first{};
+    };
+    void add(const Packet &p,u32 configSlot,u32 blendOffset,CallerIndices caller,bool mirrored=false) {
         const auto &s=p.slots;
         const auto cb=resident(s.get(DrawSlots::VertexConstants,configSlot));
         u32 base[2]{};
@@ -23,18 +27,23 @@ struct PoseSample {
             config=crc32c(cb.data(),InstanceWindow::size,config);
             std::memcpy(base,cb.data()+5*16,sizeof(base));
         }
-        const auto ib=resident(s.ib);
-        if (ib.empty() || !p.draw.count) return;
-        const auto width=s.ib.index_width();
-        if (!width || uint64_t(p.draw.first)+p.draw.count>ib.size()/width) return;
-        const auto pos=resident(s.vb[0]),old=resident(s.vb[3]),weights=resident(s.vb[2]);
+        // A Mod can deform the vertex stream and keep the caller's IB.
+        // Its mapped span begins at the caller's first index, not at zero.
+        if (s.ib.data && (s.ib.original!=16 || s.ib.offset))
+            caller={resident(s.ib),s.ib.index_width(),0};
+        if (!p.draw.count || p.draw.first<caller.first || (caller.width!=2 && caller.width!=4)) return;
+        const auto first=p.draw.first-caller.first;
+        if (uint64_t(first)+p.draw.count>caller.bytes.size()/caller.width) return;
+        const auto &previousStream=s.vb[mirrored?0:3];
+        const auto pos=resident(s.vb[0]),old=resident(previousStream),weights=resident(s.vb[2]);
+        if (pos.empty() && old.empty() && weights.empty()) return;
         const auto skeleton=resident(s.get(DrawSlots::VertexViews,0));
         const auto stride=weights.empty()?0:s.vb[2].data->stride;
         const auto n=std::min(24u,p.draw.count);
         for (u32 i=0;i<n;++i) {
-            const auto at=p.draw.first+uint64_t(i)*p.draw.count/n;
+            const auto at=first+uint64_t(i)*p.draw.count/n;
             u32 index=0;
-            std::memcpy(&index,ib.data()+at*width,width);
+            std::memcpy(&index,caller.bytes.data()+at*caller.width,caller.width);
             const auto vertex=int64_t(index)+p.draw.base;
             if (vertex<0) continue;
             auto position=[&](const auto &bytes,const View &v,u32 &hash,u32 &count) {
@@ -43,7 +52,7 @@ struct PoseSample {
                 ++count;
             };
             position(pos,s.vb[0],positions,vertices);
-            position(old,s.vb[3],history,oldVertices);
+            position(old,previousStream,history,oldVertices);
             if (!s.wideBlend || uint64_t(blendOffset)+8>stride || size_t(vertex)>=weights.size()/stride) continue;
             auto record=weights.data()+vertex*stride;
             blend=crc32c(record,stride,blend);
