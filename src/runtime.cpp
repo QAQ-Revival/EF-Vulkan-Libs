@@ -80,6 +80,7 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
+    ef::SampledDepth depth;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
     std::shared_ptr<Framebuffer> framebuffer;
@@ -100,7 +101,8 @@ struct State {
 };
 struct Layout {
     PassTargets targets;
-    bool depthTest{},depthWrite{},stencil{},dynamicDepth{};
+    bool depthTest{},depthWrite{},stencil{};
+    u32 dynamicDepth{};
     VkCompareOp depthCompare{};
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
@@ -150,7 +152,8 @@ struct Runtime {
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
     uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
-    u32 sampleStart{},checkedWindows{},changedWindows{},unavailableWindows{};
+    std::atomic_uint sampleStart{};
+    u32 checkedWindows{},changedWindows{},unavailableWindows{};
     std::map<std::string,std::array<u32,2>> samples;
     struct KernelTime {uint64_t ns{};u32 calls{};};
     std::map<std::string,KernelTime> costs;
@@ -636,9 +639,10 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
                 auto s = dynamic->pDynamicStates[k];
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.dynamicStride=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed=false;
-                if (s==VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE || s==VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE ||
-                    s==VK_DYNAMIC_STATE_DEPTH_COMPARE_OP || s==VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE)
-                    layout.dynamicDepth=true;
+                if (s==VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE) layout.dynamicDepth|=1u<<ef::SampledDepth::Test;
+                if (s==VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE) layout.dynamicDepth|=1u<<ef::SampledDepth::Write;
+                if (s==VK_DYNAMIC_STATE_DEPTH_COMPARE_OP) layout.dynamicDepth|=1u<<ef::SampledDepth::Compare;
+                if (s==VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE) layout.dynamicDepth|=1u<<ef::SampledDepth::Stencil;
             }
         }
         for (u32 j = 0; j < input.vertexBindingDescriptionCount; ++j) {
@@ -988,6 +992,10 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     PROMOTED(CreateRenderPass2,KHR)
     PROMOTED(CmdBeginRenderPass2,KHR)
     PROMOTED(CmdBeginRendering,KHR)
+    PROMOTED(CmdSetDepthTestEnable,EXT)
+    PROMOTED(CmdSetDepthWriteEnable,EXT)
+    PROMOTED(CmdSetDepthCompareOp,EXT)
+    PROMOTED(CmdSetStencilTestEnable,EXT)
     PROMOTED(CmdCopyBufferToImage2,KHR)
     PROMOTED(CmdCopyBuffer2,KHR)
     PROMOTED(QueueSubmit2,KHR)

@@ -17,6 +17,17 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
+    ef::SampledDepth depth;
+    using D=ef::SampledDepth;
+    const unsigned dynamic=(1u<<D::Write)|(1u<<D::Compare);
+    depth.update(11,D::Write,0);
+    CHECK(depth.get(11,dynamic,D::Test,1)==1 && depth.get(11,dynamic,D::Write,1)==0);
+    CHECK(depth.get(11,dynamic,D::Compare,3)==-1);
+    depth.update(11,D::Compare,6);
+    CHECK(depth.get(11,dynamic,D::Compare,3)==6 && depth.get(11,dynamic,D::Write,1)==0);
+    CHECK(depth.get(12,dynamic,D::Compare,3)==-1);
+    depth.update(12,D::Write,1);
+    CHECK(depth.get(12,dynamic,D::Compare,3)==-1 && depth.get(12,dynamic,D::Write,0)==1);
     ef::DepthProbe ab;
     ef::Input actor{0x12345678,12,3};
     ef::Output native,mod;

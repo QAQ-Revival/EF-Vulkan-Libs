@@ -14,6 +14,7 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 * Read fragment ShaderRegex SpirvPattern sections for EFMI materials, including the extra parameter, glow and mask bindings used by RabbitFX. Shader changes need a game restart to recreate game pipelines. The runtime leaves the original pipeline intact if the revised SPIR-V does not validate.
 * See `ef-vulkan.log` beside the library for device selection, draw counts, fallback details and frame cost. A successfully executed command list alone cannot verify the final image.
 * For the temporary depth comparison, hold **F8** without modifiers while the game has focus. This omits original mesh draws without colour output for indexed regions recently replaced in a colour pass. Shadows may change. Release F8 to return to normal rendering. The log reports the number omitted and the recent frame pattern for each region. No setting is saved.
+* In adjacent frame samples, compare the depth image, mip and layer range across passes. A value of -1 means a dynamic depth or stencil setting was unavailable during sampling. For large instance blocks the log separates the shader declaration, descriptor range and accessible byte window.
 
 This is an experimental backend. General DX11 ShaderRegex translation, arbitrary custom graphics pipelines, indirect draws, inaccessible GPU-only data and complex multi-pass rendering still have limitations. See the [roadmap](ROADMAP.md).
 

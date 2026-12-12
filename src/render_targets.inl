@@ -101,8 +101,36 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         };
         for (u32 j=0;j<i->colorAttachmentCount && j<8;++j) attach(j,i->pColorAttachments[j].imageView);
         if (i->pDepthAttachment) attach(8,i->pDepthAttachment->imageView);
+        if (!targets.depth && i->pStencilAttachment) attach(8,i->pStencilAttachment->imageView);
     }
     next(cmd,i);
+}
+static void track_depth(VkCommandBuffer cmd,ef::SampledDepth::Field field,int value) {
+    if (!active.load() || !rt->sampleStart.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    if (const auto start=rt->sampleStart.load()) rt->commands[cmd].depth.update(start,field,value);
+}
+void onCmdSetDepthTestEnable(PFN_vkCmdSetDepthTestEnable next,VkCommandBuffer cmd,VkBool32 v) {
+    track_depth(cmd,ef::SampledDepth::Test,v!=0);
+    next(cmd,v);
+}
+void onCmdSetDepthWriteEnable(PFN_vkCmdSetDepthWriteEnable next,VkCommandBuffer cmd,VkBool32 v) {
+    track_depth(cmd,ef::SampledDepth::Write,v!=0);
+    next(cmd,v);
+}
+void onCmdSetDepthCompareOp(PFN_vkCmdSetDepthCompareOp next,VkCommandBuffer cmd,VkCompareOp op) {
+    track_depth(cmd,ef::SampledDepth::Compare,int(op));
+    next(cmd,op);
+}
+void onCmdSetStencilTestEnable(PFN_vkCmdSetStencilTestEnable next,VkCommandBuffer cmd,VkBool32 v) {
+    track_depth(cmd,ef::SampledDepth::Stencil,v!=0);
+    next(cmd,v);
+}
+static VkImageView attachment_view(const State &s,const PassTargets &targets,u32 slot) {
+    const auto index=targets.slots[slot].attachment;
+    if (index==VK_ATTACHMENT_UNUSED) return {};
+    if (s.dynamicTargets.known) return s.dynamicViews[slot];
+    return s.framebuffer && index<s.framebuffer->views.size()?s.framebuffer->views[index]:VK_NULL_HANDLE;
 }
 static ef::View target_view(const State &s,const PassTargets &targets,u32 slot) {
     const auto &ref=targets.slots[slot];
@@ -111,10 +139,7 @@ static ef::View target_view(const State &s,const PassTargets &targets,u32 slot) 
     auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
     image->width=extent.width;image->height=extent.height;image->image=true;
     image->format="dxgi"+std::to_string(ref.format);
-    VkImageView view{};
-    if (s.dynamicTargets.known) view=s.dynamicViews[slot];
-    else if (s.framebuffer && ref.attachment<s.framebuffer->views.size()) view=s.framebuffer->views[ref.attachment];
-    auto found=rt->desc.imageViews.find(view);
+    auto found=rt->desc.imageViews.find(attachment_view(s,targets,slot));
     if (found!=rt->desc.imageViews.end()) {
         auto meta=rt->desc.images.find(found->second.image);
         if (meta!=rt->desc.images.end()) image->identify_game_view(meta->second.serial);

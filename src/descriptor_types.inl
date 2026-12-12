@@ -56,7 +56,7 @@ struct DescriptorState {
         uint64_t serial{};
     };
     std::unordered_map<VkImage,ImageInfo> images;
-    struct ViewInfo { VkImage image; u32 format,level; uint64_t serial; };
+    struct ViewInfo { VkImage image; u32 format,level; uint64_t serial; u32 layer,layers; };
     std::unordered_map<VkImageView,ViewInfo> imageViews;
     std::unordered_map<VkRenderPass,std::vector<PassTargets>> passes;
     std::unordered_map<VkFramebuffer,std::shared_ptr<Framebuffer>> frames;

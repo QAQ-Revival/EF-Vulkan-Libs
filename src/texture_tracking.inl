@@ -9,9 +9,12 @@ VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const
 }
 VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *info,const VkAllocationCallbacks *a,VkImageView *view) {
     auto r=api.CreateImageView(d,info,a,view);
-    if (r==VK_SUCCESS && d==active.load() && info->viewType==VK_IMAGE_VIEW_TYPE_2D) {
+    const auto &range=info->subresourceRange;
+    if (r==VK_SUCCESS && d==active.load() && (info->viewType==VK_IMAGE_VIEW_TYPE_2D ||
+        (info->viewType==VK_IMAGE_VIEW_TYPE_2D_ARRAY && (range.aspectMask&(VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT))))) {
         std::unique_lock lock(rt->guard);
-        rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),info->subresourceRange.baseMipLevel,++rt->nextResource};
+        rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),range.baseMipLevel,
+            ++rt->nextResource,range.baseArrayLayer,range.layerCount};
     }
     return r;
 }

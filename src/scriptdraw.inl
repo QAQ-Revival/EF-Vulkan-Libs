@@ -188,8 +188,9 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
 // Compare two adjacent game frames using mapped data and bindings. Never
 // issue a GPU readback or log raw transforms and coordinates.
 static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const ef::Output &out) {
-    const u32 sample=rt->frame-rt->sampleStart;
-    if (!rt->sampleStart || sample>=2 || rt->samples.size()>=384) return;
+    const auto start=rt->sampleStart.load();
+    const u32 sample=rt->frame-start;
+    if (!start || sample>=2 || rt->samples.size()>=384) return;
     std::ostringstream row;
     row<<std::hex<<in.hash<<std::dec<<"["<<in.first<<"+"<<in.count<<"]"
        <<" i="<<in.start<<"+"<<in.instances<<" outputs="<<in.outputs
@@ -228,15 +229,30 @@ static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const 
         if (in.depth) {
             auto depth=target_view(s,targets,8);
             if (depth.data) row<<"@"<<std::hex<<depth.data->identity<<std::dec;
-            if (layout.dynamicDepth) row<<" dynamic";
-            else row<<" test="<<layout.depthTest<<" write="<<layout.depthWrite<<" cmp="<<int(layout.depthCompare)
-                    <<" stencil="<<layout.stencil;
+            auto found=rt->desc.imageViews.find(attachment_view(s,targets,8));
+            if (found!=rt->desc.imageViews.end()) {
+                auto &view=found->second;
+                row<<" mip="<<view.level<<" layer="<<view.layer<<"+"<<view.layers;
+            }
+            using D=ef::SampledDepth;
+            row<<" test="<<s.depth.get(start,layout.dynamicDepth,D::Test,layout.depthTest)
+               <<" write="<<s.depth.get(start,layout.dynamicDepth,D::Write,layout.depthWrite)
+               <<" cmp="<<s.depth.get(start,layout.dynamicDepth,D::Compare,int(layout.depthCompare))
+               <<" stencil="<<s.depth.get(start,layout.dynamicDepth,D::Stencil,layout.stencil);
+            if (layout.dynamicDepth) row<<" dynamic="<<layout.dynamicDepth;
         }
         for (auto index:{2,1,3}) {
             if (in.vsSize[index]<4000) continue;
+            const auto &reg=layout.vs.cb[index];
+            u32 offset=0;
+            const auto *entry=descriptor(s,reg,offset);
+            row<<" block="<<reg.set<<"."<<reg.binding<<"/"<<reg.size<<" range=";
+            if (!entry || !entry->buffer.buffer) row<<"missing";
+            else if (entry->buffer.range==VK_WHOLE_SIZE) row<<"whole";
+            else row<<entry->buffer.range;
             auto window=binding_view(s,layout,"vs-cb"+std::to_string(index));
-            if (window.size()<256 || !window.data || !window.data->mapped) continue;
             row<<" window="<<index<<"/"<<window.size();
+            if (window.size()<256 || !window.data || !window.data->mapped) continue;
             window.length=256;
             auto bytes=window.read();
             if (bytes.size()!=256) {row<<" unmapped";break;}
