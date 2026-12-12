@@ -129,6 +129,13 @@ int wmain(int argc,wchar_t **argv) {
        sampled.t[sampled.sampled[0]].binding!=33 || sampled.t[sampled.sampled[1]].binding!=32) return 5;
     auto patched=ef::patch_fragment(fragment,layout,2,{extra},error);
     if(patched.words.empty()){std::cerr<<"Patch outputs="<<layout.outputs<<" "<<error<<"\n";return 3;}
+    auto rejected=extra;
+    rejected.pattern="dcl_output o7";
+    auto captured=extra;
+    captured.steps[0].search=R"(^%zz_in_loc(0) = (OpVariable) %zz_ptr_Input_v2float Input$)";
+    auto equivalent=ef::patch_fragment(fragment,layout,2,{rejected,captured},error);
+    if (equivalent.words!=patched.words || equivalent.matched!=1 || !error.empty()) return 21;
+    if (!ef::patch_fragment(fragment,layout,2,{rejected},error).words.empty()) return 22;
     if(argc>2) {
         ef::Scripts mods;
         mods.load(argv[2]);

@@ -22,15 +22,24 @@ bool replace(string &text,const string &pattern,const string &replacement) {
     Regex re(pcre2_compile(reinterpret_cast<PCRE2_SPTR>(normalized.data()),normalized.size(),PCRE2_MULTILINE,&error,&pos,nullptr),pcre2_code_free);
     if (!re) return false;
     MatchContext ctx(pcre2_match_context_create(nullptr),pcre2_match_context_free);
+    if (!ctx) return false;
     pcre2_set_match_limit(ctx.get(),1000000);
     pcre2_set_depth_limit(ctx.get(),30000);
+    if (replacement.empty()) {
+        // A pattern without a replacement is a predicate. A zero return
+        // means the captures did not fit, but the match still succeeded.
+        std::unique_ptr<pcre2_match_data,decltype(&pcre2_match_data_free)> match(
+            pcre2_match_data_create(1,nullptr),pcre2_match_data_free);
+        return match && pcre2_match(re.get(),reinterpret_cast<PCRE2_SPTR>(text.data()),
+            text.size(),0,0,match.get(),ctx.get())>=0;
+    }
     auto flags=PCRE2_SUBSTITUTE_EXTENDED|PCRE2_SUBSTITUTE_UNSET_EMPTY;
     string output(text.size()+3*replacement.size()+4096,'\0');
     size_t length=output.size();
     auto n=pcre2_substitute(re.get(),reinterpret_cast<PCRE2_SPTR>(text.data()),text.size(),0,flags,nullptr,ctx.get(),
         reinterpret_cast<PCRE2_SPTR>(replacement.data()),replacement.size(),reinterpret_cast<PCRE2_UCHAR *>(output.data()),&length);
     if (n<=0) return false;
-    if (!replacement.empty()) {output.resize(length);text=std::move(output);}
+    output.resize(length);text=std::move(output);
     return true;
 }
 static void replace_all(string &s,string_view from,string_view to) {
@@ -64,16 +73,30 @@ struct Module {
         types[name]=name;
         declarations+=name+" = "+declaration+"\n";
     }
-    void collect(const string &source) {
-        std::istringstream lines(source);
-        for(string line;std::getline(lines,line);) {
-            std::istringstream fields(line);
-            string id,op,a,b,c;
-            fields>>id>>op>>a>>b>>c;
+    void collect(string_view source) {
+        while (!source.empty()) {
+            const auto end=source.find('\n');
+            auto line=source.substr(0,end);
+            source=end==source.npos?string_view{}:source.substr(end+1);
+            auto fields=line;
+            auto token=[&]() {
+                const auto start=fields.find_first_not_of(" \t\r");
+                if (start==fields.npos) return string{};
+                fields.remove_prefix(start);
+                const auto length=fields.find_first_of(" \t\r");
+                string value(fields.substr(0,length));
+                fields.remove_prefix(value.size());
+                return value;
+            };
+            auto id=token(),op=token(),a=token();
+            // All types, locations and interface variables are global.
+            // Function bodies often account for most of the module.
+            if (op=="=" && a=="OpFunction") break;
             if(id=="OpEntryPoint" && op=="Fragment") names[a]="%zz_main";
             if(id=="OpCapability" && op=="ImageQuery") imageQuery=true;
-            if(id=="OpDecorate" && a=="Location") locations[op]=b;
+            if(id=="OpDecorate" && a=="Location") locations[op]=token();
             if(op!="=") continue;
+            auto b=token(),c=token();
             string name;
             if(a=="OpExtInstImport" && b=="\"GLSL.std.450\"") {name="%zz_glsl";glsl=true;}
             else if(a=="OpTypeInt" && b=="32") name=c=="1"?"%zz_int":"%zz_uint";
@@ -132,6 +155,11 @@ Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32
     if (rules.empty() || words.size()<6 || !interface.outputs) return {};
     const auto version=words[1];
     if (version<0x10000 || version>0x10600) return {};
+    auto desc=declarations(interface);
+    std::vector<size_t> candidates;
+    for (size_t i=0;i<rules.size();++i)
+        if (replace(desc,rules[i].pattern,"")) candidates.push_back(i);
+    if (candidates.empty()) return {};
     const spv_target_env envs[]={SPV_ENV_UNIVERSAL_1_0,SPV_ENV_UNIVERSAL_1_1,SPV_ENV_UNIVERSAL_1_2,
         SPV_ENV_UNIVERSAL_1_3,SPV_ENV_UNIVERSAL_1_4,SPV_ENV_UNIVERSAL_1_5,SPV_ENV_UNIVERSAL_1_6};
     spvtools::SpirvTools tools(envs[(version>>8)&255]);
@@ -178,21 +206,20 @@ Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32
         text.insert(text.find('\n',entry)," %IniParams %t60 %t61");
     }
     Patched result;
-    auto desc=declarations(interface);
-    u32 group=0;
-    for(const auto &rule:rules) {
-        ++group;
-        if (!replace(desc,rule.pattern,"")) continue;
-        auto work=text;
+    for (auto index:candidates) {
+        const auto &rule=rules[index];
+        const auto group=index+1;
+        string work;
         bool match=true,changed=false;
         for (auto &step:rule.steps) {
             auto value=step.replace;
             if (!value.empty()) {
+                if (!changed) work=text;
                 std::istringstream names(rule.temporaries);
                 for(string name;names>>name;) replace_all(value,"${"+name+"}","%ef"+std::to_string(group)+"_"+name);
                 changed=true;
             }
-            if (!replace(work,step.search,value)) {match=false;break;}
+            if (!replace(changed?work:text,step.search,value)) {match=false;break;}
         }
         if (match && changed) {
             text=std::move(work);
