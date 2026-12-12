@@ -127,6 +127,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
   src/vulkan/draw/indexed_draw.cpp
+  src/vulkan/draw/indirect.cpp src/vulkan/draw/indirect.h
   src/vulkan/draw/materials.cpp
   src/vulkan/draw/mesh_cache.h
   src/vulkan/draw/packet.cpp src/vulkan/draw/packet.h
@@ -197,6 +198,10 @@ add_executable(residency_tests tests/residency.cpp)
 target_compile_definitions(residency_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(residency_tests PRIVATE efruntime user32)
 add_test(NAME residency COMMAND residency_tests)
+add_executable(indirect_tests tests/indirect.cpp)
+target_compile_definitions(indirect_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(indirect_tests PRIVATE efruntime user32)
+add_test(NAME indirect COMMAND indirect_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

@@ -12,7 +12,7 @@ static void record_indices(VkCommandBuffer cmd,VkBuffer dst,auto append) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
     auto it=rt->buffers.find(dst);
-    if (it==rt->buffers.end() || !it->second.index || it->second.gpuWritable) return;
+    if (it==rt->buffers.end() || (!it->second.index && !it->second.indirect) || it->second.gpuWritable) return;
     append(index_commands(rt->commands[cmd]).writes,it->second);
 }
 static void track_buffer_upload(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 count,const auto *copies) {
@@ -55,9 +55,31 @@ void onCmdFillBuffer(PFN_vkCmdFillBuffer next,VkCommandBuffer cmd,VkBuffer dst,V
     next(cmd,dst,offset,size,pattern);
 }
 
+// Neither image readback nor query results are available when recording.
+// They may overwrite previous inline arguments or an index upload.
+static void invalidate(VkCommandBuffer cmd,VkBuffer buffer) {
+    record_indices(cmd,buffer,[&](auto &writes,const Region &r) {
+        writes.push_back({IndexWrite::Invalidate,buffer,r.serial,0,r.size});
+    });
+}
+void onCmdCopyImageToBuffer(PFN_vkCmdCopyImageToBuffer next,VkCommandBuffer cmd,VkImage src,VkImageLayout layout,
+                            VkBuffer dst,u32 count,const VkBufferImageCopy *regions) {
+    invalidate(cmd,dst);
+    next(cmd,src,layout,dst,count,regions);
+}
+void onCmdCopyImageToBuffer2(PFN_vkCmdCopyImageToBuffer2 next,VkCommandBuffer cmd,const VkCopyImageToBufferInfo2 *info) {
+    invalidate(cmd,info->dstBuffer);
+    next(cmd,info);
+}
+void onCmdCopyQueryPoolResults(PFN_vkCmdCopyQueryPoolResults next,VkCommandBuffer cmd,VkQueryPool pool,
+                               u32 first,u32 count,VkBuffer dst,VkDeviceSize offset,VkDeviceSize stride,VkQueryResultFlags flags) {
+    invalidate(cmd,dst);
+    next(cmd,pool,first,count,dst,offset,stride,flags);
+}
+
 void apply_index_write(IndexBatch &batch,const IndexWrite &w) {
     auto dst=rt->buffers.find(w.dst);
-    if (dst==rt->buffers.end() || dst->second.serial!=w.serial || w.offset>=dst->second.size ||
+    if (dst==rt->buffers.end() || !dst->second.index || dst->second.serial!=w.serial || w.offset>=dst->second.size ||
         w.length>dst->second.size-w.offset) return;
     auto &pending=batch[w.dst];
     if (pending.serial!=w.serial) {
@@ -65,6 +87,7 @@ void apply_index_write(IndexBatch &batch,const IndexWrite &w) {
         pending={w.serial,base,base?std::make_shared<ef::IndexUploads>(*base):std::make_shared<ef::IndexUploads>()};
     }
     auto &target=*pending.bytes;
+    if (w.kind==IndexWrite::Invalidate) return target.invalidate(w.offset,w.length);
     if (w.kind==IndexWrite::Fill) return target.fill(w.offset,w.length,w.pattern);
     if (w.kind==IndexWrite::Update) return target.write(w.offset,*w.data);
 

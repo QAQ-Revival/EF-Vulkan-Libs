@@ -66,6 +66,10 @@ void log_frame() {
                <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
     }
     auto &m=rt->metrics;
+    if (m.indirectCalls)
+        rt->log<<"indirect calls="<<std::exchange(m.indirectCalls,0ull)<<" known="<<std::exchange(m.indirectKnown,0ull)
+               <<" expandedDraws="<<std::exchange(m.indirectDraws,0ull)<<" unresolved="<<std::exchange(m.indirectUnresolved,0ull)
+               <<" drawIndex="<<std::exchange(m.indirectDrawIndex,0ull)<<'\n';
     if (m.deferred || m.immediate || m.builtVariants || m.failedVariants || m.variantFirstUse.ns)
         rt->log<<"variants deferred="<<std::exchange(m.deferred,0ull)<<" immediate="<<std::exchange(m.immediate,0ull)
                <<" candidates="<<std::exchange(m.possibleVariants,0ull)<<" built="<<std::exchange(m.builtVariants,0ull)

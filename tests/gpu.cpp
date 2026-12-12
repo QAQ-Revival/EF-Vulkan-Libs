@@ -261,7 +261,8 @@ ${end} = OpLabel\n
     API(CmdCopyBuffer); API(CmdUpdateBuffer); API(CmdFillBuffer);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
-    API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
+    API(CmdBindPipeline); API(CmdDrawIndexed); API(CmdDrawIndexedIndirect);
+    API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(QueueSubmit);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
     API(CreateDescriptorUpdateTemplate); API(UpdateDescriptorSetWithTemplate); API(DestroyDescriptorUpdateTemplate);
@@ -308,8 +309,8 @@ ${end} = OpLabel\n
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
     VkBuffer deviceIB;
     VkDeviceMemory indexMemory;
-    bi.size=20;
-    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bi.size=64;
+    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     VK(CreateBuffer(d,&bi,nullptr,&deviceIB));
     vkGetBufferMemoryRequirements(d,deviceIB,&requirements);
     ma.allocationSize=requirements.size;
@@ -480,10 +481,13 @@ ${end} = OpLabel\n
     memset(static_cast<char*>(dst)+288,1,8);
     VkBufferCopy copies[]={{8,8,4},{288,12,8}};
     CmdCopyBuffer(cmd,b,deviceIB,2,copies);
+    VkDrawIndexedIndirectCommand indirect[]={{3,1,0,0,0},{3,1,3,0,0}};
+    CmdUpdateBuffer(cmd,deviceIB,24,sizeof(indirect),indirect);
+    indirect[0]={};indirect[1]={};
     VkMemoryBarrier indexReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     indexReady.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-    indexReady.dstAccessMask=VK_ACCESS_INDEX_READ_BIT;
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+    indexReady.dstAccessMask=VK_ACCESS_INDEX_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                          0,1,&indexReady,0,nullptr,0,nullptr);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
@@ -522,7 +526,8 @@ ${end} = OpLabel\n
         if (i==22) static_cast<unsigned char*>(dst)[323]=0;
         const auto first=i<14?i*3:(i==16 || i==17)?27u:i>=21?42u+3*(i-21):33u;
         vkCmdBeginQuery(cmd,qp,i,0);
-        CmdDrawIndexed(cmd,3,1,first,0,i>=17?1:0);
+        if (i<2) CmdDrawIndexedIndirect(cmd,deviceIB,24+i*sizeof(indirect[0]),1,0);
+        else CmdDrawIndexed(cmd,3,1,first,0,i>=17?1:0);
         vkCmdEndQuery(cmd,qp,i);
         if (i==22) static_cast<unsigned char*>(dst)[323]=255;
     }
@@ -573,6 +578,7 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
     CHECK(metrics.builtVariants && !metrics.failedVariants);
+    CHECK(metrics.indirectCalls==2 && metrics.indirectDraws==2 && !metrics.indirectUnresolved);
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
              <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);

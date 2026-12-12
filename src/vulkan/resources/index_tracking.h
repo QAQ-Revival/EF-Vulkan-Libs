@@ -4,7 +4,7 @@
 namespace ef::vk {
 struct CommandState;
 struct IndexWrite {
-    enum Kind { Copy,Update,Fill } kind;
+    enum Kind { Copy,Update,Fill,Invalidate } kind;
     VkBuffer dst;
     uint64_t serial;
     VkDeviceSize offset,length;

@@ -91,13 +91,15 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
     auto r = api.CreateBuffer(d, i, a, b);
     if (r == VK_SUCCESS && d == active.load() && (i->usage & (VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-        VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))) {
         std::unique_lock lock(rt->guard);
         auto &buffer=rt->buffers[*b];
         buffer = {nullptr,0,i->size,(i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextResource};
         buffer.gpuWritable=(i->usage&(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|
             VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT))!=0;
         buffer.transferDst=(i->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)!=0;
+        buffer.indirect=(i->usage&VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
+            !(i->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) && !i->flags;
     }
     return r;
 }

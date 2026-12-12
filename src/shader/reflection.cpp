@@ -100,6 +100,9 @@ Interface reflect(std::span<const u32> words) {
         // back to its descriptor variable. Shader declarations alone
         // include resources never used by the current game pass.
         const u32 op=words[pos]&65535;
+        if ((op==SpvOpDecorate && n>=4 && words[pos+2]==SpvDecorationBuiltIn && words[pos+3]==SpvBuiltInDrawIndex) ||
+            (op==SpvOpMemberDecorate && n>=5 && words[pos+3]==SpvDecorationBuiltIn && words[pos+4]==SpvBuiltInDrawIndex))
+            out.drawIndex=true;
         if (deterministic && ((op==SpvOpCapability && n>=2 && words[pos+1]!=SpvCapabilityShader) ||
             (op>=SpvOpAtomicLoad && op<=SpvOpAtomicXor) || op==SpvOpControlBarrier ||
             op==SpvOpMemoryBarrier || op==SpvOpAtomicFlagTestAndSet || op==SpvOpAtomicFlagClear ||

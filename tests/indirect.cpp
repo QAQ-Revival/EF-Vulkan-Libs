@@ -1,0 +1,69 @@
+#include "vulkan/draw/indirect.h"
+#include "vulkan/hooks.h"
+#include "vulkan/runtime_state.h"
+#include <iostream>
+
+#define CHECK(x) do {if (!(x)) {std::cerr<<"Failed at "<<__LINE__<<": "<<#x<<"\n";return 1;}} while(0)
+using namespace ef::vk;
+using ef::u32;
+namespace {
+unsigned forwarded{};
+void VKAPI_CALL original(VkCommandBuffer,VkBuffer,VkDeviceSize,VkBuffer,VkDeviceSize,u32,u32) {++forwarded;}
+}
+int main() {
+    const auto buffer=reinterpret_cast<VkBuffer>(1);
+    const auto cmd=reinterpret_cast<VkCommandBuffer>(2);
+    const auto pipeline=reinterpret_cast<VkPipeline>(3);
+    auto runtime=std::make_unique<Runtime>();
+    rt=runtime.get();
+    auto &r=rt->buffers[buffer];
+    r.size=256;r.serial=3;r.indirect=true;
+    auto &s=rt->commands[cmd];
+    s.pipeline=pipeline;
+    auto &vs=rt->pipelines[pipeline].vs;
+    vs.stage=VK_SHADER_STAGE_VERTEX_BIT;
+    auto bytes=std::make_shared<ef::Bytes>(48);
+    const VkDrawIndexedIndirectCommand a{18,5,8,-9,7},b{6,3,9,1,11};
+    std::memcpy(bytes->data(),&a,sizeof(a));
+    std::memcpy(bytes->data()+24,&b,sizeof(b));
+    const u32 amount=9;
+    std::memcpy(bytes->data()+44,&amount,4);
+    auto &writes=index_commands(s).writes;
+    IndexWrite update{IndexWrite::Update,buffer,3,80,48};
+    update.data=bytes;writes.push_back(update);
+    const Bound base{buffer,80};
+    IndirectDraws draws;
+    u32 count=2;
+    CHECK(IndirectDraws::read_count(writes,r,{buffer,124},count) && count==2);
+    CHECK(draws.load(writes,r,base,count,24));
+    CHECK(draws[0].indexCount==18 && draws[0].instanceCount==5 && draws[0].vertexOffset==-9);
+    CHECK(draws[1].firstIndex==9 && draws[1].firstInstance==11);
+    CHECK(draws.load(writes,r,base,1,0));
+    CHECK(!draws.load(writes,r,base,2,0));
+    CHECK(!draws.load(writes,r,{buffer,81},1,0));
+    CHECK(!draws.load(writes,r,base,3,24));
+    CHECK(!draws.load(writes,r,{buffer,UINT64_MAX-7},1,0));
+    r.gpuWritable=true;
+    CHECK(!draws.load(writes,r,base,1,0));
+    r.gpuWritable=false;
+    ++r.serial;
+    CHECK(!draws.load(writes,r,base,1,0));
+    --r.serial;
+    track_meshes.store(true);
+    vs.drawIndex=true;
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    CHECK(forwarded==1 && rt->metrics.indirectDrawIndex==1);
+    vs.drawIndex=false;
+    for (auto kind:{IndexWrite::Fill,IndexWrite::Copy,IndexWrite::Invalidate}) {
+        writes.push_back({kind,buffer,3,104,4});
+        CHECK(draws.load(writes,r,base,1,0));
+        CHECK(!draws.load(writes,r,base,2,24));
+        onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+        writes.pop_back();
+    }
+    CHECK(forwarded==4 && rt->metrics.indirectUnresolved==3);
+    // Later recordings cannot borrow arguments from an earlier submission.
+    writes.clear();
+    CHECK(!draws.load(writes,r,base,1,0));
+    return 0;
+}

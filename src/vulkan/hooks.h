@@ -26,6 +26,11 @@ void onCmdUpdateBuffer(PFN_vkCmdUpdateBuffer next,VkCommandBuffer cmd,VkBuffer d
                        VkDeviceSize size,const void *data);
 void onCmdFillBuffer(PFN_vkCmdFillBuffer next,VkCommandBuffer cmd,VkBuffer dst,VkDeviceSize offset,
                      VkDeviceSize size,u32 pattern);
+void onCmdCopyImageToBuffer(PFN_vkCmdCopyImageToBuffer next,VkCommandBuffer cmd,VkImage src,VkImageLayout layout,
+                            VkBuffer dst,u32 count,const VkBufferImageCopy *regions);
+void onCmdCopyImageToBuffer2(PFN_vkCmdCopyImageToBuffer2 next,VkCommandBuffer cmd,const VkCopyImageToBufferInfo2 *info);
+void onCmdCopyQueryPoolResults(PFN_vkCmdCopyQueryPoolResults next,VkCommandBuffer cmd,VkQueryPool pool,
+                               u32 first,u32 count,VkBuffer dst,VkDeviceSize offset,VkDeviceSize stride,VkQueryResultFlags flags);
 
 // resources/descriptors.cpp
 VkResult VKAPI_CALL onCreateDescriptorSetLayout(VkDevice d,const VkDescriptorSetLayoutCreateInfo *ci,const VkAllocationCallbacks *a,VkDescriptorSetLayout *out);
@@ -104,6 +109,10 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
 
 // draw/indexed_draw.cpp
 void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start);
+void onCmdDrawIndexedIndirect(PFN_vkCmdDrawIndexedIndirect next,VkCommandBuffer cmd,VkBuffer args,
+                              VkDeviceSize offset,u32 count,u32 stride);
+void onCmdDrawIndexedIndirectCount(PFN_vkCmdDrawIndexedIndirectCount next,VkCommandBuffer cmd,VkBuffer args,
+                                   VkDeviceSize offset,VkBuffer countBuffer,VkDeviceSize countOffset,u32 maximum,u32 stride);
 
 // frame/frame.cpp
 void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapchainKHR swapchain,const VkSetLatencyMarkerInfoNV *info);
