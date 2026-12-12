@@ -18,7 +18,9 @@ struct Data {
     std::filesystem::path file;
     Bytes bytes;
     std::string format;
-    std::function<Bytes()> fetch;
+    // Borrow mapped bytes under the recording registry lock. No pointer
+    // to game memory is retained when that lock is released.
+    std::function<std::span<const unsigned char>()> mapped;
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
     bool image{};

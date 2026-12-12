@@ -40,7 +40,7 @@ void VKAPI_CALL onCmdCopyBufferToImage(VkCommandBuffer cmd,VkBuffer buffer,VkIma
                 // EFMI hashes the top-level upload followed by the original
                 // 2D description, in the compatibility format used by INIs.
                 const u32 desc[]{im.width,im.height,im.mips,1,im.format,1,0,0,8,0,0};
-                im.hash=(size && data.size()==size)?ef::crc32c(desc,sizeof(desc),ef::crc32c(data.data(),size)):0;
+                im.hash=(size && data.size()==size)?ef::crc32c(desc,sizeof(desc),ef::mapped_crc(data.data(),size)):0;
             }
         }
     }
@@ -52,6 +52,7 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
         auto it=rt->buffers.find(dst);
         if (it!=rt->buffers.end() && it->second.index && it->second.size<=64ull*1024*1024) {
             auto &r=it->second;
+            r.regions.clear();
             for(u32 i=0;i<count;++i) {
                 const auto &c=copies[i];
                 auto data=mapped_bytes({src,c.srcOffset},c.size);
@@ -60,7 +61,7 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
                     continue;
                 }
                 if (r.uploaded.size()<r.size) r.uploaded.resize(r.size);
-                memmove(r.uploaded.data()+c.dstOffset,data.data(),data.size());
+                ef::copy_mapped(r.uploaded.data()+c.dstOffset,data.data(),data.size());
             }
         }
     }

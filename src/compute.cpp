@@ -230,7 +230,7 @@ struct Kernels::Impl {
             else if (r.binding<16) v=cs.cb[r.binding];
             else return false;
             auto data=r.binding==15?std::span<const unsigned char>(reinterpret_cast<const unsigned char *>(cs.params.data()),sizeof(cs.params)):v.read();
-            if (data.empty() && r.binding>=192) return false;
+            if (r.binding>=192 && (data.empty() || v.data->mapped)) return false;
             size_t length=std::max<size_t>(data.size(),r.size);
             if (!length) length=std::max<size_t>(16,r.stride);
             if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;

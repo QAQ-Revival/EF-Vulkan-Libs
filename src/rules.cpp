@@ -10,6 +10,34 @@ namespace ef {
 namespace fs = std::filesystem;
 using std::string;
 using std::string_view;
+// DWORD-at-a-time reads of write-combined GPU apertures serialize PCIe
+// transactions. Read aligned cache lines into ordinary RAM before hashing.
+void copy_mapped(void *to,const void *from,size_t n) {
+    auto *src=static_cast<const unsigned char *>(from);
+    auto *dst=static_cast<unsigned char *>(to);
+    const size_t head=std::min(n,(16-(uintptr_t(src)&15))&size_t(15));
+    if (head) {std::memcpy(dst,src,head);src+=head;dst+=head;n-=head;}
+    for (;n>=64;n-=64,src+=64,dst+=64) {
+        auto *in=(__m128i *)src;
+        __m128i a=_mm_stream_load_si128(in),b=_mm_stream_load_si128(in+1);
+        __m128i c=_mm_stream_load_si128(in+2),d=_mm_stream_load_si128(in+3);
+        auto *out=reinterpret_cast<__m128i *>(dst);
+        _mm_storeu_si128(out,a); _mm_storeu_si128(out+1,b);
+        _mm_storeu_si128(out+2,c); _mm_storeu_si128(out+3,d);
+    }
+    if (n) std::memcpy(dst,src,n);
+}
+u32 mapped_crc(const unsigned char *data,size_t length) {
+    alignas(64) unsigned char local[16384];
+    u32 hash=0;
+    while (length) {
+        auto chunk=std::min(length,sizeof(local));
+        copy_mapped(local,data,chunk);
+        hash=crc32c(local,chunk,hash);
+        data+=chunk; length-=chunk;
+    }
+    return hash;
+}
 
 u32 crc32c(const void *data, size_t length, u32 seed) {
     const auto *src = static_cast<const unsigned char *>(data);

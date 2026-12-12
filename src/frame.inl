@@ -68,6 +68,7 @@ static void present_scripts() {
     if (reload && !rt->reloadKey) {
         rt->scripts.persist(rt->base/"ef-vulkan-user.ini");
         rt->kernels.reload();
+        rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();

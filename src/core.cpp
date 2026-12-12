@@ -8,7 +8,6 @@
 namespace ef {
 bool Data::load() {
     if (!bytes.empty()) return true;
-    if (fetch) { bytes=fetch();fetch={};return !bytes.empty(); }
     if (file.empty() || image) return false;
     std::ifstream f(file, std::ios::binary | std::ios::ate);
     auto length = f.tellg();
@@ -24,6 +23,11 @@ size_t View::size() const {
     return data->bytes.size()-offset;
 }
 std::span<const unsigned char> View::read() const {
+    if (data && data->mapped) {
+        auto bytes=data->mapped();
+        if (offset>bytes.size() || length>bytes.size()-offset) return {};
+        return bytes.subspan(offset,length);
+    }
     if (!data || !data->load() || offset > data->bytes.size() || size() > data->bytes.size()-offset) return {};
     return {data->bytes.data()+offset,size()};
 }
@@ -32,7 +36,9 @@ View View::copy() const {
     auto src = read();
     if (src.empty()) return {};
     View result{std::make_shared<Data>()};
-    result.data->bytes.assign(src.begin(),src.end());
+    result.data->bytes.resize(src.size());
+    if (data->mapped) copy_mapped(result.data->bytes.data(),src.data(),src.size());
+    else std::memcpy(result.data->bytes.data(),src.data(),src.size());
     result.data->format = data->format;
     result.data->stride = data->stride;
     result.data->sourceStride = data->sourceStride ? data->sourceStride : data->stride;
@@ -53,7 +59,7 @@ struct Buffer {
         return value;
     }
     template<class T> void put(size_t i, T value) {
-        if (!write || i >= bytes.size()/sizeof(T)) throw Invalid{};
+        if (!write || !v.data || v.data->mapped || i >= bytes.size()/sizeof(T)) throw Invalid{};
         memcpy(v.data->bytes.data()+v.offset+i*sizeof(T),&value,sizeof(T));
     }
     u32 index(size_t i) const {

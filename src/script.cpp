@@ -1029,7 +1029,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             if (to.offset) {
                 size_t start=positive(eval(to.offset)), count=positive(eval(to.length));
                 const auto src=value.read();
-                if (!dst.data || start>dst.size() || count>dst.size()-start || count>src.size()) throw Fault{"copy range"};
+                if (!dst.data || dst.data->mapped || start>dst.size() || count>dst.size()-start || count>src.size()) throw Fault{"copy range"};
                 auto bytes=dst.read();
                 if (bytes.size()<start+count) throw Fault{"copy destination"};
                 memmove(dst.data->bytes.data()+dst.offset+start,src.data(),count);
@@ -1053,7 +1053,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
         case Op::Clear: {
             auto &v=view(i.a);
             const auto size=v.read().size();
-            if (!size) throw Fault{"clear target"};
+            if (!size || v.data->mapped) throw Fault{"clear target"};
             std::memset(v.data->bytes.data()+v.offset,0,size);
             ++v.data->revision;break;
         }

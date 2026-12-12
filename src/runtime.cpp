@@ -29,7 +29,11 @@ namespace fs = std::filesystem;
     X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(ResetDescriptorPool) \
     X(AllocateDescriptorSets) X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) \
     X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) X(DestroyDescriptorUpdateTemplate) \
-    X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer)
+    X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer) \
+    X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
+    X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateSampler) X(DestroySampler) \
+    X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) \
+    X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
     PFN_vkGetDeviceProcAddr device;
@@ -38,10 +42,31 @@ struct Loader {
 #undef FIELD
 } api{};
 
-struct Region { VkDeviceMemory memory; VkDeviceSize offset, size; bool index{}; ef::Bytes uploaded; };
+struct Signature {
+    std::array<unsigned char,64> samples{};
+    u32 hash{}, last{}, checked{};
+};
+struct Region {
+    VkDeviceMemory memory;
+    VkDeviceSize offset, size;
+    bool index{};
+    uint64_t serial{};
+    ef::Bytes uploaded;
+    std::map<std::pair<VkDeviceSize,size_t>,Signature> regions;
+};
+struct Timing {
+    uint64_t ns{};
+    struct Measure {
+        Timing &t;
+        std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+        ~Measure(){ t.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(); }
+    };
+    double per(u32 n) {return double(std::exchange(ns,0ull))/(std::max(1u,n)*1e6);}
+};
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "recording.inl"
+#include "present_types.inl"
 #include "descriptor_types.inl"
 struct State {
     std::array<UseSet,8> sets;
@@ -86,6 +111,15 @@ struct Runtime {
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, Layout> pipelines;
     DescriptorState desc;
+    std::unordered_map<VkSwapchainKHR,Surface> surfaces;
+    std::unordered_map<VkQueue,u32> queues;
+    std::vector<VkQueueFamilyProperties> families;
+    uint64_t painted{};
+    std::atomic_bool reloadUI{};
+    uint64_t nextBuffer{};
+    u32 frame=1,lastFrame=1;
+    uint64_t hashBytes{},streamBytes{};
+    Timing hashCost,scriptCost,bindCost,gpuCost,uiCost;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
     std::atomic_uint64_t unmapped{};
@@ -118,6 +152,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
 
 Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum=0) {
     if (data.empty()) return {};
+    rt->streamBytes+=data.size();
     auto &pages=rt->recordings[cmd].pages;
     const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
     auto put=[&](Page &p) {
@@ -176,6 +211,14 @@ void log_frame() {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     if (now - rt->last < seconds(10)) return;
+    auto frames=rt->frame-rt->lastFrame;
+    rt->lastFrame=rt->frame;
+    rt->log<<"game frames="<<frames<<" seconds="<<duration<double>(now-rt->last).count()
+           <<" ms/frame hash="<<rt->hashCost.per(frames)<<" script="<<rt->scriptCost.per(frames)
+           <<" binding="<<rt->bindCost.per(frames)<<" shader(included)="<<rt->gpuCost.per(frames)
+           <<" UI="<<rt->uiCost.per(frames)<<" hashKB="<<std::exchange(rt->hashBytes,0ull)/1024/std::max(1u,frames)
+           <<" uploadKB="<<std::exchange(rt->streamBytes,0ull)/1024/std::max(1u,frames)
+           <<" menus="<<std::exchange(rt->painted,0ull)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
         <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
@@ -251,9 +294,16 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (rt->device) return result;
     rt->device = *device;
     api.GetPhysicalDeviceMemoryProperties(gpu, &rt->memory);
+    u32 familyCount=0;
+    api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,nullptr);
+    rt->families.resize(familyCount);
+    api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,rt->families.data());
     try {
         rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
-        rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){return rt->kernels.execute(path,cs);});
+        rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
+            Timing::Measure measure{rt->gpuCost};
+            return rt->kernels.execute(path,cs);
+        });
         rt->scripts.load(rt->base / "Mods");
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
@@ -269,11 +319,14 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     return result;
 }
 
+void close_surface(Surface &surface);
 void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
     if (d && d == active.load()) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
         track_meshes.store(false);
+        for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
+        rt->surfaces.clear();rt->queues.clear();rt->families.clear();
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
         rt->kernels.stop();
@@ -297,7 +350,7 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
         std::unique_lock lock(rt->guard);
-        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0};
+        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextBuffer};
     }
     return r;
 }
@@ -538,6 +591,27 @@ void VKAPI_CALL onCmdBindVertexBuffers2(VkCommandBuffer cmd, u32 first, u32 n, c
     api.CmdBindVertexBuffers2(cmd, first, n, b, off, sizes, strides);
 }
 
+u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char> bytes) {
+    if (bytes.empty()) return 0;
+    Timing::Measure timing{rt->hashCost};
+    if (region.regions.size()>4096) region.regions.clear();
+    auto &memo=region.regions[{offset,bytes.size()}];
+    if (memo.checked==rt->frame) return memo.hash;
+    memo.checked=rt->frame;
+    std::array<unsigned char,64> sample{};
+    if (bytes.size()<=sample.size()) memcpy(sample.data(),bytes.data(),bytes.size());
+    else for (size_t i=0;i<4;++i) {
+        auto pos=((bytes.size()-16)*i/3)&~size_t(15);
+        memcpy(sample.data()+i*16,bytes.data()+pos,16);
+    }
+    if (!memo.last || memo.samples!=sample || rt->frame-memo.last>=120) {
+        memo.samples=sample;
+        memo.hash=ef::mapped_crc(bytes.data(),bytes.size());
+        memo.last=rt->frame;
+        rt->hashBytes+=bytes.size();
+    }
+    return memo.hash;
+}
 #include "scriptdraw.inl"
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     std::unique_lock lock(rt->guard);
@@ -553,7 +627,7 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     const auto data=mapped_bytes({s.ib.buffer,offset},bytes);
     if (data.size()!=bytes) { ++rt->unmapped;return false; }
     ++rt->tested;
-    const auto hash=ef::crc32c(data.data(),data.size());
+    const auto hash=region_crc(ib->second,offset,data);
     if (rt->scripts.interested(hash,count,first)) {
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }
         catch (...) { ++rt->fallback;return false; }
@@ -566,16 +640,29 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
         api.CmdDrawIndexed(cmd, count, instances, first, base, start);
 }
 #include "frame.inl"
+#include "present.inl"
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->presents;
+    VkPresentInfoKHR display=*info;
+    VkSemaphore done{};
     {
         std::unique_lock lock(rt->guard);
         if (active.load() && std::exchange(rt->drew,false)) {
+            ++rt->frame;
+            Timing::Measure timer{rt->uiCost};
             try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
+        }
+        if (active.load() && info->swapchainCount==1) {
+            try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
+            if (done) {
+                display.waitSemaphoreCount=1;
+                display.pWaitSemaphores=&done;
+                ++rt->painted;
+            }
         }
         log_frame();
     }
-    return api.QueuePresentKHR(queue, info);
+    return api.QueuePresentKHR(queue, &display);
 }
 }
 
@@ -629,6 +716,10 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(CmdBindVertexBuffers2)
     ENTRY(CmdDrawIndexed)
     ENTRY(QueuePresentKHR)
+    ENTRY(CreateSwapchainKHR)
+    ENTRY(DestroySwapchainKHR)
+    ENTRY(GetDeviceQueue)
+    ENTRY(GetDeviceQueue2)
 #undef ENTRY
     return real;
 }

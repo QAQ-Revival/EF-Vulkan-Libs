@@ -26,9 +26,11 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
     length=std::min(length,buf->second.size-b.offset);
     auto data=std::make_shared<ef::Data>();
     data->stride=stride;
-    data->fetch=[b,length] {
-        auto bytes=mapped_bytes(b,length);
-        return ef::Bytes(bytes.begin(),bytes.end());
+    const auto serial=buf->second.serial;
+    data->mapped=[b,length,serial] {
+        auto current=rt->buffers.find(b.buffer);
+        if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};
+        return mapped_bytes(b,length);
     };
     return {data,0,size_t(length),id};
 }
@@ -140,7 +142,8 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
         if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
         return binding_view(s,layout,name);
     };
-    auto result=rt->scripts.execute(in);
+    auto result=[&]{ Timing::Measure timer{rt->scriptCost};return rt->scripts.execute(in); }();
+    Timing::Measure bindTimer{rt->bindCost};
     ++rt->scripted;
     if (result.failed) {++rt->fallback;return false;}
     if (result.draws.empty()) {
