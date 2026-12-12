@@ -134,7 +134,9 @@ struct Runtime {
     std::atomic_bool reloadUI{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
-    uint64_t hashBytes{},streamBytes{},lastCoreNs{};
+    uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{};
+    u32 sampleStart{};
+    std::map<std::string,std::array<u32,2>> samples;
     struct KernelTime {uint64_t ns{};u32 calls{};};
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
@@ -261,6 +263,8 @@ void log_frame() {
            <<" binding="<<rt->bindCost.per(frames)<<" shader(included)="<<rt->gpuCost.per(frames)
            <<" UI="<<rt->uiCost.per(frames)<<" hashKB="<<std::exchange(rt->hashBytes,0ull)/1024/std::max(1u,frames)
            <<" uploadKB="<<std::exchange(rt->streamBytes,0ull)/1024/std::max(1u,frames)
+           <<" constantKB="<<std::exchange(rt->constantBytes,0ull)/1024/std::max(1u,frames)
+           <<" storageKB="<<std::exchange(rt->storageBytes,0ull)/1024/std::max(1u,frames)
            <<" menus="<<std::exchange(rt->painted,0ull)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
@@ -304,6 +308,8 @@ void log_frame() {
     for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
         rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
     rt->reasons.clear();
+    rt->sampleStart=rt->frame+1;
+    rt->samples.clear();
 }
 
 void release(Upload &u) {
@@ -367,6 +373,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (rt->device) return result;
     rt->device = *device;
     rt->clock={}; rt->frame=rt->lastFrame=1;
+    rt->samples.clear();rt->sampleStart=0;
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     VkDescriptorSetLayoutBinding extras[]={
@@ -751,6 +758,12 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
 #include "frame.inl"
 #include "present.inl"
 void end_frame() {
+    if (rt->sampleStart && rt->frame==rt->sampleStart+1) {
+        for (const auto &[key,n]:rt->samples)
+            rt->log<<"passes "<<rt->sampleStart<<" "<<n[0]<<"/"<<n[1]<<" "<<key<<'\n';
+        rt->samples.clear();
+        rt->sampleStart=0;
+    }
     ++rt->frame;
     rt->meshes.expire(rt->frame);
     Timing::Measure timer{rt->uiCost};

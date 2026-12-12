@@ -104,8 +104,12 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
                 b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) && v.size()>minimum) v.length=minimum;
             const auto bytes=v.size();
             if (!bytes) return false;
+            const auto before=rt->streamBytes;
             auto buffer=snapshot(cmd,v,minimum);
             if (!buffer.buffer) return false;
+            auto &bytesWritten=(b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+                b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)?rt->constantBytes:rt->storageBytes;
+            bytesWritten+=rt->streamBytes-before;
             buffers.push_back({buffer.buffer,buffer.offset,std::max<size_t>(minimum,bytes)});
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet=made.replacement; write.dstBinding=b.binding;write.descriptorCount=1;

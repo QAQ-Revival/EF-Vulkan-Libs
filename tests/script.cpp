@@ -308,6 +308,28 @@ cs-u2=ref ResourceWrite
 if ps-t5->Format==29 && cs-u2->Format==28 && ResourceMap->Format==27 && @ps-t5 === @cs-u2
     $sameStorage=1
 endif
+[ShaderRegexLayer]
+shader_model=ps_5_0
+filter_index=18.5
+vk_material_textures=main diffuse=t83 lightmap=t84 normalmap=t85 when=z11
+post z11=0
+[TextureOverrideLayer]
+hash=63636363
+match_index_count=3
+ps-t83=ref ResourceMap
+ps-t84=ref ResourceMap
+if ps == 18.5
+    z11=1
+endif
+drawindexed=3,0,0
+z11=0
+drawindexed=3,0,0
+[TextureOverrideImplicit]
+hash=64646464
+match_index_count=3
+ps-t83=ref ResourceMap
+z11=1
+post ps-t83=null
 [TextureOverrideWithoutFilter]
 hash=59595959
 [TextureOverrideExplicitZero]
@@ -373,4 +395,19 @@ $secondSlot=PoolActors[$b]->Index
     CHECK(vm.filter(0x59595959,3,0)==1 && vm.filter(0x60606060,3,0)==0);
     in.hash=0x62626262;
     CHECK(!vm.execute(in).failed && value("sameStorage")==1);
+    in.hash=0x63636363;
+    in.pixelFilter=vm.material_filter(false);
+    in.materials={8,10,12};in.pixelViews=16;
+    CHECK(in.pixelFilter==18.5f && vm.material_filter(true)==-1);
+    auto routed=vm.execute(in);
+    CHECK(!routed.failed && routed.draws.size()==2);
+    CHECK(routed.draws[0].slots.get(ef::DrawSlots::PixelViews,8).data);
+    CHECK(routed.draws[0].slots.get(ef::DrawSlots::PixelViews,10).data);
+    CHECK(!routed.draws[1].slots.get(ef::DrawSlots::PixelViews,8).data);
+    in.hash=0x64646464;
+    auto implicit=vm.execute(in);
+    CHECK(!implicit.failed && implicit.draws.size()==1 && implicit.draws[0].slots.get(ef::DrawSlots::PixelViews,8).data);
+    in.pixelViews=84;
+    auto realSlot=vm.execute(in);
+    CHECK(!realSlot.failed && realSlot.draws.size()==1 && !realSlot.draws[0].slots.get(ef::DrawSlots::PixelViews,8).data);
 }

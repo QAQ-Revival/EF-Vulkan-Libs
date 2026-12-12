@@ -70,6 +70,7 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
 
 void material_bindings(const State &state,Layout &layout,ef::Input &input) {
     auto &stage=layout.ps;
+    input.pixelViews=u32(stage.t.size());
     std::array<u32,128> formats{};
     for(size_t i=0;i<stage.t.size() && i<128;++i) {
         auto &r=stage.t[i];
@@ -106,8 +107,5 @@ void material_bindings(const State &state,Layout &layout,ef::Input &input) {
     }
     if (roles[0]<0) roles[0]=first;
     if (roles[2]<0) roles[2]=linear;
-    if (roles[0]>=0) {
-        const auto filter=rt->scripts.value(shadow?"$\\rabbitfx\\rabbitfxshadow":"$\\rabbitfx\\rabbitfxmain");
-        if (filter) input.pixelFilter=filter;
-    }
+    if (roles[0]>=0) input.pixelFilter=rt->scripts.material_filter(shadow);
 }

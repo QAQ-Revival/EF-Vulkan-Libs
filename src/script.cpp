@@ -126,6 +126,13 @@ struct Trigger {
     int first=-1, base=INT_MIN, priority{};
     std::optional<float> filter;
 };
+struct MaterialRule {
+    float filter{};
+    std::array<int,3> sources{-1,-1,-1};
+    int when=-1;
+    Id before{},after{};
+    bool shadow{};
+};
 struct Key {
     std::vector<string> chords;
     Id condition{},down{},up{};
@@ -201,7 +208,8 @@ struct Scripts::Impl {
     Slots slots;
     std::vector<OverlayItem> menu;
     std::vector<ShaderRule> patches;
-    std::vector<std::pair<float,Id>> materialBefore,materialAfter;
+    std::vector<MaterialRule> materials;
+    const MaterialRule *material{};
     const List *drawing{};
     std::vector<std::array<View,128>> snapshots;
     Compute cs;
@@ -376,6 +384,7 @@ struct Scripts::Impl {
     void init_view(Id id);
     void texture_desc(Data &data,const Decl &decl);
     void emit(const Instruction &cmd);
+    void capture(Packet &packet);
     void check_texture(int i,unsigned depth);
     void record_fault(const string &reason) {
         ++stats.errors;
@@ -551,21 +560,39 @@ void Scripts::Impl::load_file(const File &f) {
         rule.name=group.name;
         Section actions{group.name};
         float filter=0;
-        bool fragment=false,material=false;
+        bool fragment=false;
+        string routing;
         for (const auto &line:group.lines) {
             auto [k,v]=pair_of(line);
             if (k=="shader_model") fragment=lower(v).find("ps_")!=string::npos;
             else if (k=="temps") rule.temporaries=v;
             else if (k=="filter_index") filter=std::strtof(v.c_str(),nullptr);
-            else if (k=="vk_material_textures") material=true;
+            else if (k=="vk_material_textures") routing=lower(v);
             else actions.lines.push_back(line);
         }
         if (!fragment) continue;
-        if (material && filter) {
-            auto before=intern("#before"+space+group.name);
-            auto after=intern("#after"+space+group.name);
-            compile(before,actions,f.dir);compile(after,actions,f.dir,true);
-            materialBefore.emplace_back(filter,before);materialAfter.emplace_back(filter,after);
+        if (!routing.empty() && filter) {
+            std::istringstream tokens(routing);
+            string kind;
+            tokens>>kind;
+            MaterialRule m;
+            m.filter=filter;m.shadow=kind=="shadow";
+            for (string item;tokens>>item;) {
+                auto [role,value]=pair_of(item);
+                if (role=="when") {m.when=param_index(value);continue;}
+                if (!value.starts_with("t")) continue;
+                const auto index=number(SV(value).substr(1));
+                if (index<0 || index>=128) continue;
+                if (role=="diffuse") m.sources[0]=index;
+                else if (role=="lightmap") m.sources[1]=index;
+                else if (role=="normalmap") m.sources[2]=index;
+            }
+            if ((m.shadow || kind=="main") && m.when>=0 && m.sources[0]>=0) {
+                m.before=intern("#before"+space+group.name);
+                m.after=intern("#after"+space+group.name);
+                compile(m.before,actions,f.dir);compile(m.after,actions,f.dir,true);
+                materials.push_back(m);
+            }
         }
         std::map<string,ShaderRule::Step> sections;
         for(const auto &sub:f.sections) {
@@ -1141,6 +1168,17 @@ float Scripts::Impl::eval(Id id) {
     }
 }
 
+void Scripts::Impl::capture(Packet &packet) {
+    if (!patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
+        packet.params=std::make_shared<std::array<float,1024>>(cs.params);
+    if (!material || !cs.params[material->when]) return;
+    for (size_t i=0;i<input->materials.size();++i) {
+        const int src=material->sources[i],dst=input->materials[i];
+        // A real shader register takes precedence over a virtual material input.
+        if (src<0 || u32(src)<input->pixelViews || dst<0 || dst>=128 || !slots.ps[src].data) continue;
+        packet.slots.bind(DrawSlots::PixelViews,dst,slots.ps[src]);
+    }
+}
 void Scripts::Impl::emit(const Instruction &cmd) {
     if (!out || !input) throw Fault{"draw outside a render pass"};
     if (out->draws.size()>=1024) throw Fault{"draw count"};
@@ -1151,12 +1189,7 @@ void Scripts::Impl::emit(const Instruction &cmd) {
     const u32 start=instanced?positive(eval(a[4])):0;
     if (instances && d.count) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
-        if (!patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
-            packet.params=std::make_shared<std::array<float,1024>>(cs.params);
-        for (size_t i=0;i<input->materials.size();++i) {
-            auto n=input->materials[i];
-            if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.bind(DrawSlots::PixelViews,n,slots.ps[70+i]);
-        }
+        capture(packet);
     }
 }
 
@@ -1415,6 +1448,10 @@ float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
     }
     return matched && priority==INT_MIN?1.f:index;
 }
+float Scripts::material_filter(bool shadow) const {
+    for (auto &rule:impl->materials) if (rule.shadow==shadow) return rule.filter;
+    return -1;
+}
 bool Scripts::interested(u32 hash,u32 count,u32 first) const {
     auto it=impl->triggers.find(hash);
     if (it==impl->triggers.end()) return false;
@@ -1438,7 +1475,12 @@ Output Scripts::execute(const Input &draw) {
     m.budget=500000;
     if (draw.number) m.serial=draw.number; else ++m.serial;
     try {
-        for (auto [filter,id]:m.materialBefore) if (draw.pixelFilter==filter) m.run(id);
+        m.material=nullptr;
+        for (const auto &rule:m.materials) if (draw.pixelFilter==rule.filter) {
+            m.material=&rule;
+            m.run(rule.before);
+            break;
+        }
         for (const auto &t:it->second) {
             if (!t.indexRule || (t.count && t.count!=draw.count) || (t.first>=0 && u32(t.first)!=draw.first) ||
                 (t.base!=INT_MIN && t.base!=draw.base)) continue;
@@ -1456,13 +1498,14 @@ Output Scripts::execute(const Input &draw) {
             };
             if (changed(m.slots.vsCB) || changed(m.slots.psCB) || changed(m.slots.vs) || changed(m.slots.ps)
                 || changed(m.slots.vb) || (m.slots.ib.data && m.slots.ib.original<0)) {
-                result.draws.emplace_back(m.slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
+                auto &packet=result.draws.emplace_back(m.slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
+                m.capture(packet);
                 result.skip=true;
             }
         }
         for (const auto &t:it->second) if (t.post && t.indexRule && (!t.count || t.count==draw.count) &&
             (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
-        for (auto [filter,id]:m.materialAfter) if (draw.pixelFilter==filter) m.run(id);
+        if (m.material) m.run(m.material->after);
     } catch (const Fault &e) {
         m.record_fault(e.what);
         result.draws.clear();

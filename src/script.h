@@ -88,6 +88,7 @@ struct Input {
     Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};
     std::array<int,3> materials{-1,-1,-1};
+    u32 pixelViews{};
     float vertexFilter=-1, pixelFilter=-1;
     u32 outputs{};
     bool depth{};
@@ -141,6 +142,7 @@ public:
     void persist(const std::filesystem::path &path);
     bool interested(u32 hash, u32 count, u32 first) const;
     float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
+    float material_filter(bool shadow) const;
     bool wants_count(u32 count) const;
     Output execute(const Input &draw);
     const Statistics &stats() const;

@@ -176,6 +176,47 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
     }
 }
 
+// Compare two adjacent game frames per reporting interval. Only summarize
+// CPU-owned draw metadata. Sampling must never force a GPU readback.
+static void sample_draw(const State &s,const Layout &layout,const ef::Input &in,const ef::Output &out) {
+    const u32 sample=rt->frame-rt->sampleStart;
+    if (!rt->sampleStart || sample>=2 || rt->samples.size()>=384) return;
+    std::ostringstream row;
+    row<<std::hex<<in.hash<<std::dec<<"["<<in.first<<"+"<<in.count<<"]"
+       <<" i="<<in.start<<"+"<<in.instances<<" outputs="<<in.outputs
+       <<" "<<(out.failed?"error":out.skip?"skip":"game")<<"+"<<out.draws.size();
+    if (!out.draws.empty()) {
+        auto &packet=out.draws.front();
+        const auto &slots=packet.slots;
+        row<<" index="<<packet.draw.count<<" vb=";
+        for (u32 i=0;i<4;++i) {
+            const auto &v=slots.vb[i];
+            if (i) row<<",";
+            row<<(layout.dynamicStride?s.strides[i]:layout.stride[i])<<"/"<<(v.data?v.data->stride:0);
+        }
+        row<<" wide="<<slots.wideBlend<<"/"<<bool(layout.wide)
+           <<" t0="<<in.vertex.stride[0]<<"/"<<bool(slots.get(ef::DrawSlots::VertexViews,0).data)
+           <<" cb=";
+        for (u32 i=0;i<5;++i) {
+            if (i) row<<",";
+            row<<in.vsSize[i];
+            const auto &v=slots.get(ef::DrawSlots::VertexConstants,i);
+            if (v.data && (v.original<0 || v.offset)) row<<"*";
+        }
+        row<<" materials=";
+        for (auto i:in.materials) {
+            row<<i;
+            if (i>=0) {
+                const auto &v=slots.get(ef::DrawSlots::PixelViews,i);
+                if (v.data && v.original<0) row<<"*";
+            }
+            row<<",";
+        }
+        row<<" fx="<<bool(packet.params)<<"/"<<bool(slots.wideBlend && layout.wide?layout.wideFx:layout.fx);
+    }
+    ++rt->samples[row.str()][sample];
+}
+
 bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 instances,u32 first,int base,u32 start) {
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
@@ -228,6 +269,7 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
         return v;
     };
     auto result=[&]{ Timing::Measure timer{rt->scriptCost};return rt->scripts.execute(in); }();
+    if (rt->sampleStart) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->bindCost};
     ++rt->scripted;
     if (result.failed) {++rt->fallback;return false;}
