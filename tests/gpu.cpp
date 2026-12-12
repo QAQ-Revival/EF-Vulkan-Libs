@@ -69,7 +69,7 @@ int main() {
         << "ResourceSrgb=ref ResourceMask\nps-t0=ref ResourceSrgb\ndrawindexed=3,21,0\n"
         << "x0=1\nrun=CustomShaderMask\n"
         << "[TextureOverrideReference]\nhash="<<std::setw(8)<<ef::crc32c(indices+33,6)
-        << "\nmatch_index_count=3\nmatch_first_index=33\nif first_instance\nps-t1=ref ps-t0\nelse\nps-t0=ref ps-t1\nendif\n"
+        << "\nmatch_index_count=3\nmatch_first_index=33\nps-t[first_instance]=ref ps-t[1-first_instance]\n"
         << "[TextureOverrideRebindVertex]\nhash="<<std::setw(8)<<ef::crc32c(indices+36,6)
         << "\nmatch_index_count=3\nmatch_first_index=36\nvb2=vb0\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"

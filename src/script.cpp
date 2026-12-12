@@ -387,6 +387,7 @@ struct Scripts::Impl {
     float read(Id id);
     float query(const Expr &e);
     void set(Id id,float value);
+    Id indexed_slot(Id id,Id index);
     View &view(Id id,Id index=0,bool assign=false);
     View source(const Address &a);
     int pool_index(Id id,float key,bool assign=false);
@@ -516,13 +517,15 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 if (value=="auto" || value=="from_caller") value="index_count,first_index,first_vertex";
                 code.push_back({op,arguments(value)});
             } else if (key=="checktextureoverride") {
-                code.push_back({Op::Check,resolve(value)});
+                auto a=address(value);
+                code.push_back({Op::Check,a.name,a.index});
             } else if (key=="store") {
                 auto p=split(value);
                 if (p.size()!=3) throw Fault{"store"};
                 code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
             } else if (key=="clear") {
-                code.push_back({Op::Clear,resolve(split(value,' ')[0])});
+                auto a=address(split(value,' ')[0]);
+                code.push_back({Op::Clear,a.name,a.index});
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
                 if (!take(value,"ref ")) take(value,"reference ");
                 code.push_back({Op::Alias,resolve(key),resolve(value)});
@@ -555,7 +558,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 code.push_back({dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
-                       key.starts_with("cs-") || key.starts_with("gs-t") || key=="o0" || key=="o1" || key=="od") {
+                       key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || key=="o0" || key=="o1" || key=="od") {
                 bool unlessNull=take(value,"unless_null ");
                 bool copy=take(value,"copy ");
                 const bool description=take(value,"copy_desc ");
@@ -1012,11 +1015,28 @@ int Scripts::Impl::pool_index(Id id,float value,bool assign) {
     return int(best);
 }
 
+// Resolve bracketed pipeline operands at execution time. Pool indices
+// retain their own allocation, wrapping and expiration rules.
+Id Scripts::Impl::indexed_slot(Id id,Id index) {
+    if (!index) return id;
+    const auto &name=symbols[id].name;
+    unsigned limit;
+    if (name=="ps-t" || name=="vs-t" || name=="cs-t" || name=="gs-t") limit=128;
+    else if (name=="vb" || name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") limit=16;
+    else if (name=="o") limit=8;
+    else return id;
+    auto value=eval(index);
+    if (!(value>=0 && value<limit)) return none;
+    return intern(name+std::to_string(unsigned(value)));
+}
+
 View &Scripts::Impl::view(Id id,Id index,bool assign) {
     id=target(id);
     const auto &name=symbols[id].name;
     if (!id) return symbols[0].resource;
     if (index) {
+        auto resolved=indexed_slot(id,index);
+        if (resolved!=id) return view(resolved,0,assign);
         auto n=pool_index(id,eval(index),assign);
         // A keyed read miss resolves to the pool's resource template. It
         // can itself be a declared RW buffer, even before any slot is assigned.
@@ -1097,7 +1117,7 @@ float Scripts::Impl::read(Id id) {
     auto i=param_index(n);
     if (i>=0) return cs.params[i];
     if (n=="ib" || n=="this" || n.starts_with("resource") || n.starts_with("vb") ||
-        n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-")) {
+        n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-") || n.starts_with("gs-t")) {
         auto &v=view(id);
         if (!v) return -0.f;
         if (v.data && v.data->filterLookup) {
@@ -1134,6 +1154,7 @@ float Scripts::Impl::query(const Expr &e) {
         if (n=="floor") return std::floor(v);
         if (n=="round") return std::round(v);
         if (n=="sqrt") return std::sqrt(v);
+        if (n=="log2") return std::log2(v);
         if (n=="sin") return std::sin(v);
         if (n=="cos") return std::cos(v);
         if (n=="frac") return v-std::floor(v);
@@ -1181,7 +1202,7 @@ float Scripts::Impl::query(const Expr &e) {
         // copy still address the start of the bound buffer.
         if (input && v.data) {
             if (n=="ib") return float(v.offset+uint64_t(input->first)*v.data->stride);
-            if (slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
+            if (n=="vb" || slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
         }
         return float(v.offset);
     }
@@ -1223,11 +1244,14 @@ float Scripts::Impl::eval(Id id) {
         if (!v.data) return bool(v);
         // REF shares an identity. COPY gets a new one even when its bytes
         // are shared. Encode 30 bits as a positive, normal float for INIs.
-        if (!v.data->identity) v.data->identity=(nextResource++%0x1fffffffu)+1;
+        // Some scripts form cache keys from log2(@Resource). Permute the
+        // low 29 bits so neighbouring IDs stay distinct after rounding.
+        if (!v.data->identity) v.data->identity=(((nextResource++%0x1fffffffu)+1)*0x9e3779b1u)&0x1fffffffu;
         return std::bit_cast<float>(0x00800000u+v.data->identity);
     }
     case Code::Query: case Code::Func: return query(e);
     case Code::Index: {
+        if (auto resolved=indexed_slot(e.a,e.b);resolved!=e.a) return read(resolved);
         Id pool=target(e.a); int i=pool_index(pool,eval(e.b));
         auto &p=pools[pool];
         auto it=p.values.find(i);
@@ -1420,6 +1444,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 symbols[to.name].name.starts_with("vb")) && symbols[transfer.from.name].name.starts_with("resource") &&
                 !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
             View &dst=view(to.name,to.index,true);
+            if (&dst==&symbols[none].resource) break;
             // REF aliases storage, but each declared resource may have its
             // own interpretation of those bytes, including a sampled sRGB view.
             if (value.data && value.data->image) {
@@ -1460,7 +1485,8 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         }
         case Op::Clear: {
-            auto &dest=view(i.a);
+            auto &dest=view(i.a,i.b);
+            if (&dest==&symbols[none].resource) break;
             auto bytes=dest.write();
             if (bytes.empty()) throw Fault{"clear target"};
             std::memset(bytes.data(),0,bytes.size());
@@ -1500,7 +1526,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 throw Fault{"compute "+utf(path.filename())};
             break;
         }
-        case Op::Check: check_texture(slot(symbols[i.a].name,"ps-t",128),depth);break;
+        case Op::Check: check_texture(slot(symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth);break;
         case Op::Render:
             if (out) throw Fault{"non-indexed custom draw"};
             if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {

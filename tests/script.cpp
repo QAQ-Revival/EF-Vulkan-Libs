@@ -413,6 +413,33 @@ ResourceLinear=ref ResourceBody
 if ResourceBody->Format==29 && ResourceDetail->Format==99 && ResourceLinear->Format==28 && ResourceDetail->Width==4 && ResourceDetail->Mips==2
     $sRGB=1
 endif
+[TextureOverridePick]
+hash=68686868
+match_index_count=3
+local $i=6
+if ps-t[$i] == 7703 && ps-t[$i]->Format == 83 && ps-t[$i]->Width == 128 && ps-t[$i]->Mips == 5
+    $discovered=1
+endif
+if @ps-t[$i] === @ps-t6 && @ps-t6
+    $same=1
+endif
+ps-t[$i+1]=ref ps-t[$i]
+checktextureoverride=ps-t[$i]
+vb[$i-4]=ref vb[0]
+$PoolRing[$i]=11
+$weights=$PoolRing[2]
+ps-t[-1]=ref ResourceMap
+ps-t[128]=ref ResourceMap
+if ps-t[-1] === null && ps-t[128] === null
+    $outside=1
+endif
+$keyA=log2(@ResourceBody)+128
+$keyB=log2(@ResourceDetail)+128
+drawindexed=3,0,0
+[TextureOverrideFound]
+hash=12345677
+filter_index=7703
+this=ref ResourceMap
 )";
     // EFMI needs the file's colour space before dispatching a tint shader.
     // Header-only files ensure the query does not require pixel decoding.
@@ -491,6 +518,22 @@ endif
     CHECK(streams[1].data->stride==8 && streams[1].size()==sizeof(rows));
     CHECK(!std::memcmp(streams[1].read().data(),rows,sizeof(rows)));
     CHECK(streams[2].size()==4 && streams[2].read()[2]==0x34 && streams[2].read()[3]==0x12);
+    auto normal=std::make_shared<ef::Data>();
+    normal->image=true;normal->format="dxgi83";normal->width=normal->height=128;normal->mips=5;
+    in.hash=0x68686868;in.imageHashes[6]=0x12345677;
+    in.resolve=[&](std::string_view name)->ef::View {
+        if (name=="vb0") return {config,0,32,0};
+        if (name!="ps-t6") return {};
+        return {normal,0,0,ef::DrawSlots::source_slot(ef::DrawSlots::PixelViews,6),0,7703};
+    };
+    auto picked=vm.execute(in);
+    CHECK(!picked.failed && picked.draws.size()==1 && value("discovered")==1 && value("same")==1);
+    CHECK(value("outside")==1 && value("weights")==11);
+    CHECK(value("keyA")>0 && value("keyB")>0 && value("keyA")!=value("keyB"));
+    const auto &slots=picked.draws.front().slots;
+    CHECK(slots.get(ef::DrawSlots::PixelViews,7).data==normal);
+    CHECK(slots.get(ef::DrawSlots::PixelViews,6).data && slots.get(ef::DrawSlots::PixelViews,6).data->width==2);
+    CHECK(slots.vb[2].data==config);
     fs::create_directories("text-case/Core/EFMI");
     fs::create_directories("text-case/Mods");
     std::ofstream("text-case/Core/EFMI/text.ini") << R"([ResourceWords]
