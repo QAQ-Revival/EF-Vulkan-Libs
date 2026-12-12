@@ -129,7 +129,7 @@ struct Runtime {
     std::vector<VkQueueFamilyProperties> families;
     uint64_t painted{};
     std::atomic_bool reloadUI{};
-    uint64_t nextBuffer{};
+    uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
     uint64_t hashBytes{},streamBytes{};
     struct KernelTime {uint64_t ns{};u32 calls{};};
@@ -438,7 +438,7 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
         std::unique_lock lock(rt->guard);
-        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextBuffer};
+        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextResource};
     }
     return r;
 }

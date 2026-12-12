@@ -153,7 +153,8 @@ post vs-cb2=null
     }
     CHECK(vm.value("$\\test\\builds")==1);
     std::ofstream(dir/"seed.bin",std::ios::binary).write("ABCDEFGH",8);
-    std::ofstream(dir/"versions.ini") << R"([ResourceSeed]
+    std::ofstream(dir/"versions.ini") << R"(namespace=cache
+[ResourceSeed]
 filename=seed.bin
 stride=4
 [ResourceValues]
@@ -177,6 +178,21 @@ drawindexedinstanced=3,1,0,0,3
 cs=write.hlsl
 cs-u0=ref ResourceValues
 dispatch=1,1,1
+[TextureOverrideHeadCache]
+hash=56565656
+match_index_count=3
+if $source !== @vb0 || $at != vb0->Offset
+    $source = @vb0
+    $at = vb0->Offset
+    $rebuilds = $rebuilds + 1
+endif
+$start = vb0->Offset - FIRST_VERTEX * vb0->Stride
+$index = ib->Offset
+ResourceValues = ref vb0
+ResourceAlias = copy ResourceValues
+if @ResourceValues === @vb0 && @ResourceAlias !== @vb0 && !@vb1
+    $identities = 1
+endif
 )";
     vm.set_dispatch([](const auto &,ef::Compute &cs) {
         cs.uav[0].write()[4]='Z';
@@ -193,4 +209,29 @@ dispatch=1,1,1
     CHECK(versions.draws[0].slots.vb[0].data==versions.draws[0].slots.vb[1].data);
     vm.execute(in);
     CHECK(byte(0,1)=='E' && byte(3,1)=='Z');
+    in.hash=0x56565656;
+    in.first=3;in.base=2;
+    uint64_t serial=1,offset=0;
+    auto indices=std::make_shared<ef::Data>();
+    indices->stride=2;
+    in.resolve=[&](std::string_view n)->ef::View {
+        if (n=="vb0") {
+            auto vertices=std::make_shared<ef::Data>();
+            vertices->identify_game_view(serial,offset,128);
+            vertices->stride=16;
+            vertices->bytes=std::make_shared<ef::Bytes>(128);
+            return {vertices,0,128,0};
+        }
+        if (n=="ib") return {indices,0,32,16};
+        return {};
+    };
+    CHECK(!vm.execute(in).failed && !vm.execute(in).failed);
+    CHECK(vm.value("$\\cache\\rebuilds")==1 && vm.value("$\\cache\\identities")==1);
+    CHECK(vm.value("$\\cache\\start")==0 && vm.value("$\\cache\\at")==32 && vm.value("$\\cache\\index")==6);
+    in.base=3;
+    CHECK(!vm.execute(in).failed && vm.value("$\\cache\\rebuilds")==2 && vm.value("$\\cache\\at")==48);
+    offset=128;
+    CHECK(!vm.execute(in).failed && vm.value("$\\cache\\rebuilds")==3);
+    ++serial;
+    CHECK(!vm.execute(in).failed && vm.value("$\\cache\\rebuilds")==4);
 }

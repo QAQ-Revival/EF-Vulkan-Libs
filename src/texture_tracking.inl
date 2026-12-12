@@ -3,7 +3,7 @@ VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const
     if (r==VK_SUCCESS && d==active.load() && info->imageType==VK_IMAGE_TYPE_2D && info->arrayLayers==1 &&
         (info->usage&VK_IMAGE_USAGE_SAMPLED_BIT)) {
         std::unique_lock lock(rt->guard);
-        rt->desc.images[*image]={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format)};
+        rt->desc.images[*image]={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
     }
     return r;
 }

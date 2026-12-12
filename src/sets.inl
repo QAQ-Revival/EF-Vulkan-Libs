@@ -15,6 +15,7 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
         auto meta=rt->desc.images.find(vi->second);
         if (meta==rt->desc.images.end()) return {};
         auto image=std::make_shared<ef::Data>();
+        image->identify_game_view(meta->second.serial);
         image->width=meta->second.width;image->height=meta->second.height;image->image=true;
         image->format="dxgi"+std::to_string(meta->second.format);
         return {image,0,0,256+i};

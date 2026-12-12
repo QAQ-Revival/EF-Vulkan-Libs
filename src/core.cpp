@@ -6,6 +6,12 @@
 #include <fstream>
 
 namespace ef {
+void Data::identify_game_view(uint64_t serial,uint64_t offset,uint64_t size) {
+    // The game can rebind another slice of a shared buffer, or recycle a
+    // handle. Its allocation serial and bound range identify the EFMI view.
+    const uint64_t key[]={serial,offset,size};
+    identity=0x20000000u | (crc32c(key,sizeof(key))&0x1fffffffu);
+}
 void Data::dimensions() {
     if (!image || file.empty() || (width && height)) return;
     std::ifstream fileStream(file,std::ios::binary);
@@ -98,6 +104,7 @@ View View::copy() const {
     if (data && data->image) {
         auto clone=std::make_shared<Data>(*data);
         clone->recorded.reset();
+        clone->identity=0;
         return {std::move(clone)};
     }
     auto src = read();

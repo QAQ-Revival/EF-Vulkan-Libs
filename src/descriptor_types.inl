@@ -27,6 +27,7 @@ struct DescriptorState {
     std::unordered_map<VkShaderModule,Fragment> fragments;
     struct ImageInfo {
         u32 width,height,mips,format,hash{};
+        uint64_t serial{};
     };
     std::unordered_map<VkImage,ImageInfo> images;
     std::unordered_map<VkImageView,VkImage> imageViews;

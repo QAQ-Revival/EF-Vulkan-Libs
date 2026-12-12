@@ -73,7 +73,7 @@ static string qualify(SV space, SV name) {
     return string(kind)+"\\"+string(space)+"\\"+string(name.substr(kind.size()));
 }
 enum class Code : unsigned char {
-    Num,Value,Index,Query,FloorDiv,Exists,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
+    Num,Value,Index,Query,FloorDiv,Identity,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
     Eq,Ne,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func
 };
 struct Expr {
@@ -188,7 +188,7 @@ struct Scripts::Impl {
     string space;
     Id compiling{};
     Frame frame;
-    u32 frameNo=1,serial{};
+    u32 frameNo=1,serial{},nextResource{};
     size_t budget{};
     const Input *input{};
     Output *out{};
@@ -286,7 +286,7 @@ struct Scripts::Impl {
                 }
             }
             const Id id=vm.resolve(n);
-            if (exists) return vm.expr({Code::Exists,id,index});
+            if (exists) return vm.expr({Code::Identity,id,index});
             const bool property=eat("->");
             const auto method=property?vm.intern(name()):id;
             if (property || s.starts_with('(')) {
@@ -957,7 +957,15 @@ float Scripts::Impl::query(const Expr &e) {
     if (method=="stride") return v.data?float(v.data->stride):0;
     if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
     if (method=="mips") return v.data?float(v.data->mips):0;
-    if (method=="offset") return float(v.offset);
+    if (method=="offset") {
+        // Offset queries include the caller's first element. Region and
+        // copy still address the start of the bound buffer.
+        if (input && v.data) {
+            if (n=="ib") return float(v.offset+uint64_t(input->first)*v.data->stride);
+            if (slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
+        }
+        return float(v.offset);
+    }
     if ((method=="width" || method=="height") && v.data) v.data->dimensions();
     if (method=="width") return v.data?float(v.data->width):0;
     if (method=="height") return v.data?float(v.data->height):0;
@@ -990,9 +998,15 @@ float Scripts::Impl::eval(Id id) {
     switch(e.op) {
     case Code::Num: return e.value;
     case Code::Value: return read(e.a);
-    case Code::Exists:
+    case Code::Identity: {
         if (symbols[e.a].name.starts_with("commandlist")) return target(e.a)!=e.a || (lists.contains(e.a) && !lists.at(e.a).code.empty());
-        return bool(view(e.a,e.b));
+        auto &v=view(e.a,e.b);
+        if (!v.data) return bool(v);
+        // REF shares an identity. COPY gets a new one even when its bytes
+        // are shared. Encode 30 bits as a positive, normal float for INIs.
+        if (!v.data->identity) v.data->identity=(nextResource++%0x1fffffffu)+1;
+        return std::bit_cast<float>(0x00800000u+v.data->identity);
+    }
     case Code::Query: case Code::Func: return query(e);
     case Code::Index: {
         Id pool=target(e.a); int i=pool_index(pool,integer(eval(e.b)));

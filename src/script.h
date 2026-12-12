@@ -25,6 +25,8 @@ struct Data {
     // to game memory is retained when that lock is released.
     std::function<std::span<const unsigned char>()> mapped;
     std::function<float()> filterLookup;
+    u32 identity{};
+    void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
     std::unordered_map<u32,std::shared_ptr<Data>> converted;

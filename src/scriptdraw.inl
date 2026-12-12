@@ -29,6 +29,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
     auto data=std::make_shared<ef::Data>();
     data->stride=stride;
     const auto serial=buf->second.serial;
+    data->identify_game_view(serial,b.offset,length);
     data->mapped=[b,length,serial] {
         auto current=rt->buffers.find(b.buffer);
         if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};
