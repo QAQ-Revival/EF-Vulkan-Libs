@@ -234,4 +234,78 @@ endif
     CHECK(!vm.execute(in).failed && vm.value("$\\cache\\rebuilds")==3);
     ++serial;
     CHECK(!vm.execute(in).failed && vm.value("$\\cache\\rebuilds")==4);
+    std::ofstream(dir/"pools.ini") << R"(namespace=pools
+[Constants]
+global $capacity=2
+global $radius=3
+[PoolActors]
+pool_index_type=spatial
+pool_size=$capacity
+pool_spatial_radius=$radius
+pool_expiration_timeout_frames=1
+pool_expiration_refresh_on_read=1
+pool_variable_default_value=-1
+[PoolSeen]
+pool_index_type=fifo
+pool_size=2
+[PoolRing]
+pool_size=$capacity * 2
+[PoolWeightsRW]
+pool_index_type=fifo
+pool_size=2
+type=RWBuffer
+format=R32G32B32A32_FLOAT
+array=32
+[TextureOverrideActors]
+hash=57575757
+match_index_count=3
+$a=vs-cb0->SpatialHash(0,1,2,0.125)
+$b=vs-cb0->SpatialHash(4,5,6,0.125)
+if !$seeded
+  $PoolActors[$a]=41
+  $PoolActors[$b]=73
+  $PoolSeen[10]=1
+  $PoolSeen[11]=2
+  $miss=$PoolSeen[12]
+  $hit=$PoolSeen[10]
+  $PoolSeen[12]=3
+  $evicted=$PoolSeen[10]
+  $PoolRing[-1]=7
+  $wrapped=$PoolRing[7]
+  cs-u3=ref PoolWeightsRW[13]
+  $templateBytes=cs-u3->Size
+  $unassigned=PoolWeightsRW[13]->Index
+  $seeded=1
+endif
+$first=$PoolActors[$a]
+$second=$PoolActors[$b]
+$firstSlot=PoolActors[$a]->Index
+$secondSlot=PoolActors[$b]->Index
+)";
+    vm.load(dir);
+    auto config=std::make_shared<ef::Data>();
+    config->bytes=std::make_shared<ef::Bytes>(32);
+    auto place=[&](float a,float b) {
+        float rows[8]{a,0,0,0,b};
+        std::memcpy(config->bytes->data(),rows,sizeof(rows));
+    };
+    in.resolve=[&](std::string_view)->ef::View {return {config};};
+    in.hash=0x57575757;
+    auto value=[&](const char *n){return vm.value(std::string("$\\pools\\")+n);};
+    place(-.125f,2.f);
+    CHECK(!vm.execute(in).failed);
+    CHECK(value("first")==41 && value("second")==73 && value("firstSlot")!=value("secondSlot"));
+    CHECK(value("miss")==0 && value("hit")==1 && value("evicted")==0 && value("wrapped")==7);
+    CHECK(value("templateBytes")==512 && value("unassigned")==-1);
+    place(.125f,2.125f);
+    CHECK(!vm.execute(in).failed && value("first")==41 && value("second")==73);
+    ef::Frame frame;
+    frame.time=1;vm.present(frame);
+    place(.25f,2.25f);
+    CHECK(!vm.execute(in).failed && value("first")==41);
+    frame.time+=1.f/60;vm.present(frame);
+    place(1.f,3.f);
+    CHECK(!vm.execute(in).failed && value("first")==41 && value("second")==73);
+    vm.present(frame);vm.present(frame);
+    CHECK(!vm.execute(in).failed && value("first")==-1 && value("second")==-1);
 }

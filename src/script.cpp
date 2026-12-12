@@ -107,11 +107,15 @@ struct Decl {
 struct Pool {
     std::unordered_map<int,float> values;
     std::unordered_map<int,View> resources;
+    enum Mode { Ring, Fifo, Spatial } mode=Ring;
+    Id sizeExpr{},radiusExpr{},expireExpr{},initialExpr{},refreshExpr{},resetExpr{},allocateExpr{};
     float initial{};
-    int capacity{};
-    bool spatial{};
-    struct Entry { int index; u32 frame; std::array<float,3> xyz; };
+    int capacity=-1,radius=1;
+    u32 expiry=UINT32_MAX,checked{};
+    bool refresh{},reset=true,allocate{};
+    struct Entry { u32 key{},frame{};bool used{}; };
     std::vector<Entry> objects;
+    size_t next{};
 };
 struct Trigger {
     Id command{}, post{};
@@ -202,7 +206,7 @@ struct Scripts::Impl {
     Compute cs;
     Dispatch dispatch;
     int textureSlot=-1;
-    std::array<float,3> spatial{};
+    float frameScale=1;
     bool dirty{};
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));
@@ -365,9 +369,9 @@ struct Scripts::Impl {
     float read(Id id);
     float query(const Expr &e);
     void set(Id id,float value);
-    View &view(Id id,Id index=0);
+    View &view(Id id,Id index=0,bool assign=false);
     View source(const Address &a);
-    int pool_index(Id id,int n);
+    int pool_index(Id id,float key,bool assign=false);
     void init_view(Id id);
     void emit(const Instruction &cmd);
     void check_texture(int i,unsigned depth);
@@ -589,9 +593,14 @@ void Scripts::Impl::load_file(const File &f) {
             auto &p=pools[id];
             for (auto &line:s.lines) {
                 auto [k,v]=pair_of(lower(line));
-                if (k=="pool_index_type") p.spatial=v=="spatial";
-                else if (k=="pool_size") p.capacity=number(v,0);
-                else if (k=="pool_variable_default_value") p.initial=static_cast<float>(number(v,0));
+                if (k=="pool_index_type") p.mode=v=="spatial"?Pool::Spatial:v=="fifo"?Pool::Fifo:Pool::Ring;
+                else if (k=="pool_size") p.sizeExpr=expression(v);
+                else if (k=="pool_spatial_radius") p.radiusExpr=expression(v);
+                else if (k=="pool_expiration_timeout_frames") p.expireExpr=expression(v);
+                else if (k=="pool_expiration_refresh_on_read") p.refreshExpr=expression(v);
+                else if (k=="pool_expiration_reset_elements") p.resetExpr=expression(v);
+                else if (k=="pool_allocate_slot_on_missing") p.allocateExpr=expression(v);
+                else if (k=="pool_variable_default_value") p.initialExpr=expression(v);
                 else if (k=="format") {take(v,"dxgi_format_");declarations[id].fmt=v;}
                 else if (k=="array") declarations[id].array=expression(v);
             }
@@ -782,37 +791,89 @@ void Scripts::Impl::init_view(Id id) {
     s.resource={std::move(data)};
 }
 
-int Scripts::Impl::pool_index(Id id,int key) {
-    auto &pool=pools[id];
-    if (!pool.spatial) return key;
-    int free=-1, near=-1;
-    float dist=9.f;
-    for (auto &entry:pool.objects) {
-        if (frameNo-entry.frame>1) {free=entry.index; continue;}
-        float d=0;
-        for(int j=0;j<3;++j) {float a=spatial[j]-entry.xyz[j];d+=a*a;}
-        if (d<dist && (entry.frame!=frameNo || d<.0001f)) {near=entry.index;dist=d;}
-    }
-    if (near<0) {
-        if (free<0) {
-            if (pool.objects.size()>=size_t(pool.capacity?pool.capacity:32)) throw Fault{"spatial capacity"};
-            free=int(pool.objects.size());
-            pool.objects.push_back({});
-        }
-        pool.values.erase(free);
-        pool.resources.erase(free);
-        near=free;
-    }
-    pool.objects[near]={near,frameNo,spatial};
-    return near;
+static u32 cell_distance(u32 a,u32 b) {
+    auto distance=[&](u32 shift,u32 mask){
+        const auto d=u32(std::abs(int((a>>shift)&mask)-int((b>>shift)&mask)));
+        return std::min(d,mask+1-d);
+    };
+    return std::max({distance(20,4095),distance(12,255),distance(0,4095)});
 }
 
-View &Scripts::Impl::view(Id id,Id index) {
+int Scripts::Impl::pool_index(Id id,float value,bool assign) {
+    auto &pool=pools[id];
+    if (pool.capacity<0) {
+        pool.capacity=pool.sizeExpr?std::max(1,integer(eval(pool.sizeExpr))):0;
+        if (pool.radiusExpr) pool.radius=std::max(1,integer(eval(pool.radiusExpr)));
+        if (pool.expireExpr) pool.expiry=u32(integer(eval(pool.expireExpr)));
+        if (pool.refreshExpr) pool.refresh=eval(pool.refreshExpr)!=0;
+        if (pool.resetExpr) pool.reset=eval(pool.resetExpr)!=0;
+        if (pool.allocateExpr) pool.allocate=eval(pool.allocateExpr)!=0;
+        if (pool.initialExpr) pool.initial=eval(pool.initialExpr);
+    }
+    if (pool.expiry!=UINT32_MAX && pool.checked!=frameNo) {
+        pool.checked=frameNo;
+        for (size_t i=0;i<pool.objects.size();++i) {
+            auto &entry=pool.objects[i];
+            if (!entry.used || frameNo-entry.frame<=pool.expiry) continue;
+            entry.used=false;
+            if (pool.reset) {
+                pool.values.erase(int(i));pool.resources.erase(int(i));
+            }
+        }
+    }
+    if (pool.mode==Pool::Ring) {
+        auto n=integer(value);
+        if (!pool.capacity) return n;
+        n%=pool.capacity;
+        if (n<0) n+=pool.capacity;
+        if (pool.expiry!=UINT32_MAX && (assign || pool.refresh)) {
+            if (size_t(n)>=pool.objects.size()) pool.objects.resize(size_t(n)+1);
+            pool.objects[n]={0,frameNo,true};
+        }
+        return n;
+    }
+    // FIFO and spatial identifiers carry bits, not numeric array indices.
+    // A script can save several positions and look them up in any order.
+    const u32 key=std::bit_cast<u32>(value);
+    const auto capacity=size_t(std::max(1,pool.capacity));
+    size_t best=SIZE_MAX,empty=SIZE_MAX;
+    u32 closest=UINT32_MAX;
+    for (size_t i=0;i<pool.objects.size();++i) {
+        auto &entry=pool.objects[i];
+        if (!entry.used) {if (empty==SIZE_MAX) empty=i;continue;}
+        if (entry.key==key) {best=i;closest=0;break;}
+        if (pool.mode!=Pool::Spatial) continue;
+        const auto d=cell_distance(key,entry.key);
+        if (d<closest) {closest=d;best=i;}
+    }
+    if (best==SIZE_MAX || closest>std::ceil(pool.radius*frameScale)) {
+        if (!assign && !pool.allocate) return -1;
+        if (empty!=SIZE_MAX) best=empty;
+        else if (pool.objects.size()<capacity) {
+            best=pool.objects.size();
+            pool.objects.emplace_back();
+        } else {
+            best=pool.next;
+            if (pool.mode==Pool::Fifo && pool.expiry!=UINT32_MAX)
+                for (size_t i=0;i<capacity;++i) if (pool.objects[i].frame<pool.objects[best].frame) best=i;
+            pool.next=(best+1)%capacity;
+            pool.values.erase(int(best));pool.resources.erase(int(best));
+        }
+    }
+    auto &entry=pool.objects[best];
+    if (!entry.used || assign || pool.refresh) entry.frame=frameNo;
+    entry.key=key;entry.used=true;
+    return int(best);
+}
+
+View &Scripts::Impl::view(Id id,Id index,bool assign) {
     id=target(id);
     const auto &name=symbols[id].name;
     if (!id) return symbols[0].resource;
     if (index) {
-        auto n=pool_index(id,integer(eval(index)));
+        auto n=pool_index(id,eval(index),assign);
+        // A keyed read miss resolves to the pool's resource template. It
+        // can itself be a declared RW buffer, even before any slot is assigned.
         auto &items=pools[id].resources;
         if (!items.contains(n) && declarations.contains(id) && declarations[id].array) {
             init_view(id);
@@ -953,7 +1014,7 @@ float Scripts::Impl::query(const Expr &e) {
             return -1;
         }
     }
-    if (method=="index") return float(pool_index(target(e.a),integer(eval(Id(e.value)))));
+    if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
     auto &v=view(e.a,Id(e.value));
     if (method=="size") return float(v.size());
     if (method=="stride") return v.data?float(v.data->stride):0;
@@ -987,10 +1048,12 @@ float Scripts::Impl::query(const Expr &e) {
         for (int i=0;i<3;++i) {
             size_t pos=positive(arg(i))*4ull;
             if (pos+4>bytes.size()) throw Fault{"missing instance constants"};
-            memcpy(&spatial[i],bytes.data()+pos,4);
-            cell[i]=integer(std::floor(spatial[i]/scale));
+            float coord;
+            memcpy(&coord,bytes.data()+pos,4);
+            cell[i]=integer(std::floor(coord/scale));
         }
-        return float(crc32c(cell.data(),sizeof(cell))&0xffffff);
+        const auto key=((u32(cell[0])&4095)<<20)|((u32(cell[1])&255)<<12)|(u32(cell[2])&4095);
+        return std::bit_cast<float>(key);
     }
     throw Fault{"query "+method};
 }
@@ -1011,7 +1074,7 @@ float Scripts::Impl::eval(Id id) {
     }
     case Code::Query: case Code::Func: return query(e);
     case Code::Index: {
-        Id pool=target(e.a); int i=pool_index(pool,integer(eval(e.b)));
+        Id pool=target(e.a); int i=pool_index(pool,eval(e.b));
         auto &p=pools[pool];
         auto it=p.values.find(i);
         return it==p.values.end()?p.initial:it->second;
@@ -1105,7 +1168,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
         case Op::Set: set(i.a,eval(i.b)); break;
         case Op::SetPool: {
             Id pool=target(i.a);
-            int key=pool_index(pool,integer(eval(i.c)));
+            int key=pool_index(pool,eval(i.c),true);
             pools[pool].values[key]=eval(i.b);
             break;
         }
@@ -1151,7 +1214,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             if (!value && transfer.from.name && (symbols[to.name].name=="ib" ||
                 symbols[to.name].name.starts_with("vb")) && symbols[transfer.from.name].name.starts_with("resource") &&
                 !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
-            View &dst=view(to.name,to.index);
+            View &dst=view(to.name,to.index,true);
             if (transfer.copy && value) {
                 value=value.copy();
                 if (!value) throw Fault{"unreadable copy"};
@@ -1224,6 +1287,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
 }
 
 void Scripts::Impl::present_frame(const Frame &f) {
+    frameScale=frame.time>0 && f.time>frame.time?(f.time-frame.time)*120.f:1.f;
     frame=f;
     menu.clear();
     snapshots.clear();
