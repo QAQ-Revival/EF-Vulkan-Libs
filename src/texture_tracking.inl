@@ -11,7 +11,7 @@ VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *in
     auto r=api.CreateImageView(d,info,a,view);
     if (r==VK_SUCCESS && d==active.load() && info->viewType==VK_IMAGE_VIEW_TYPE_2D) {
         std::unique_lock lock(rt->guard);
-        rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),info->subresourceRange.baseMipLevel};
+        rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),info->subresourceRange.baseMipLevel,++rt->nextResource};
     }
     return r;
 }

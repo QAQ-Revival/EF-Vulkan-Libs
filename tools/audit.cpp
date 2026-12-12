@@ -82,8 +82,16 @@ int wmain(int argc, wchar_t **argv) {
         ef::Input input;
         input.width=1920; input.height=1080; input.vsSize[2]=4091;
         input.resolve=[&](std::string_view n)->ef::View {
-            if(n=="vs-cb2" || n=="ps-cb2") return cb;
-            if(n=="vs-t0") return bones;
+            if(n=="vs-cb2" || n=="ps-cb2") {
+                auto view=cb;
+                view.original=ef::DrawSlots::source_slot(n=="vs-cb2"?ef::DrawSlots::VertexConstants:ef::DrawSlots::PixelConstants,2);
+                return view;
+            }
+            if(n=="vs-t0") {
+                auto view=bones;
+                view.original=ef::DrawSlots::source_slot(ef::DrawSlots::VertexViews,0);
+                return view;
+            }
             return {};
         };
         for (unsigned pass=0;pass<4;++pass) {

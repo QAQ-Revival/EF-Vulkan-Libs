@@ -26,7 +26,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 0};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -68,6 +68,8 @@ int main() {
         << "\nmatch_index_count=3\nhandling=skip\nResourceMask=copy_desc ResourceLarge\nx0=0.502\nrun=CustomShaderMask\n"
         << "ResourceSrgb=ref ResourceMask\nps-t0=ref ResourceSrgb\ndrawindexed=3,21,0\n"
         << "x0=1\nrun=CustomShaderMask\n"
+        << "[TextureOverrideReference]\nhash="<<std::setw(8)<<ef::crc32c(indices+33,6)
+        << "\nmatch_index_count=3\nmatch_first_index=33\nps-t0=ref ps-t1\n"
         << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
         << "[ResourceSrgb]\ntype=Texture2D\nformat=R8G8B8A8_UNORM_SRGB\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
@@ -171,6 +173,7 @@ ${end} = OpLabel\n
     VK(create(physical,&di,nullptr,&d));
     const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
 #define API(name) const auto name = reinterpret_cast<PFN_vk##name>(get(d,"vk" #name)); CHECK(name)
+    API(CreateImage); API(CreateImageView); API(DestroyImage); API(DestroyImageView);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
@@ -218,7 +221,7 @@ ${end} = OpLabel\n
     imageInfo.format=VK_FORMAT_R8G8B8A8_UNORM;imageInfo.samples=VK_SAMPLE_COUNT_1_BIT;
     imageInfo.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     VkImage original;
-    VK(vkCreateImage(d,&imageInfo,nullptr,&original));
+    VK(CreateImage(d,&imageInfo,nullptr,&original));
     vkGetImageMemoryRequirements(d,original,&requirements);
     ma.allocationSize=requirements.size;
     for(ma.memoryTypeIndex=0;ma.memoryTypeIndex<mem.memoryTypeCount;++ma.memoryTypeIndex)
@@ -230,14 +233,19 @@ ${end} = OpLabel\n
     viewInfo.image=original;viewInfo.viewType=VK_IMAGE_VIEW_TYPE_2D;viewInfo.format=imageInfo.format;
     viewInfo.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     VkImageView originalView;
-    VK(vkCreateImageView(d,&viewInfo,nullptr,&originalView));
+    VK(CreateImageView(d,&viewInfo,nullptr,&originalView));
+    VkImageView blackView;
+    viewInfo.components.r=VK_COMPONENT_SWIZZLE_ZERO;
+    VK(CreateImageView(d,&viewInfo,nullptr,&blackView));
+    viewInfo.components.r=VK_COMPONENT_SWIZZLE_IDENTITY;
     VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
-        {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
+        {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount=2; dl.pBindings=ub;
+    dl.bindingCount=3; dl.pBindings=ub;
     VkDescriptorSetLayout sl;
     VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
-    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,1},{ub[1].descriptorType,1}};
+    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,1},{ub[1].descriptorType,2}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dp.maxSets=1; dp.poolSizeCount=2; dp.pPoolSizes=poolSize;
     VkDescriptorPool descriptors;
@@ -254,6 +262,8 @@ ${end} = OpLabel\n
     write.dstBinding=6;write.descriptorType=ub[1].descriptorType;write.pImageInfo=&image;
     UpdateDescriptorSets(d,1,&write,0,nullptr);
 
+    image.imageView=blackView;write.dstBinding=7;
+    UpdateDescriptorSets(d,1,&write,0,nullptr);
     VkImage targets[2]{};
     VkDeviceMemory storage[2]{};
     VkImageView views[2]{};
@@ -327,12 +337,12 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=11;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=12;qpi.queryCount=queries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,11);
+    vkCmdResetQueryPool(cmd,qp,0,queries);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
     barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
@@ -352,7 +362,7 @@ ${end} = OpLabel\n
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<11;++i) {
+    for (u32 i=0;i<queries;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -363,12 +373,13 @@ ${end} = OpLabel\n
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    u32 samples[11]{};
-    VK(vkGetQueryPoolResults(d,qp,0,11,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore:";
+    u32 samples[queries]{};
+    VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
+    CHECK(!samples[11]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
@@ -383,8 +394,9 @@ ${end} = OpLabel\n
         vkFreeMemory(d,storage[i],nullptr);
     }
     DestroyRenderPass(d,pass,nullptr);
-    vkDestroyImageView(d,originalView,nullptr);
-    vkDestroyImage(d,original,nullptr);
+    DestroyImageView(d,blackView,nullptr);
+    DestroyImageView(d,originalView,nullptr);
+    DestroyImage(d,original,nullptr);
     vkFreeMemory(d,pixels,nullptr);
     UnmapMemory(d,memory);
     DestroyBuffer(d,b,nullptr);

@@ -1627,13 +1627,15 @@ Output Scripts::execute(const Input &draw) {
         if (result.matched && result.draws.empty() && !result.skip) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
-            const auto changed=[](const auto &slots) {
-                return std::any_of(slots.begin(),slots.end(),[](const View &v) {
-                    return v.data && (v.original<0 || v.offset);
-                });
+            const auto changed=[](const auto &slots,DrawSlots::Stage stage) {
+                for (u32 i=0;i<slots.size();++i)
+                    if (DrawSlots::changed(slots[i],stage,i)) return true;
+                return false;
             };
-            if (changed(m.slots.vsCB) || changed(m.slots.psCB) || changed(m.slots.vs) || changed(m.slots.ps)
-                || changed(m.slots.vb) || (m.slots.ib.data && m.slots.ib.original<0)) {
+            if (changed(m.slots.vsCB,DrawSlots::VertexConstants) || changed(m.slots.psCB,DrawSlots::PixelConstants)
+                || changed(m.slots.vs,DrawSlots::VertexViews) || changed(m.slots.ps,DrawSlots::PixelViews)
+                || std::any_of(m.slots.vb.begin(),m.slots.vb.end(),[](auto &v){return v.data && v.original<0;})
+                || (m.slots.ib.data && m.slots.ib.original<0)) {
                 auto &packet=result.draws.emplace_back(m.slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
                 m.capture(packet);
                 result.skip=true;

@@ -5,6 +5,9 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
     const auto &regs=cb?stage.cb:stage.t;
     int i=slot_of(name,cb?(vs?"vs-cb":"ps-cb"):(vs?"vs-t":"ps-t"));
     if (i<0 || size_t(i)>=regs.size()) return {};
+    using Slots=ef::DrawSlots;
+    const auto source=Slots::source_slot(cb?(vs?Slots::VertexConstants:Slots::PixelConstants):
+        (vs?Slots::VertexViews:Slots::PixelViews),i);
     auto &r=regs[i];
     u32 dynamicOffset=0;
     auto *entry=descriptor(s,r,dynamicOffset);
@@ -16,22 +19,23 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
         if (meta==rt->desc.images.end()) return {};
         auto image=std::make_shared<ef::Data>();
         image->identify_game_view(meta->second.serial);
+        image->imageViewSerial=vi->second.serial;
         image->width=meta->second.width;image->height=meta->second.height;image->image=true;
         image->format="dxgi"+std::to_string(vi->second.format?vi->second.format:meta->second.format);
         image->mips=meta->second.mips;
-        return {image,0,0,int16_t(256+i)};
+        return {image,0,0,source};
     }
     auto &b=entry->buffer;
     if (!b.buffer) return {};
     auto length=cb && r.size?std::min<VkDeviceSize>(r.size,b.range):b.range;
-    auto v=game_view({b.buffer,b.offset+dynamicOffset},length,cb?16:r.stride,
-        (cb?32:64)+(vs?0:128)+i);
+    auto v=game_view({b.buffer,b.offset+dynamicOffset},length,cb?16:r.stride,source);
     return v;
 }
 
 struct NewBinding {
     u32 minimum;
     const ef::View *view;
+    const VkDescriptorImageInfo *gameImage{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
@@ -85,14 +89,20 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             if (b.descriptorCount!=1) return false;
             auto v=*change->second.view;
             if (b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-                auto texture=rt->kernels.image(v);
-                if (!texture) return false;
                 auto donor=set.values.find({b.binding,0});
                 if (donor==set.values.end()) return false;
-                recording.pins.push_back(texture);
-                auto sampled=texture->sampled(v.viewFormat);
-                if (!sampled) return false;
-                images.push_back({donor->second.image.sampler,sampled,VK_IMAGE_LAYOUT_GENERAL});
+                VkDescriptorImageInfo image{};
+                if (change->second.gameImage) image=*change->second.gameImage;
+                else {
+                    auto texture=rt->kernels.image(v);
+                    if (!texture) return false;
+                    image.imageView=texture->sampled(v.viewFormat);
+                    if (!image.imageView) return false;
+                    image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+                    recording.pins.push_back(texture);
+                }
+                image.sampler=donor->second.image.sampler;
+                images.push_back(image);
                 VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
                 write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
                 write.descriptorType=b.descriptorType;write.pImageInfo=&images.back();
@@ -170,7 +180,7 @@ static void prepare_fx(VkCommandBuffer cmd,const Layout &layout,const ef::Packet
 static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout,const ef::DrawSlots &slots,BatchDraw &draw) {
     SetChanges changes;
     for (const auto &[stage,i,v]:slots.bindings) {
-        if (!v.data || (v.original>=0 && !v.offset)) continue;
+        if (!ef::DrawSlots::changed(v,stage,i)) continue;
         const auto &regs=stage==ef::DrawSlots::VertexConstants?layout.vs.cb:
                          stage==ef::DrawSlots::PixelConstants?layout.ps.cb:
                          stage==ef::DrawSlots::VertexViews?layout.vs.t:layout.ps.t;
@@ -189,7 +199,23 @@ static bool prepare_sets(VkCommandBuffer cmd,const State &s,const Layout &layout
                 continue;
             }
         }
-        bindings[r.binding]={r.size,&v};
+        const VkDescriptorImageInfo *gameImage=nullptr;
+        if (v.data->imageViewSerial) {
+            // A REF to another game slot retains its exact view (including
+            // swizzles), not a newly allocated image of the same dimensions.
+            // Only borrow an image still bound by the game for this draw.
+            const bool pixel=v.original>=ef::DrawSlots::source_slot(ef::DrawSlots::PixelViews,0);
+            const auto &src=pixel?layout.ps.t:layout.vs.t;
+            const int slot=v.original-ef::DrawSlots::source_slot(pixel?ef::DrawSlots::PixelViews:ef::DrawSlots::VertexViews,0);
+            if (slot<0 || size_t(slot)>=src.size()) continue;
+            u32 dynamicOffset=0;
+            const auto *entry=descriptor(s,src[slot],dynamicOffset);
+            if (!entry) continue;
+            auto it=rt->desc.imageViews.find(entry->image.imageView);
+            if (it==rt->desc.imageViews.end() || it->second.serial!=v.data->imageViewSerial) continue;
+            gameImage=&entry->image;
+        }
+        bindings[r.binding]={r.size,&v,gameImage};
     }
     if (changes.empty()) return true;
     if (!layout.layout) return false;

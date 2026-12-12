@@ -29,6 +29,7 @@ struct Data {
     std::function<std::span<const unsigned char>()> mapped;
     std::function<float()> filterLookup;
     u32 identity{};
+    uint64_t imageViewSerial{};
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
@@ -63,6 +64,13 @@ struct Slots {
 // resources actually referenced by that draw.
 struct DrawSlots {
     enum Stage { VertexConstants, PixelConstants, VertexViews, PixelViews };
+    static int16_t source_slot(Stage stage,u32 slot) {
+        constexpr int16_t bases[]{32,48,64,192};
+        return int16_t(bases[stage]+slot);
+    }
+    static bool changed(const View &v,Stage stage,u32 slot) {
+        return v.data && (v.original!=source_slot(stage,slot) || v.offset);
+    }
     struct Binding { Stage stage; u32 slot; View view; };
     View ib;
     std::array<View,16> vb{};
