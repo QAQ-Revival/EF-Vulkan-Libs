@@ -4,8 +4,13 @@
 namespace ef {
 enum class SmallKernel {
     None, Face, Height, HeightSelected, HeightRows, HeightRows245, Hide,
-    Owner, OwnerOffset, OwnerSelect, SelectedMorph
+    Owner, OwnerOffset, OwnerSelect, SelectedMorph,
+    Head16, Head40, HeadHigh16, HeadHigh40
 };
+constexpr bool head_field_kernel(SmallKernel k) {
+    return k==SmallKernel::Head16 || k==SmallKernel::Head40 ||
+           k==SmallKernel::HeadHigh16 || k==SmallKernel::HeadHigh40;
+}
 SmallKernel recognize_kernel(std::string_view source);
 bool run_small(SmallKernel kernel, Compute &cs);
 }

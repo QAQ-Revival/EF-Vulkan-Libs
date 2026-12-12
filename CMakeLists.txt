@@ -38,6 +38,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
+  src/efmi/head_field.cpp src/efmi/head_field.h
   src/efmi/image_file.cpp src/efmi/image_file.h
   src/efmi/resources.h
   src/efmi/rules.cpp src/efmi/rules.h
@@ -132,6 +133,8 @@ add_library(efruntime STATIC
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
   src/vulkan/frame/text_shader.h
+
+  src/vulkan/ui/probe.cpp src/vulkan/ui/probe.h
 )
 string(SUBSTRING "${REV_COMMIT}" 0 12 REV_SHORT)
 set_source_files_properties(src/vulkan/loader.cpp PROPERTIES COMPILE_DEFINITIONS "EF_BUILD=\"0.1.0.${REVISION} ${REV_SHORT}\"")
@@ -170,6 +173,9 @@ add_test(NAME rules COMMAND rule_tests)
 add_executable(core_tests tests/core.cpp)
 target_link_libraries(core_tests PRIVATE efrules)
 add_test(NAME core COMMAND core_tests)
+add_executable(head_field_tests tests/head_field.cpp)
+target_link_libraries(head_field_tests PRIVATE efrules)
+add_test(NAME head_field COMMAND head_field_tests)
 add_executable(script_tests tests/script.cpp)
 target_link_libraries(script_tests PRIVATE efrules)
 add_test(NAME script COMMAND script_tests)
@@ -195,6 +201,9 @@ add_executable(rain_tests tests/rain.cpp)
 target_link_libraries(rain_tests PRIVATE efruntime SPIRV-Tools-static)
 target_include_directories(rain_tests PRIVATE vendor/SPIRV-Headers/include)
 add_test(NAME rain COMMAND rain_tests)
+add_executable(ui_tests tests/ui.cpp)
+target_link_libraries(ui_tests PRIVATE efruntime)
+add_test(NAME ui COMMAND ui_tests)
 
 option(EF_GPU_TEST "Exercise the runtime on an NVIDIA adapter with the Vulkan SDK" OFF)
 if(EF_GPU_TEST)

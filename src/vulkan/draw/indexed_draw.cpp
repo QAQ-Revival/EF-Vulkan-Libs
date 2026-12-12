@@ -145,6 +145,7 @@ static bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, in
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;
     ++found->second.indexed;
+    if (rt->uiProbe.sampling()) rt->uiProbe.observe(cmd,found->second,count,instances,first,base,start);
     if (!rt->scripts.wants_draw(count,first,base)) return false;
     auto &s = found->second;
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;

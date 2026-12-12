@@ -146,6 +146,8 @@ int wmain(int argc, wchar_t **argv) {
 #ifdef EF_GPU_TEST
     if (probe.d) {
         const auto t=probe.kernels.take_stats();
+        if (t.cpuHead || t.gpuHead)
+            std::cout<<"Head field CPU="<<t.cpuHead<<" GPU="<<t.gpuHead<<"\n";
         std::cout<<"Precompiled="<<t.precompiled<<" background ms="<<t.backgroundNs/1e6<<" first use ms="<<t.firstUseNs/1e6<<"\n";
         std::cout<<"Shaders compiled="<<t.compiled<<" shared="<<t.shared<<" compile ms="<<t.compileNs/1e6
                  <<" pipeline ms="<<t.pipelineNs/1e6<<" decoded="<<t.decoded<<" decode ms="<<t.decodeNs/1e6<<"\n";

@@ -1,4 +1,5 @@
 #include "small_kernels.h"
+#include "head_field.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,6 +32,15 @@ SmallKernel recognize_kernel(std::string_view s) {
     case 0xa4d1ff8b7cee77f9ull: return SmallKernel::OwnerSelect;
     case 0x54477ff739362acbull:
     case 0x88ad643830416223ull: return SmallKernel::SelectedMorph;
+    // HeadField at t2 with row 0, or t114 with rows 245 and 246.
+    // These fingerprints include the expanded interpolation function.
+    case 0x4516ae4b96b752ecull: return SmallKernel::Head16;
+    case 0x9c4c5a66072b296aull:
+    case 0x060f58213809555cull: return SmallKernel::Head40;
+    case 0xa303fa7613dac1e9ull:
+    case 0x2baa1e1140801927ull: return SmallKernel::HeadHigh16;
+    case 0xfc620b41d9eb35f9ull:
+    case 0xac23c485e9e0293full: return SmallKernel::HeadHigh40;
     default:return SmallKernel::None;
     }
 }
@@ -75,6 +85,10 @@ static bool select_owner(Compute &cs) {
 bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::None) return false;
     if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
+    if (kernel==SmallKernel::Head16) return transform_head(HeadLayout::Packed16,cs);
+    if (kernel==SmallKernel::Head40) return transform_head(HeadLayout::Packed40,cs);
+    if (kernel==SmallKernel::HeadHigh16) return transform_head(HeadLayout::HighSlots16,cs);
+    if (kernel==SmallKernel::HeadHigh40) return transform_head(HeadLayout::HighSlots40,cs);
     if (kernel==SmallKernel::OwnerSelect) return select_owner(cs);
     if (kernel==SmallKernel::SelectedMorph) {
         // Only the shader's no-op branch is specialized. Keep the complete

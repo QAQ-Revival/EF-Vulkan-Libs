@@ -9,6 +9,7 @@
 #include "frame/metrics.h"
 #include "frame/surface.h"
 #include "recording.h"
+#include "ui/probe.h"
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -26,6 +27,7 @@ struct Runtime {
     VkPhysicalDeviceMemoryProperties memory{};
     ef::Scripts scripts;
     ef::Activity activity;
+    UiProbe uiProbe;
     ef::Kernels kernels;
     std::map<fs::path, std::shared_ptr<Upload>> uploads;
     ef::MeshCache<Upload> meshes;

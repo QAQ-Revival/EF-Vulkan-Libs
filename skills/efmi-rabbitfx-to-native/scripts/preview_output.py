@@ -87,6 +87,8 @@ def write_preview(mod, output):
     previous = check_existing(output, mod.root)
     hashes = {name: digest(data) for name, data in mod.files.items()}
     verify_sources(mod)
+    if mod.core_proofs:
+        verify_sources(mod.core)
     if hashes == previous:
         return
     output.parent.mkdir(parents=True, exist_ok=True)

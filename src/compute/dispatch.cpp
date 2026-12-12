@@ -60,7 +60,11 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     }
     if (!it->second || !it->second->pipeline) return false;
     auto &k=*it->second;
-    if (k.small!=SmallKernel::None && run_small(k.small,cs)) {++stats.small;return true;}
+    if (k.small!=SmallKernel::None) {
+        const bool done=run_small(k.small,cs);
+        if (head_field_kernel(k.small)) ++(done?stats.cpuHead:stats.gpuHead);
+        if (done) {++stats.small;return true;}
+    }
     const auto &bindings=k.slots.bindings;
     std::vector<VkDescriptorImageInfo> images(bindings.size());
     for (size_t i=0;i<bindings.size();++i)

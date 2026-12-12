@@ -16,6 +16,10 @@ def scope_event(event, state):
     action = event["scope_op"]
     if action == "covered":
         return
+    if action == "clear":
+        for key in FULL:
+            state.pop(key, None)
+        return
     for name in ACTIVE if action.endswith("-active") else FULL:
         saved = "#" + event["scope"] + "#" + name
         if action.startswith("save"):

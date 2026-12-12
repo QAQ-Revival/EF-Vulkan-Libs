@@ -6,11 +6,14 @@ from pathlib import Path
 import re
 
 from legacy import EXTERNAL, FIXED, PARAMS, REFERENCE, TEXTURES, symbol
+from scope_flow import ScopeError, prove_wrappers
 
 SLOTS = {f"ps-t{i}" for i in (60, 61, 70, 71, 72, 73, 74)}
 ACTIVE = SLOTS | {"x172", "y172", "x217", "y217", "z217", "w217"}
 FULL = ACTIVE | {"resource" + EXTERNAL + k for k in TEXTURES} | {"$" + EXTERNAL + k for k in PARAMS}
 TOKEN = re.compile(r"(?<![\w$\\])(?:commandlist|resource|\$)[\w\\]+", re.I)
+RESET = {"resource" + EXTERNAL + name: "null" for name in TEXTURES}
+RESET.update({"$" + EXTERNAL + name: "1" if name in ("brightness", "interpolate") else "0" for name in PARAMS})
 
 
 @dataclass
@@ -19,6 +22,28 @@ class Snapshot:
     action: str
     fields: dict
     rows: list
+    reset: list
+
+
+def split_reset(rows, matched):
+    """Only a complete reset after a snapshot may discard pending state."""
+    for index, row in enumerate(matched):
+        if not re.fullmatch(r"run\s*=\s*commandlist\\rabbitfx\\clean(?:textures)?", row.code, re.I):
+            continue
+        tail = matched[index:]
+        if not index or rows[rows.index(matched[index - 1]) + 1:][:len(tail)] != tail:
+            break
+        if not all((part := transfer(r.code)) and part[0] == "save" for r in matched[:index]):
+            break
+        commands = [re.sub(r"\s*=\s*", "=", r.code.lower()) for r in tail]
+        clean = {"run=commandlist" + EXTERNAL + k for k in ("clean", "cleantextures")}
+        if len(commands) <= 2 and set(commands) <= clean:
+            return matched[:index], []  # Translate these independent clears normally.
+        expected = clean | {k + "=" + v for k, v in RESET.items()}
+        if len(commands) == len(expected) and set(commands) == expected:
+            return matched[:index], tail
+        break
+    return matched, []
 
 
 def transfer(code):
@@ -50,7 +75,12 @@ def identify(mod, block, rows):
             or any(e.get("conditions") or e["phase"] != "pre" for e in mod.blocks[block]
                    if e.get("fixed") or REFERENCE.search(e["code"]))):
         return
+    for event in mod.blocks[block]:
+        if event["op"] in ("call", "unresolved", "directive"):
+            mod.issue(event, "scope-call", "快照辅助段内另有调用或未解析的指令。", "material-state")
+            return
     ns = mod.sources[rows[0].file.lower()]["namespace"]
+    matched, reset = split_reset(rows, matched)
     fields = {}
     edits = []
     action = None
@@ -91,7 +121,7 @@ def identify(mod, block, rows):
             return
     if Path(rows[0].file).suffix.lower() not in (".ini", ".vkini") or ";" in rows[0].file:
         return
-    return Snapshot(block, action, fields, sorted(edits, key=lambda r: r.line))
+    return Snapshot(block, action, fields, sorted(edits, key=lambda r: r.line), reset)
 
 
 def uses_of(mod, names):
@@ -177,7 +207,13 @@ def prove_scopes(mod, calls):
                     queue.append(parent)
         reachable[name] = seen
 
-    for rows in mod.blocks.values():
+    fragments = defaultdict(dict)
+    for block, rows in mod.blocks.items():
+        links = [e for e in rows if e["op"] == "call" and e["target"] in helpers]
+        if len(links) == 1:
+            target = links[0]["target"]
+            fragments[helpers[target]][block] = target
+            continue
         stack = []
         for event in rows:
             if event["op"] != "call":
@@ -207,6 +243,13 @@ def prove_scopes(mod, calls):
     scopes = []
     for name, pair in pairs.items():
         save, restore = pair
+        wrappers = []
+        if fragments[name] and name not in failed:
+            try:
+                wrappers = prove_wrappers(mod, calls, pair, fragments[name], reachable[name], uses_of)
+                counts[name] += len(wrappers)
+            except ScopeError as error:
+                fail(name, error.row, error.detail)
         if not counts[name]:
             fail(name, save.rows[0], "未发现可验证的直接配对调用。")
         if name in failed:
@@ -214,6 +257,13 @@ def prove_scopes(mod, calls):
         active = save.fields.keys() == ACTIVE
         scopes.append({"save": save.rows[0].id, "restore": restore.rows[0].id,
                        "active_only": active, "pairs": counts[name], "fields": len(save.fields)})
+        if wrappers:
+            scopes[-1]["wrappers"] = wrappers
+        if save.reset:
+            scopes[-1]["clear"] = save.reset[0].id
+            for index, row in enumerate(save.reset):
+                replacements[row.id] = "material = clear" if not index else ""
+                events[row.id]["scope_op"] = "clear" if not index else "covered"
         for item in pair:
             action = item.action + ("-active" if active else "")
             for index, row in enumerate(item.rows):

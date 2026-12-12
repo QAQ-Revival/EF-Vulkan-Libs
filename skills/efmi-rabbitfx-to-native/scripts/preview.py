@@ -20,6 +20,8 @@ class Preview(LegacyMod):
         super().__init__(root)
         self.runtime = runtime
         self.capabilities = capabilities
+        self.core = None
+        self.core_proofs = {}
 
     def scan(self):
         for path in sorted(self.discover(self.root)):
@@ -60,6 +62,7 @@ class Preview(LegacyMod):
             "requires": requires, "entries": entries, "bridges": sorted(self.bridges),
             "scopes": migration.scopes, "issues": self.issues, "includes": self.includes,
             "skipped": self.skipped, "sources": sources, "existing_native": self.native,
+            "core_proofs": self.core_proofs,
         }
         self.files["events.json"] = serialize({"sections": self.blocks, "bindings": self.bindings})
         self.files["draws.json"] = serialize(draws)

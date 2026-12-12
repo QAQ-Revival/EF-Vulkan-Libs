@@ -58,6 +58,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->scripts.load(rt->base / "Mods");
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
+        rt->uiProbe.configure(rt->base,rt->log);
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family

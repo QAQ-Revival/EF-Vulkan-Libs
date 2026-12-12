@@ -135,6 +135,7 @@ static void present_scripts() {
         rt->scripts.load(rt->base/"Mods");
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
+        rt->uiProbe.configure(rt->base,rt->log);
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
         rt->meshes={};
@@ -179,6 +180,7 @@ void end_frame(char boundary) {
                <<" signalled="<<s.signals<<" paired="<<s.paired<<" unmatched="<<s.unpaired
                <<" mismatches="<<s.mismatches<<" example="<<std::hex<<s.example<<std::dec<<'\n';
     });
+    if (rt->uiProbe.enabled()) rt->uiProbe.end_frame(rt->frame,rt->log);
     ++rt->frame;
     if (capture && !rt->metrics.sampleStart) rt->metrics.sampleStart=rt->frame;
     rt->meshes.expire(rt->frame);

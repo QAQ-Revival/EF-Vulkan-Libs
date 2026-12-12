@@ -38,6 +38,7 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 * Compile command lists, expressions, scoped variables, pools, callbacks and texture overrides. Read existing persisted values and keep native changes in `ef-vulkan-user.ini`.
 * When a draw script aborts, restore the previous variables, callback aliases, named resource bindings and shader parameters before running another draw. Completed GPU writes and previously submitted commands retain their own lifetime.
 * Match indexed draws, reflect SPIR-V bindings and restore game bindings after replacement. The EFMI reference kernels operate on mapped data. Custom HLSL kernels use a separate compute queue if the device has one available.
+* For reviewed head deformation shaders, up to 4,096 vertices can use a local trilinear field lookup. The runtime matches the expanded shader source and verifies the layout. It leaves larger streams, custom computations and unsupported bindings on Vulkan. The log counts these paths as `cpuHead` and `gpuHead`.
 * For unmapped index buffers, track the byte ranges supplied by transfers, inline updates and fills. Draws in a recording can see earlier writes in that recording. Other recordings see uploads after successful queue submission. Unknown ranges and buffers that shaders can modify remain ineligible for this fallback.
 * Process DDS mip chains, WIC images, linear and sRGB texture views, scripted menu quads, EFMI text and hotkeys. F10 reloads scripts and file resources. Recorded commands retain their own uploads.
 * Compute shaders can read sampled game textures from complete host uploads. When a game slot feeds a compute input through a named resource, a fixed-size copy_desc target can identify which uploads to retain before staging memory is reused. The cache is capped at 128 MiB. Other sources require a matching buffer and content checksum.
@@ -52,6 +53,10 @@ The launcher loads `d3d11.dll` from the importer directory. The Windows graphics
 * When a Mod deforms an original mesh, sampling can follow the caller's mapped indices. The three vb3 counts show how often the fourth vertex binding kept the game stream, used the replacement position stream or used a separate replacement.
 
 This is an experimental backend. General DX11 ShaderRegex translation, arbitrary custom graphics pipelines, indirect draws, inaccessible GPU-only data and complex multi-pass rendering still have limitations. See the [roadmap](ROADMAP.md).
+
+## Optional UI diagnostics
+
+An empty `ef-vulkan-ui-probe.flag` next to the active DLL enables a short observation on startup or F10. Stay on the screen being tested for five seconds. The report samples three pairs of frames in recording order and assigns temporary labels to graphics objects. It stores counts, geometry categories and image dimensions in `ef-vulkan.log`. It does not read UI text or save images. Removing the flag stops future observations. This diagnostic leaves visibility and existing Mod controls unchanged.
 
 ## Build and checks
 
