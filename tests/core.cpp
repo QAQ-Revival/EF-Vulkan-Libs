@@ -1,6 +1,7 @@
 #include "script.h"
 #include "small_kernels.h"
 #include "frame_clock.h"
+#include "depth_probe.h"
 #include "mesh_cache.h"
 #include "upload_ranges.h"
 #include <cstring>
@@ -16,6 +17,37 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
+    ef::DepthProbe ab;
+    ef::Input actor{0x12345678,12,3};
+    ef::Output native,mod;
+    native.skip=mod.skip=true;
+    ef::Slots slots;
+    native.draws.emplace_back(slots,ef::Draw{12,3,0},1u,0u);
+    slots.ib=allocate(24);slots.vb[0]=allocate(512);slots.wideBlend=true;
+    mod.draws.emplace_back(slots,ef::Draw{12,3,0},1u,0u);
+    ab.held=true;
+    CHECK(!ab.omit(10,actor,native));
+    actor.outputs=3;
+    ab.visible(10,actor,mod);
+    CHECK(!ab.omit(10,actor,native));
+    actor.outputs=0;
+    CHECK(!ab.omit(10,actor,mod));
+    CHECK(ab.omit(10,actor,native));
+    actor.first=4;
+    CHECK(!ab.omit(10,actor,native));
+    actor.first=3;
+    actor.instances=2;
+    CHECK(!ab.omit(10,actor,native));
+    actor.instances=1;
+    ab.held=false;
+    CHECK(!ab.omit(12,actor,native));
+    ab.held=true;
+    CHECK(!ab.omit(13,actor,native));
+    bool reported=false;
+    ab.report(13,[&](const auto &,auto last,auto bits,auto seen,auto dropped) {
+        reported=last==12 && bits==5 && seen==2 && dropped==1;
+    });
+    CHECK(reported && ab.suppressed==1);
     ef::UploadRanges ranges;
     std::array<unsigned char,1024> page;
     page.fill(255);

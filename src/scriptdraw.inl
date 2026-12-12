@@ -176,9 +176,9 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
     }
 }
 
-// Compare two adjacent game frames per reporting interval. Only summarize
-// CPU-owned draw metadata. Sampling must never force a GPU readback.
-static void sample_draw(const State &s,const Layout &layout,const ef::Input &in,const ef::Output &out) {
+// Compare two adjacent game frames using mapped data and bindings. Never
+// issue a GPU readback or log raw transforms and coordinates.
+static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const ef::Output &out) {
     const u32 sample=rt->frame-rt->sampleStart;
     if (!rt->sampleStart || sample>=2 || rt->samples.size()>=384) return;
     std::ostringstream row;
@@ -213,11 +213,38 @@ static void sample_draw(const State &s,const Layout &layout,const ef::Input &in,
             row<<",";
         }
         row<<" fx="<<bool(packet.params)<<"/"<<bool(slots.wideBlend && layout.wide?layout.wideFx:layout.fx);
+        const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
+        const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
+        row<<" extent="<<extent.width<<"x"<<extent.height<<" depth="<<in.depth;
+        if (in.depth) {
+            auto depth=target_view(s,targets,8);
+            if (depth.data) row<<"@"<<std::hex<<depth.data->identity<<std::dec;
+            if (layout.dynamicDepth) row<<" dynamic";
+            else row<<" test="<<layout.depthTest<<" write="<<layout.depthWrite<<" cmp="<<int(layout.depthCompare)
+                    <<" stencil="<<layout.stencil;
+        }
+        for (auto index:{2,1,3}) {
+            if (in.vsSize[index]<4000) continue;
+            auto window=binding_view(s,layout,"vs-cb"+std::to_string(index));
+            if (window.size()<256 || !window.data || !window.data->mapped) continue;
+            row<<" window="<<index<<"/"<<window.size();
+            window.length=256;
+            auto bytes=window.read();
+            if (bytes.size()!=256) {row<<" unmapped";break;}
+            alignas(64) std::array<unsigned char,256> data;
+            ef::copy_mapped(data.data(),bytes.data(),data.size());
+            auto digest=ef::crc32c(data.data(),data.size());
+            row<<" root="<<std::hex<<ef::crc32c(data.data()+48,12)<<" header="<<digest<<std::dec;
+            row<<" instance="<<rt->scripts.value("$\\efmiv1\\draw_call_has_modded_instance")
+               <<"/"<<rt->scripts.value("$\\efmiv1\\draw_call_has_unknown_instance");
+            if (s.instances.size()<512) s.instances.push_back({window,in.hash,digest});
+            break;
+        }
     }
     ++rt->samples[row.str()][sample];
 }
 
-bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 instances,u32 first,int base,u32 start) {
+bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances,u32 first,int base,u32 start) {
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
@@ -301,6 +328,11 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
         }
         ++rt->fallback;
         return false;
+    }
+    if (in.outputs) rt->depthProbe.visible(rt->frame,in,result);
+    else if ((targets.known || layout.depthTest || layout.stencil) && rt->depthProbe.omit(rt->frame,in,result)) {
+        ++rt->skipped;
+        return true;
     }
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->replaced;

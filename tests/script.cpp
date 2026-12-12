@@ -515,10 +515,10 @@ $outfit=1,2
     vm.present(pressed);vm.present();vm.present(pressed);
     auto stamp=fs::last_write_time(native)-std::chrono::seconds(10);
     fs::last_write_time(native,stamp);
-    vm.persist(native);
+    CHECK(vm.persist(native));
     CHECK(fs::last_write_time(native)==stamp);
     vm.present();vm.present(pressed);
-    vm.persist(native);
+    CHECK(vm.persist(native));
     std::ofstream(store/"d3dx_user.ini")<<"[Constants]\n$\\selection\\outfit = 7\n";
     vm.load(store/"Mods");
     CHECK(vm.value("$\\selection\\outfit")==7 && vm.value("$\\dormant\\outfit")==5);

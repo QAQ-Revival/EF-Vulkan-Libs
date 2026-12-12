@@ -10,6 +10,7 @@
 #include "images.h"
 #include "activity.h"
 #include "frame_clock.h"
+#include "depth_probe.h"
 #include "mesh_cache.h"
 #include "text_shader.h"
 #include "upload_ranges.h"
@@ -78,6 +79,8 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
+    struct InstanceCheck { ef::View window;u32 hash,digest; };
+    std::vector<InstanceCheck> instances;
     std::shared_ptr<Framebuffer> framebuffer;
     PassTargets dynamicTargets;
     std::array<VkImageView,9> dynamicViews{};
@@ -96,6 +99,8 @@ struct State {
 };
 struct Layout {
     PassTargets targets;
+    bool depthTest{},depthWrite{},stencil{},dynamicDepth{};
+    VkCompareOp depthCompare{};
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
@@ -144,7 +149,7 @@ struct Runtime {
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
     uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
-    u32 sampleStart{};
+    u32 sampleStart{},checkedWindows{},changedWindows{},unavailableWindows{};
     std::map<std::string,std::array<u32,2>> samples;
     struct KernelTime {uint64_t ns{};u32 calls{};};
     std::map<std::string,KernelTime> costs;
@@ -161,6 +166,7 @@ struct Runtime {
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
     ef::FrameClock clock;
+    ef::DepthProbe depthProbe;
     ef::FrameTimes frameTimes;
     ef::MenuKey slash;
     uint64_t lastKeySample{};
@@ -345,6 +351,14 @@ void log_frame() {
     for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
         rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
     rt->reasons.clear();
+    if (rt->checkedWindows || rt->unavailableWindows)
+        rt->log<<"instance windows checked="<<std::exchange(rt->checkedWindows,0u)
+            <<" changed="<<std::exchange(rt->changedWindows,0u)<<" unavailable="<<std::exchange(rt->unavailableWindows,0u)<<'\n';
+    rt->depthProbe.report(rt->frame,[](const auto &region,u32 last,uint64_t mask,u32 seen,u32 dropped){
+        const auto [hash,first,count]=region;
+        rt->log<<"original depth "<<std::hex<<hash<<std::dec<<"["<<first<<"+"<<count<<"] last="<<last
+               <<" mask="<<std::hex<<mask<<std::dec<<" seen="<<seen<<" omitted="<<dropped<<'\n';
+    });
     rt->sampleStart=rt->frame+1;
     rt->samples.clear();
 }
@@ -410,6 +424,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (rt->device) return result;
     rt->device = *device;
     rt->clock={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
+    rt->depthProbe={};
     rt->samples.clear();rt->sampleStart=0;
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
@@ -586,6 +601,12 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         const auto pass=rt->desc.passes.find(info[i].renderPass);
         if (pass!=rt->desc.passes.end() && info[i].subpass<pass->second.size())
             layout.targets=pass->second[info[i].subpass];
+        if (const auto *depth=info[i].pDepthStencilState;depth && (!layout.targets.known || layout.targets.depth)) {
+            layout.depthTest=depth->depthTestEnable;
+            layout.depthWrite=depth->depthWriteEnable;
+            layout.depthCompare=depth->depthCompareOp;
+            layout.stencil=depth->stencilTestEnable;
+        }
         auto li=rt->layouts.find(info[i].layout);
         if (li!=rt->layouts.end()) layout.layout=li->second;
         for (u32 stage=0;stage<info[i].stageCount;++stage) {
@@ -600,6 +621,9 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
                 auto s = dynamic->pDynamicStates[k];
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.dynamicStride=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed=false;
+                if (s==VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE || s==VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE ||
+                    s==VK_DYNAMIC_STATE_DEPTH_COMPARE_OP || s==VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE)
+                    layout.dynamicDepth=true;
             }
         }
         for (u32 j = 0; j < input.vertexBindingDescriptionCount; ++j) {
@@ -794,7 +818,7 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     if (found == rt->commands.end()) return false;
     ++found->second.indexed;
     if (!rt->scripts.wants_count(count)) return false;
-    const auto &s = found->second;
+    auto &s = found->second;
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
     auto ib = rt->buffers.find(s.ib.buffer);
     if (!width || ib == rt->buffers.end()) return false;
@@ -824,6 +848,7 @@ void end_frame() {
             rt->log<<"passes "<<rt->sampleStart<<" "<<n[0]<<"/"<<n[1]<<" "<<key<<'\n';
         rt->samples.clear();
         rt->sampleStart=0;
+        rt->log.flush();
     }
     ++rt->frame;
     rt->meshes.expire(rt->frame);
@@ -837,6 +862,21 @@ void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapch
         if (rt->clock.marker(info->presentID,GetTickCount64())) end_frame();
     }
 }
+void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 count,const VkCommandBuffer *children) {
+    if (active.load()) {
+        std::unique_lock lock(rt->guard);
+        auto &parent=rt->commands[cmd];
+        for (u32 i=0;i<count;++i) {
+            auto found=rt->commands.find(children[i]);
+            if (found==rt->commands.end() || children[i]==cmd) continue;
+            parent.indexed+=found->second.indexed;
+            const auto &checks=found->second.instances;
+            if (!checks.empty() && parent.instances.size()<512)
+                parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
+        }
+    }
+    next(cmd,count,children);
+}
 template<class Submit> void note_submission(u32 n,const Submit *submits) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
@@ -845,7 +885,16 @@ template<class Submit> void note_submission(u32 n,const Submit *submits) {
         const auto &s=submits[i];
         auto note=[&](VkCommandBuffer cmd) {
             auto it=rt->commands.find(cmd);
-            if (it!=rt->commands.end()) draws+=it->second.indexed;
+            if (it==rt->commands.end()) return;
+            draws+=it->second.indexed;
+            for (const auto &check:it->second.instances) {
+                const auto bytes=check.window.read();
+                if (bytes.empty()) {++rt->unavailableWindows;continue;}
+                ++rt->checkedWindows;
+                if (ef::mapped_crc(bytes.data(),bytes.size())!=check.digest && ++rt->changedWindows<=8)
+                    rt->log<<"instance changed before submit ib="<<std::hex<<check.hash<<std::dec<<" frame="<<rt->frame<<'\n';
+            }
+            it->second.instances.clear();
         };
         if constexpr (std::is_same_v<Submit,VkSubmitInfo>) {
             for (u32 j=0;j<s.commandBufferCount;++j) note(s.pCommandBuffers[j]);
@@ -927,6 +976,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     PROMOTED(CmdCopyBufferToImage2,KHR)
     PROMOTED(CmdCopyBuffer2,KHR)
     PROMOTED(QueueSubmit2,KHR)
+    ROUTE(CmdExecuteCommands,"",false)
     ROUTE(SetLatencyMarkerNV,"",false)
 #undef PROMOTED
 #undef ROUTE
