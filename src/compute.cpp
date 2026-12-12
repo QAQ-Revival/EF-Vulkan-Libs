@@ -62,7 +62,19 @@ struct Kernel {
     VkDescriptorSet set{};
     Interface slots;
 };
-struct OutputRange { View target; size_t offset, size; };
+struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; };
+struct OutputRange { View target; size_t offset, size; u32 padded{}; };
+
+// Preserve the number of records seen by GetDimensions and the unused
+// bytes in each record, in both directions. Typed views use their VkFormat.
+void copy_records(unsigned char *dst,u32 dstStride,const unsigned char *src,u32 srcStride,size_t count) {
+    const auto width=std::min(dstStride,srcStride);
+    for (size_t i=0;i<count;++i) {
+        memcpy(dst,src,width);
+        if (dstStride>width) memset(dst+width,0,dstStride-width);
+        dst+=dstStride;src+=srcStride;
+    }
+}
 VkFormat format(const Data &d) {
     static const std::map<std::string,VkFormat> map={
         {"r32_uint",VK_FORMAT_R32_UINT},{"r32_sint",VK_FORMAT_R32_SINT},{"r32_float",VK_FORMAT_R32_SFLOAT},
@@ -230,7 +242,7 @@ struct Kernels::Impl {
                 return false;
             }
         std::vector<VkDescriptorBufferInfo> infos;
-        std::vector<std::span<const unsigned char>> inputs;
+        std::vector<InputRange> inputs;
         std::vector<OutputRange> outputs;
         size_t cursor=0;
         for (auto &r:bindings) {
@@ -243,11 +255,17 @@ struct Kernels::Impl {
             auto data=r.binding==15?std::span<const unsigned char>(reinterpret_cast<const unsigned char *>(cs.params.data()),sizeof(cs.params)):v.read();
             if (r.binding>=192 && (data.empty() || v.data->mapped)) return false;
             size_t length=std::max<size_t>(data.size(),r.size);
+            u32 packed=0;
+            if (r.packedStride && v.data && v.data->stride==r.packedStride && data.size()>=r.packedStride) {
+                packed=r.packedStride;
+                length=data.size()/packed*r.stride;
+                ++stats.repacked;
+            }
             if (!length) length=std::max<size_t>(16,r.stride);
             if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
             infos.push_back({nullptr,cursor,length});
-            inputs.push_back(data);
-            if (r.binding>=192) outputs.push_back({v,cursor,data.size()});
+            inputs.push_back({data,packed});
+            if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
             cursor+=(length+255)&~size_t(255);
         }
         if (cursor && !allocate(cursor)) return false;
@@ -264,8 +282,12 @@ struct Kernels::Impl {
             auto &info=infos[i];
             info.buffer=scratch;
             auto *dst=mapped+info.offset;
-            if (inputs[i].size()) memcpy(dst,inputs[i].data(),inputs[i].size());
-            if (info.range>inputs[i].size()) memset(dst+inputs[i].size(),0,info.range-inputs[i].size());
+            const auto &[bytes,packed]=inputs[i];
+            if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed);
+            else {
+                if (!bytes.empty()) memcpy(dst,bytes.data(),bytes.size());
+                if (info.range>bytes.size()) memset(dst+bytes.size(),0,info.range-bytes.size());
+            }
             if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
                 if (r.binding<32 || (r.binding>=160 && r.binding<192)) return false;
                 const auto &v=r.binding>=192?cs.uav[r.binding-192]:cs.inputs[r.binding-32];
@@ -298,7 +320,10 @@ struct Kernels::Impl {
         for (auto &o:outputs) {
             auto dst=o.target.write();
             if (dst.size()!=o.size) return false;
-            memcpy(dst.data(),mapped+o.offset,o.size);
+            if (o.padded) {
+                const auto stride=o.target.data->stride;
+                copy_records(dst.data(),stride,mapped+o.offset,o.padded,o.size/stride);
+            } else memcpy(dst.data(),mapped+o.offset,o.size);
             stats.readbackBytes+=o.size;
         }
         stats.readbackNs+=elapsed(readback);

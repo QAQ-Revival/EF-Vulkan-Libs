@@ -11,6 +11,7 @@ struct Register {
     bool sampled2D{};
     u32 used{};
     bool indexed{};
+    u32 packedStride{};
 };
 struct Interface {
     u32 outputs{};
@@ -31,7 +32,7 @@ struct ComputeQueue {
 // CPU wall time, including the wait for the private queue. Image staging
 // uses that same queue but can also happen outside a compute dispatch.
 struct ComputeStats {
-    uint64_t small{},dispatches{},images{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
+    uint64_t small{},dispatches{},images{},repacked{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
 };
 class Kernels {
     struct Impl;

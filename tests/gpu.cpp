@@ -31,6 +31,11 @@ int main() {
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
     std::ofstream("gpu-case/Mods/m.vb", std::ios::binary).write(reinterpret_cast<const char*>(vertices),sizeof(vertices));
+    const u32 faces[]{1,2,3, 4,5,6, 7,8,9};
+    float records[30]{};
+    records[10]=11;records[20]=22;records[29]=99;
+    std::ofstream("gpu-case/Mods/faces.bin",std::ios::binary).write(reinterpret_cast<const char*>(faces),sizeof(faces));
+    std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
         << "[TextureOverrideReplace]\nhash=" << std::setw(8) << ef::crc32c(indices,6)
         << "\nmatch_first_index=0\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\ndrawindexed=3,0,0\n"
@@ -41,8 +46,14 @@ int main() {
         << "\nhandling=skip\nib=ResourceMissing\ndrawindexed=3,0,0\n"
         << "[TextureOverrideScript]\nhash="<<std::setw(8)<<ef::crc32c(indices+12,6)
         << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4\nrun=CommandListTriangle\nendif\n"
-        << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
-        << "clear=ResourceOutput\ndrawindexed=3,0,0\n"
+        << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPacked\n"
+        << "store=$second,ResourceRecords,10\nstore=$third,ResourceRecords,20\nstore=$tail,ResourceRecords,29\n"
+        << "if $second == 16 && $third == 30 && $tail == 99\n"
+        << "run=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
+        << "clear=ResourceOutput\ndrawindexed=3,0,0\nendif\n"
+        << "[ResourceFaces]\ntype=StructuredBuffer\nfilename=faces.bin\nstride=12\n"
+        << "[ResourceRecords]\ntype=RWStructuredBuffer\nfilename=records.bin\nstride=40\n"
+        << "[CustomShaderPacked]\ncs=packed.hlsl\ncs-t1=ref ResourceFaces\ncs-u5=ref ResourceRecords\ndispatch=3,1,1\n"
         << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
         << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n"
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
@@ -54,6 +65,17 @@ int main() {
         << "x0=1\nrun=CustomShaderMask\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
         << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
+    std::ofstream("gpu-case/Mods/packed.hlsl") << R"(
+        struct Vertex { float3 position; uint rest[7]; };
+        StructuredBuffer<uint3> Faces : register(t1);
+        RWStructuredBuffer<Vertex> Vertices : register(u5);
+        [numthreads(1,1,1)] void main(uint i:SV_DispatchThreadID) {
+            uint n,s,m,t;
+            Vertices.GetDimensions(n,s);
+            Faces.GetDimensions(m,t);
+            if (m==3 && n==3 && i<n) Vertices[i].position.x+=Faces[i].y;
+        }
+    )";
     std::ofstream("gpu-case/Mods/mask.hlsl") <<
         "Texture1D<float4> IniParams : register(t120);\n"
         "RWTexture2D<float4> outputMask : register(u0);\n"

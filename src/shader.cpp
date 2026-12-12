@@ -10,6 +10,22 @@
 
 namespace ef {
 namespace {
+// A DX structured element can be tightly packed while its SPIR-V array
+// requires tail padding. Only expand records whose fields remain contiguous.
+u32 packed_stride(const SpvReflectBlockVariable &element) {
+    if (!element.member_count) {
+        if (element.numeric.matrix.column_count) return 0;
+        return element.numeric.scalar.width/8*std::max(1u,element.numeric.vector.component_count);
+    }
+    u32 end=0;
+    for (u32 i=0;i<element.member_count;++i) {
+        const auto &field=element.members[i];
+        if (field.offset!=end || !field.size) return 0;
+        end+=field.size;
+    }
+    return end;
+}
+
 // EFMI uses two sizes for one uniform binding. A resource copy needs the
 // whole block. A shader test counts float4 registers up to the last access,
 // including only the used prefix of the final dynamically indexed record.
@@ -111,6 +127,11 @@ Interface reflect(std::span<const u32> words) {
             const auto &member=b->block.members[b->block.member_count-1];
             r.stride=member.array.stride;
             if (!r.stride && member.type_description) r.stride=member.type_description->traits.array.stride;
+            if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT &&
+                r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.stride && !member.offset) {
+                const auto packed=packed_stride(member);
+                if (packed<r.stride) r.packedStride=packed;
+            }
         }
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) access.describe(*b,r);
         out.bindings.push_back(r);
