@@ -12,6 +12,7 @@ python -B scripts/preview.py "<单个 Mod 目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --output "<独立预览目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --capabilities base-textures,glow,cutout,rain,material-state --output "<独立预览目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard --output "<独立预览目录>"
+python -B scripts/preview.py "<单个 Mod 目录>" --runtime 104 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard,shape-keys --output "<独立预览目录>"
 ```
 
 省略 `--output` 时只打印 UTF-8 JSON 报告。输出放在源目录及 Mods 树外。不要复制素材、激活预览清单、改动原包或切换后端。
@@ -25,6 +26,14 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities b
 - 源脚本或目标版本变化后可在同一独立目录重跑。工具核对源文件与上次生成文件的哈希，更新有变化的输出，移除已失去来源的预览。源文件在扫描期间变化时重扫。若输出已有活动清单、手改文件、其他内容或无校验记录的旧版报告，保留该目录并另选新位置。
 
 ## 核对预览
+
+### 可选的完整位置形态键
+
+- `--runtime 104` 配合显式的 `shape-keys` 才会尝试合并连续的形变计算。默认维持原有调用。该模式会读取和核对涉及的位置缓冲区及 HLSL 文件，工作量随文件大小变化。
+- 核对 `shape_review.groups` 中的基准、权重顺序、源文件行号、输出和 `writable_copy`。若后续衣物贴合、轮廓或法线处理还要修改 `cs-u5`，保留独立可写副本。保留其他脚本和共享文件。
+- 只对已经核实计算内容、单一调用、完整调度、16 字节步长和一致顶点数的组生成 `shape`。见到 `shape-preserved` 或 `shape-unresolved` 时，查看原因和保留下来的依赖。不把稀疏形态键、动态分支或不明别名强行合并。
+
+### 材质与入口
 
 1. 从 `report.json` 查看 `summary`、`entries`、`requires`、来源哈希及路径。按 `issues` 定位文件、段落、行、原文和所需能力。引用行数和全部诊断数分别统计。对照 `.efvk` 时留意仅含未支持引用的文件可能原样输出，不列为替代入口。`ef-vulkan.mod.preview` 不生效。
 2. 从 `events.json` 的 `sections` 和 `bindings` 追查条件、别名、资源池、参数、pre/post 和调用顺序。核对 QAQM 持久化桥、按键、菜单、换装、LOD 及重载。`SetTextures` 提交基础贴图与 RainMap，`Run` 提交发光、调色与 FXMap。每次提交后重置该组待提交值。`Clean` 和 `CleanTextures` 只清各自已应用的值。

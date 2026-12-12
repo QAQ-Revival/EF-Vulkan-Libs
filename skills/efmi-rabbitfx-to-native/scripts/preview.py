@@ -9,11 +9,12 @@ from entry_review import compare_entries, discard_inputs
 from legacy import LegacyMod, disabled
 from migration import Migration
 from preview_output import digest, seal, serialize, write_preview
+from shape_review import review_shapes, verify_shapes
 from trace_draws import call_graph, trace_draws
 
-CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state", "active-material", "discard")
-SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES[:5], 88: CAPABILITIES}
-DEFAULTS = {v: tuple(c for c in caps if c not in ("rain", "discard")) for v, caps in SUPPORTED.items()}
+CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state", "active-material", "discard", "shape-keys")
+SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES[:5], 88: CAPABILITIES[:7], 104: CAPABILITIES}
+DEFAULTS = {v: tuple(c for c in caps if c not in ("rain", "discard", "shape-keys")) for v, caps in SUPPORTED.items()}
 
 
 class Preview(LegacyMod):
@@ -23,6 +24,7 @@ class Preview(LegacyMod):
         self.capabilities = set(capabilities).intersection(SUPPORTED[runtime])
         self.core = None
         self.core_proofs = {}
+        self.shape_files = {}
 
     def scan(self):
         for path in sorted(self.discover(self.root)):
@@ -30,6 +32,7 @@ class Preview(LegacyMod):
         calls = call_graph(self.blocks)
         migration = Migration(self)
         migration.render(calls)
+        shapes = review_shapes(self, migration)
         self.files = migration.files
         draws = trace_draws(self.blocks, calls, self.issue)
         sources = sorted(self.sources.values(), key=lambda m: m["file"].lower())
@@ -69,6 +72,7 @@ class Preview(LegacyMod):
             "entry_review": compare_entries(self, sources, requires),
             "discard_inputs": discard_inputs(self.references, draws),
             "core_proofs": self.core_proofs,
+            "shape_review": shapes,
         }
         self.files["events.json"] = serialize({"sections": self.blocks, "bindings": self.bindings})
         self.files["draws.json"] = serialize(draws)
@@ -76,6 +80,7 @@ class Preview(LegacyMod):
         return report
 
     def write(self, output):
+        verify_shapes(self)
         write_preview(self, output)
 
 
@@ -84,13 +89,13 @@ def main():
     parser.add_argument("mod", type=Path, help="单个 Mod 目录")
     parser.add_argument("--output", type=Path, help="独立预览目录，省略时只打印报告")
     parser.add_argument("--runtime", type=int, choices=sorted(DEFAULTS), default=84, help="目标版本，默认 84")
-    parser.add_argument("--capabilities", help="逗号分隔的能力，例如 " + ",".join(CAPABILITIES))
+    parser.add_argument("--capabilities", help="完整能力集合，形变需显式勾选 shape-keys。例如 " + ",".join(CAPABILITIES))
     args = parser.parse_args()
     caps = set(DEFAULTS[args.runtime])
     if args.capabilities is not None:
         caps = {c.strip().lower() for c in args.capabilities.split(",")}
         if "base-textures" not in caps or not caps.issubset(SUPPORTED[args.runtime]):
-            parser.error("须含 base-textures。cutout、rain 从 .85 起可用，material-state 从 .86 起可用，active-material、discard 需要 .88。")
+            parser.error("须含 base-textures。cutout、rain 从 .85 起可用，material-state 从 .86 起可用，active-material、discard 需要 .88，shape-keys 需要 .104。")
     if not args.mod.is_dir() or disabled(args.mod.absolute()) or args.mod.resolve().name.lower() == "mods":
         parser.error("请选择单个已启用的 Mod 目录。")
     preview = Preview(args.mod.resolve(), args.runtime, caps)
