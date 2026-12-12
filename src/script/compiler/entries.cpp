@@ -36,6 +36,8 @@ struct Manifest {
                     else if (feature=="cutout" && !features.cutout) features.cutout=true;
                     else if (feature=="rain" && !features.rain) features.rain=true;
                     else if (feature=="material-state" && !features.state) features.state=true;
+                    else if (feature=="active-material" && !features.active) features.active=true;
+                    else if (feature=="discard" && !features.discard) features.discard=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {

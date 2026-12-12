@@ -125,4 +125,82 @@ filename=c.dds
         auto next=vm.execute(input);
         CHECK(!next.failed && next.draws.size()==1 && !next.draws[0].glow);
     }
+    std::ofstream(mods/"costume.efvk")<<R"([TextureOverridePartial]
+hash=11112222
+match_index_count=3
+handling=skip
+material.diffuse=ResourceA
+material.normal=ResourceNormal
+material=textures
+material.hue=180
+material.mix=0.5
+material=effects
+material.diffuse=ResourceC
+if material.main
+    ResourceOld=ref material.active.diffuse
+    material.active.diffuse=ResourceB
+    material.active.glow=ResourceA
+    material.active.intensity=3
+    drawindexed=3,0,0
+    material.active.diffuse=ResourceOld
+    material.active.hue_turns=material.active.hue_turns+0.5
+    drawindexed=3,3,0
+    material.active.effects_enabled=0
+    material.active.textures_enabled=0
+    drawindexed=3,6,0
+    material.active.effects_enabled=1
+    material=textures
+    drawindexed=3,9,0
+elif material.shadow
+    drawindexed=3,12,0
+endif
+[ResourceA]
+filename=a.dds
+[ResourceB]
+filename=b.dds
+[ResourceC]
+filename=c.dds
+[ResourceNormal]
+filename=normal.dds
+[ResourceOld]
+)";
+    vm.load(mods);
+    CHECK(vm.stats().fallbackPacks==1 && vm.interested(0x99999999,3,0));
+    std::ofstream(manifest)<<"version=1\nrequires=base-textures,glow,active-material\nentry=costume.ini\n";
+    vm.load(mods);
+    CHECK(vm.stats().features.active && !vm.stats().fallbackPacks);
+    input.hash=0x11112222;
+    result=vm.execute(input);
+    CHECK(!result.failed && draws.size()==4);
+    CHECK(name(0,1)=="b.dds" && name(1,1)=="a.dds" && name(1,3)=="normal.dds");
+    CHECK(draws[0].glow && draws[0].glow->shift[0]==.25f && draws[0].glow->shift[3]==3);
+    CHECK(draws[1].glow && draws[1].glow->shift[0]==.75f);
+    CHECK(!draws[2].glow && name(2,1).empty() && name(2,3).empty());
+    CHECK(draws[3].glow && name(3,1)=="c.dds" && name(3,3).empty());
+    input.outputs=31;
+    result=vm.execute(input);
+    CHECK(draws.size()==1 && draws[0].draw.first==12 && !draws[0].glow);
+    input.materials={-1,-1,-1};
+    CHECK(vm.execute(input).draws.empty());
+    std::ofstream(mods/"costume.efvk")<<R"([TextureOverrideMask]
+hash=11112222
+match_index_count=3
+material.discard=ref ResourceDiscard
+material=textures
+ResourceSaved=ref material.active.discard
+material.active.discard=null
+material.active.discard=ref ResourceSaved
+[ResourceDiscard]
+filename=discard.dds
+[ResourceSaved]
+)";
+    vm.load(mods);
+    CHECK(vm.stats().fallbackPacks==1);
+    std::ofstream(manifest)<<"version=1\nrequires=base-textures,active-material,discard\nentry=costume.ini\n";
+    vm.load(mods);
+    CHECK(vm.stats().features.discard && !vm.stats().fallbackPacks);
+    CHECK(vm.execute(input).draws.empty());
+    input.discardSlot=7;
+    result=vm.execute(input);
+    CHECK(draws.size()==1 && name(0,7)=="discard.dds" && !draws[0].cutout.data);
 }

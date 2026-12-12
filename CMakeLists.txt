@@ -76,12 +76,14 @@ target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
   src/shader/cutout.cpp
+  src/shader/discard.cpp src/shader/discard.h
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/glow.cpp
   src/shader/hlsl.cpp
   src/shader/native_fragment.cpp
   src/shader/patch.cpp src/shader/patch.h
   src/shader/rain.cpp src/shader/rain.h
+  src/shader/sample_graph.h
   src/shader/reflection.cpp
   src/shader/shader.h
 
@@ -201,6 +203,10 @@ add_executable(rain_tests tests/rain.cpp)
 target_link_libraries(rain_tests PRIVATE efruntime SPIRV-Tools-static)
 target_include_directories(rain_tests PRIVATE vendor/SPIRV-Headers/include)
 add_test(NAME rain COMMAND rain_tests)
+add_executable(discard_tests tests/discard.cpp)
+target_link_libraries(discard_tests PRIVATE efruntime SPIRV-Tools-static)
+target_include_directories(discard_tests PRIVATE vendor/SPIRV-Headers/include)
+add_test(NAME discard COMMAND discard_tests)
 add_executable(ui_tests tests/ui.cpp)
 target_link_libraries(ui_tests PRIVATE efruntime)
 add_test(NAME ui COMMAND ui_tests)

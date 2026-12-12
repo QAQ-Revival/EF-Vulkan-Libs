@@ -16,7 +16,7 @@ struct Input {
     Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};
     std::array<int,3> materials{-1,-1,-1};
-    int rainSlot=-1;
+    int rainSlot=-1,discardSlot=-1;
     bool singleRainSample{};
     u32 pixelViews{};
     float vertexFilter=-1, pixelFilter=-1;
@@ -46,7 +46,7 @@ struct Output {
     bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{},state{};
+    bool glow{},cutout{},rain{},state{},active{},discard{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

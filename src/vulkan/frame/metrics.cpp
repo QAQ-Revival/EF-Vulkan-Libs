@@ -39,9 +39,10 @@ void log_frame() {
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)
                <<" unavailableGlow="<<std::exchange(rt->metrics.unavailableGlow,0ull)<<'\n';
-    if (rt->metrics.cutouts || rt->metrics.unavailableCutouts)
+    if (rt->metrics.cutouts || rt->metrics.unavailableCutouts || rt->metrics.discardMaps)
         rt->log<<"cutouts="<<std::exchange(rt->metrics.cutouts,0ull)<<" unavailableCutouts="
-               <<std::exchange(rt->metrics.unavailableCutouts,0ull)<<'\n';
+               <<std::exchange(rt->metrics.unavailableCutouts,0ull)
+               <<" discardMaps="<<std::exchange(rt->metrics.discardMaps,0ull)<<'\n';
     if (rt->metrics.rainSamples || rt->metrics.rainMaps || rt->metrics.unavailableRain)
         rt->log<<"rainMaps="<<std::exchange(rt->metrics.rainMaps,0ull)
                <<" rainSamples="<<std::exchange(rt->metrics.rainSamples,0ull)

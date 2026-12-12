@@ -14,6 +14,12 @@ float Machine::read(Id id) {
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n.starts_with(materialPrefix)) {
         const auto field=SV(n).substr(materialPrefix.size());
+        if (field=="main" || field=="shadow")
+            return input && input->materials[0]>=0 && input->outputs==(field=="main"?3u:31u);
+        if (field.starts_with(activePrefix)) {
+            const auto index=applied_index(field.substr(activePrefix.size()));
+            if (index>=0) return native?native->controls[index]:0.f;
+        }
         if (const auto index=parameter_index(field);index>=0)
             return native?native->parameters[index]:colorDefaults[index];
         return native && native->texture(field).data?0.f:-0.f;

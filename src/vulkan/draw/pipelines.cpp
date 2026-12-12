@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "shader/patch.h"
+#include "shader/discard.h"
 #include <algorithm>
 
 namespace ef::vk {
@@ -12,6 +13,8 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
             std::unique_lock lock(rt->guard);
             const bool legacy=(reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty();
             const auto &features=rt->scripts.stats().features;
+            if (features.discard && reflected.outputs==31)
+                reflected.discardSlot=discard_texture({ci->pCode,ci->codeSize/4},reflected);
             const bool native=reflected.uv0 && (features.cutout || (reflected.outputs==3 && reflected.color0 && features.glow));
             std::optional<RainSample> rain;
             if (features.rain && reflected.outputs==3) {
@@ -161,14 +164,17 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             if (desc.stage==VK_SHADER_STAGE_VERTEX_BIT) layout.vs=it->second;
             if (desc.stage==VK_SHADER_STAGE_FRAGMENT_BIT) layout.ps=it->second;
         }
-        if (layout.ps.rainSlot>=0 && !layout.ps.singleRainSample) {
-            const auto &r=layout.ps.t[layout.ps.rainSlot];
+        auto sharedSlot=[&](int slot) {
+            if (slot<0 || size_t(slot)>=layout.ps.t.size()) return false;
+            const auto &r=layout.ps.t[slot];
             // A descriptor swap changes the vertex stage too when the
             // shaders share this binding. Only a single-load rewrite is safe there.
-            if (std::any_of(layout.vs.t.begin(),layout.vs.t.end(),[&](const auto &v) {
+            return std::any_of(layout.vs.t.begin(),layout.vs.t.end(),[&](const auto &v) {
                 return r.set==v.set && r.binding==v.binding;
-            })) layout.ps.rainSlot=-1;
-        }
+            });
+        };
+        if (!layout.ps.singleRainSample && sharedSlot(layout.ps.rainSlot)) layout.ps.rainSlot=-1;
+        if (sharedSlot(layout.ps.discardSlot)) layout.ps.discardSlot=-1;
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];

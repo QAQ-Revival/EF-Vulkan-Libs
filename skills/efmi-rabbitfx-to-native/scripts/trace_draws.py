@@ -6,7 +6,9 @@ TEXTURES = {"diffuse", "lightmap", "normal", "rain", "discard"}
 EFFECTS = {"glow", "cutout", "hue", "saturation", "value", "mix", "intensity"}
 BRANCHES = {"if", "elif", "else", "endif"}
 DEFAULT = frozenset({"default"})
-ACTIVE = TEXTURES | EFFECTS | {"textures", "effects"}
+ENABLES = {"textures_enabled", "effects_enabled"}
+APPLIED = {"hue_turns": "hue", "saturation_offset": "saturation", "value_offset": "value"}
+ACTIVE = TEXTURES | EFFECTS | ENABLES | {"textures", "effects"}
 FULL = ACTIVE | {"pending." + name for name in TEXTURES | EFFECTS}
 
 
@@ -76,6 +78,8 @@ def trace_draws(blocks, calls, issue):
     maps = TEXTURES | {"glow", "cutout"}
     non_null = {e["id"] for events in blocks.values() for e in events
                 if e["op"] == "stage" and e["field"] in maps and e["value"].lower() != "null"}
+    direct = [e for events in blocks.values() for e in events if e.get("writes_active") and "preview" in e]
+    non_null.update(e["id"] for e in direct if e["writes_active"] in maps and not e["preview"].lower().endswith(" null"))
 
     def warn(event, reason, detail):
         if (event["id"], reason) not in reported:
@@ -108,7 +112,7 @@ def trace_draws(blocks, calls, issue):
             draws.append({
                 **{k: event[k] for k in ("file", "line", "section", "phase", "code")},
                 "kind": kind, "conditions": event.get("conditions", []), "via": via, "root": stack[0],
-                "active": snapshot(state, TEXTURES | EFFECTS),
+                "active": snapshot(state, TEXTURES | EFFECTS | ENABLES),
                 "pending": snapshot(state, TEXTURES | EFFECTS, "pending."),
                 "last": snapshot(state, ("textures", "effects")),
             })
@@ -128,6 +132,19 @@ def trace_draws(blocks, calls, issue):
                 for field in event.get("reads_pending", ()):
                     sources = event.setdefault("pending_sources", {})
                     sources[field] = sorted(state.get("pending." + field, DEFAULT).union(sources.get(field, ())))
+                    if "pending_temp" in event:
+                        state["~" + event["pending_temp"]] = state.get("pending." + field, DEFAULT)
+                if event.get("reads_active") and "preview" in event:
+                    field = event["reads_active"]
+                    origin = state.get(APPLIED.get(field, field), DEFAULT)
+                    event["active_sources"] = sorted(origin.union(event.get("active_sources", ())))
+                    if "active_temp" in event:
+                        state["~" + event["active_temp"]] = origin
+                if event.get("writes_active") and "preview" in event:
+                    field = event["writes_active"]
+                    state[APPLIED.get(field, field)] = state.get(
+                        "~" + event.get("active_source", ""), frozenset({event["id"]}))
+                    continue
                 if op == "if":
                     branches.append((state.copy(), [], False))
                 elif op in ("elif", "else") and branches:
@@ -148,10 +165,13 @@ def trace_draws(blocks, calls, issue):
                 elif op == "call":
                     state = call(event, state, stack, via)
                 elif op == "stage":
-                    state["pending." + event["field"]] = frozenset({event["id"]})
+                    state["pending." + event["field"]] = state.get(
+                        "~" + event.get("pending_source", ""), frozenset({event["id"]}))
                 elif op in ("textures", "effects", "clear-textures", "clear-effects"):
                     group = op.removeprefix("clear-")
                     state[group] = frozenset({event["id"]})
+                    if direct:
+                        state[group + "_enabled"] = state[group]
                     for field in TEXTURES if group == "textures" else EFFECTS:
                         state.pop(field, None)
                         if op == group and "pending." + field in state:

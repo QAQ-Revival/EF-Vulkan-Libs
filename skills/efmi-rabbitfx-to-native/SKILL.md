@@ -11,14 +11,15 @@ description: 为终末地单个 EFMI Mod 只读扫描 RabbitFX 依赖，按绘�
 python -B scripts/preview.py "<单个 Mod 目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --output "<独立预览目录>"
 python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --capabilities base-textures,glow,cutout,rain,material-state --output "<独立预览目录>"
+python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities base-textures,glow,cutout,rain,material-state,active-material,discard --output "<独立预览目录>"
 ```
 
 省略 `--output` 时只打印 UTF-8 JSON 报告。输出放在源目录及 Mods 树外。不要复制素材、激活预览清单、改动原包或切换后端。
 
 ## 选择目标和来源
 
-- 默认目标 `.84` 含 `base-textures,glow`。`.85` 增加 `cutout` 和分组清理。`.86` 再增加 `material-state`。
-- `--capabilities` 指定完整能力集合，须含 `base-textures`。从 `.85` 起显式列出 `rain` 才预览非空 RainMap。雨水只确认了部分采样，需雨天实测。
+- 默认目标 `.84` 含 `base-textures,glow`。`.85` 增加 `cutout` 和分组清理。`.86` 和 `.87` 选 `--runtime 86`，支持 `material-state`。`.88` 增加 `active-material`。
+- `--capabilities` 指定完整能力集合，须含 `base-textures`。非空 RainMap 和 DiscardMap 默认关闭。从 `.85` 可显式加入 `rain`，从 `.88` 可再加入 `discard`。只确认了部分雨水和 FaceShadow 采样，需分别实测雨天及面部阴影。
 - 同名 `.vkini` 优先于 `.ini`。显式 include 相对引用文件解析。检查 `skipped` 和 `issues`，尤其是跳出 Mod 的 include、嵌套原生包和隐式命名空间变化。禁用、隐藏和链接目录不展开。
 - 根目录已有原生入口时仍可独立预览旧脚本。用 `existing_native` 和来源的 `matches_native` 核对现有文件与预览是否逐字节一致。不同处可能是原生版专属改动，保留并对照。工具不判断游戏实际选择的入口。
 - 源脚本或目标版本变化后可在同一独立目录重跑。工具核对源文件与上次生成文件的哈希，更新有变化的输出，移除已失去来源的预览。源文件在扫描期间变化时重扫。若输出已有活动清单、手改文件、其他内容或无校验记录的旧版报告，保留该目录并另选新位置。
@@ -31,11 +32,18 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 86 --capabilities b
 
 ## 核对 .86 材质状态
 
-- `reads_pending` 和 `pending_sources` 标出待提交贴图的明确引用及材质参数表达式的读取来源。检查读取在相应提交之前。DiscardMap 仅能映射常量 `null`，非空时保留原行，不能改为 FXMap。
+- `reads_pending` 和 `pending_sources` 标出待提交贴图的明确引用及材质参数表达式的读取来源。检查读取在相应提交之前。`.86` 对 DiscardMap 仅能映射常量 `null`。
 - 用 `scopes` 核对快照起止位置、类型和调用次数。完整的 13 个固定槽及参数使用 `save-active/restore-active`，另含 7 张贴图和 5 个参数时使用 `save/restore`。前者保留区间内新写的待提交值。两类都保留普通游戏槽位、网格和常量缓冲区的原保存恢复逻辑。
 - 仅转换私有、字段一一对应、调用位于同一绘制分支且嵌套闭合的快照。每组首行写入材质栈操作，合并行在事件中记为 `covered`，保留行号和注释。检查 `legacy` 行和配对诊断，勿按角色名删除未确认的槽位。
 - 保存后紧接两组清理，且 7 张贴图和 5 个参数全部回到初始值时，`scopes[].clear` 给出合并成 `material = clear` 的位置。只有单独的清理命令时仍按组处理。
 - `scopes[].wrappers` 列出经过包装命令配对的调用位置。工具追踪仅由包装段写入的零初始标志，未知条件两边都检查。跨 pre/post 时核对同一入口、同一分支和条件变量稳定性。调用方有别名、恢复次序不明或任一路径留下未关闭的状态时，保留旧实现。
 - 若包装调用了外部 EFMIv1 命令，工具只在标准 Mods 布局下只读核对同级 `Core/EFMI` 的实现。`core_proofs` 列出核实过的纯标量辅助段和文件哈希。离线副本缺少所需 Core 或无法确认调用时，报告阻塞，不根据命令名称推断。
+
+## 核对 .88 活动材质
+
+- `material.main`、`material.shadow` 只替代绘制回调里与 RabbitFX 通道的明确相等比较。对照原有括号、其他条件及 `DRAW_TYPE`。
+- `material.active.*` 只读写已应用的字段。核对 `effects_enabled`、`textures_enabled` 的独立开关，禁用时仍保留字段。保留原来从色相圈数转为度数的 `*360` 以及饱和度和明度的 `*100`。不要增加整组提交。
+- 查阅 `summary.active_evidence` 和事件的 `evidence`、`reads_active`、`writes_active`。固定槽需有通道与启用位、私有保存恢复、或调色着色器输出与效果提交等关联证据。按字段迁移的局部快照保留原条件及临时变量，单独出现的游戏资源槽维持原样。
+- DiscardMap 随基础贴图提交，FXMap 随效果提交。互不代换。缺少能力、引用来源不明或涉及非等价复制时，保留对应旧路径。
 
 汇报目标版本、能力、映射和保留行数、阻塞位置及待实测项。`legacy-required` 表示仍需完整旧路径。`needs-validation` 只表示已有候选入口。`no-references` 表示扫描范围内未识别到依赖。后续核对独立加载、旧角色同屏、连续绘制、换装、菜单、持久化、F10 重载、主画面、阴影和雨天效果。

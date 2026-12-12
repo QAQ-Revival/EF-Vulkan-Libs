@@ -124,8 +124,16 @@ Id Compiler::resolve(const string &n) {
     if (n.empty() || n=="null") return none;
     if (n.starts_with(materialPrefix)) {
         const auto field=SV(n).substr(materialPrefix.size());
-        if (!native || (!texture_field(field) && parameter_index(field)<0)) throw Fault{"unknown material field"};
-        program.stats.features.state=true;
+        if (!native) throw Fault{"native material field in legacy script"};
+        if (field=="main" || field=="shadow") program.stats.features.active=true;
+        else if (field.starts_with(activePrefix)) {
+            if (!texture_field(field) && applied_index(field.substr(activePrefix.size()))<0)
+                throw Fault{"unknown active material field"};
+            program.stats.features.active=true;
+        } else {
+            if (!texture_field(field) && parameter_index(field)<0) throw Fault{"unknown material field"};
+            program.stats.features.state=true;
+        }
     }
     if (auto it=locals.find(n);it!=locals.end()) return it->second;
     return program.intern(qualify(space,n));

@@ -16,14 +16,16 @@ struct Machine {
     const MaterialRule *material{};
     struct AppliedMaterial {
         std::array<View,3> active;
-        View cutout,rain;
+        View cutout,rain,emission,discard;
+        std::array<float,AppliedCount> controls{};
         std::shared_ptr<const Glow> effects;
         bool applied{};
         bool bind(const Input &input,DrawSlots *slots) const;
+        void capture(const Input &input,Packet &packet);
     };
     struct NativeMaterial : AppliedMaterial {
         std::array<View,3> pending;
-        View glow,pendingCutout,pendingRain;
+        View glow,pendingCutout,pendingRain,pendingDiscard;
         std::array<float,5> parameters=colorDefaults;
         void apply_effects();
         View &texture(SV field);

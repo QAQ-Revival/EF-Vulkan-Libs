@@ -10,16 +10,16 @@ from migration import Migration
 from preview_output import digest, seal, serialize, write_preview
 from trace_draws import call_graph, trace_draws
 
-CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state")
-SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES}
-DEFAULTS = {version: tuple(c for c in features if c != "rain") for version, features in SUPPORTED.items()}
+CAPABILITIES = ("base-textures", "glow", "cutout", "rain", "material-state", "active-material", "discard")
+SUPPORTED = {84: CAPABILITIES[:2], 85: CAPABILITIES[:4], 86: CAPABILITIES[:5], 88: CAPABILITIES}
+DEFAULTS = {v: tuple(c for c in caps if c not in ("rain", "discard")) for v, caps in SUPPORTED.items()}
 
 
 class Preview(LegacyMod):
     def __init__(self, root, runtime, capabilities):
         super().__init__(root)
         self.runtime = runtime
-        self.capabilities = capabilities
+        self.capabilities = set(capabilities).intersection(SUPPORTED[runtime])
         self.core = None
         self.core_proofs = {}
 
@@ -56,6 +56,9 @@ class Preview(LegacyMod):
                 "draw_sites": len({(d["file"], d["line"]) for d in draws if d["kind"] == "explicit"}),
                 "caller_candidates": sum(d["kind"] == "caller-candidate" for d in draws),
                 "edited_lines": sum(s.get("edits", 0) for s in sources),
+                "active_evidence": dict(sorted(Counter(
+                    e["evidence"] for rows in self.blocks.values() for e in rows
+                    if "evidence" in e and "preview" in e).items())),
                 "scopes": len(migration.scopes), "scope_pairs": sum(s["pairs"] for s in migration.scopes),
                 "keys": self.keys, "operations": dict(sorted(counts.items())),
             },
@@ -78,13 +81,13 @@ def main():
     parser.add_argument("mod", type=Path, help="单个 Mod 目录")
     parser.add_argument("--output", type=Path, help="独立预览目录，省略时只打印报告")
     parser.add_argument("--runtime", type=int, choices=sorted(DEFAULTS), default=84, help="目标版本，默认 84")
-    parser.add_argument("--capabilities", help="逗号分隔的能力，例如 base-textures,glow,cutout,rain,material-state")
+    parser.add_argument("--capabilities", help="逗号分隔的能力，例如 " + ",".join(CAPABILITIES))
     args = parser.parse_args()
     caps = set(DEFAULTS[args.runtime])
     if args.capabilities is not None:
         caps = {c.strip().lower() for c in args.capabilities.split(",")}
         if "base-textures" not in caps or not caps.issubset(SUPPORTED[args.runtime]):
-            parser.error("须包含 base-textures。cutout 和 rain 需要 .85 或以上，material-state 需要 .86。")
+            parser.error("须含 base-textures。cutout、rain 从 .85 起可用，material-state 从 .86 起可用，active-material、discard 需要 .88。")
     if not args.mod.is_dir() or disabled(args.mod.absolute()) or args.mod.resolve().name.lower() == "mods":
         parser.error("请选择单个已启用的 Mod 目录。")
     preview = Preview(args.mod.resolve(), args.runtime, caps)

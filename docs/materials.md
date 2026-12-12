@@ -79,7 +79,7 @@ material = clear-effects
 material = clear-textures
 ```
 
-`material.cutout` follows the FXMap coverage rule. A texel with alpha below 1 discards the fragment before the game's shading, using repeating UV0 and the first mip. A shadow, depth or motion pass can use the same mask without emission. The pass needs a fragment stage with a recognised UV input. Forced early fragment tests cannot reliably discard earlier depth writes and keep the original pipeline. The log counts unsupported cutout draws as `unavailableCutouts`. DiscardMap has separate game-specific sampling semantics and remains unsupported.
+`material.cutout` follows the FXMap coverage rule. A texel with alpha below 1 discards the fragment before the game's shading, using repeating UV0 and the first mip. A shadow, depth or motion pass can use the same mask without emission. The pass needs a fragment stage with a recognised UV input. Forced early fragment tests cannot reliably discard earlier depth writes and keep the original pipeline. The log counts unsupported cutout draws as `unavailableCutouts`.
 
 `material.rain` applies with the base textures. On a recognised three-plane projection, the runtime replaces the image used exclusively by the three samples. For animated drops, the shader reads the same image twice with different offsets. The native variant redirects the first load only, retaining the game's second lookup and sampler. Unrecognised patterns keep the game texture. The log separates `rainMaps`, `rainSamples` and `unavailableRain`. Check the result in wet weather before migrating a package.
 
@@ -105,4 +105,26 @@ drawindexed = 60, 120, 0
 
 `save` and `restore` preserve the pending fields and both active groups. Use `save-active` with `restore-active` when a nested command should keep its changes to pending fields. Both forms nest in reverse order within one caller draw, including its post commands. Unpaired or mismatched operations fall back to the original draw. Neither form restores vertex buffers, ordinary game texture slots, or script variables.
 
-An explicit `material.discard = null` is accepted for scripts that only clear the unused discard input. The loader still rejects nonempty discard maps. Retain the full legacy package when these are needed.
+## Overriding a single active field
+
+From 0.1.0.88 declare `active-material` when directly reading or changing an applied value. The conditions `material.main` and `material.shadow` select recognised two- and five-target material passes. Both are false on unknown passes. They do not require an external shader filter.
+
+```ini
+if material.main
+    material = save-active
+    material.active.diffuse = ResourceAlternate
+    material.active.textures_enabled = 1
+    drawindexed = 120, 0, 0
+    material = restore-active
+endif
+```
+
+This example also needs `material-state` for the save and restore pair. The `active.` prefix selects the applied version of any named texture. Updates preserve other slots and pending assignments. The two enable flags `textures_enabled` and `effects_enabled` can suspend an applied group without clearing it. Direct writes leave the current flag alone. Applying a complete group enables it.
+
+The applied numeric fields have already been mixed. `hue_turns` is measured in full rotations and `saturation_offset` and `value_offset` are in units of one, so an offset of 0.1 adds ten percentage points. `intensity` remains a linear multiplier. The `glow`, `rain`, `cutout` and `discard` capability checks still apply to active texture assignments.
+
+## Face shadow discard
+
+The `discard` capability in 0.1.0.88 enables nonempty `material.discard` bindings. Apply them with `material = textures`. The runtime looks for an exclusive red-channel sample used by the game's five-target face shadow pass and keeps its sampler, bias and threshold. Unsupported passes, including ambiguous screen-space fades, keep the original image. Inspect `discardMaps` in the runtime log. An explicit null in a pending discard field is also supported under the older `material-state` contract.
+
+Run `ef_audit.exe <Mods> --shadow-probe` to check packet selection with synthetic five-target bindings. This verifies script behaviour separately from identifying the actual game shader.

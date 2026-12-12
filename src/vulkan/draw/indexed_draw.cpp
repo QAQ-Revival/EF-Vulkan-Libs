@@ -124,6 +124,9 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
     if (in.rainSlot>=0 && !in.singleRainSample)
         for (const auto &packet:result.draws)
             if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.rainSlot).data) ++rt->metrics.rainMaps;
+    if (in.discardSlot>=0)
+        for (const auto &packet:result.draws)
+            if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.discardSlot).data) ++rt->metrics.discardMaps;
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->metrics.replaced;
     return result.skip;

@@ -16,34 +16,41 @@ Instruction Compiler::material_command(SV key,string value) {
         throw Fault{"unknown material operation"};
     }
     key.remove_prefix(materialPrefix.size());
+    const bool active=key.starts_with(activePrefix);
+    if (active) {
+        program.stats.features.active=true;
+        const auto field=key.substr(activePrefix.size());
+        if (const auto index=applied_index(field);index>=0) {
+            if (value.empty()) throw Fault{"missing active parameter"};
+            return {Op::ActiveParameter,Id(index),expression(value)};
+        }
+        if (!texture_field(field) || field.starts_with(activePrefix)) throw Fault{"unknown active material texture"};
+    }
     if (const auto index=parameter_index(key);index>=0) {
         if (value.empty()) throw Fault{"missing material expression"};
         program.stats.features.glow=true;
         return {Op::GlowParameter,Id(index),expression(value)};
     }
     take(value,"ref ");
-    // Some material lists clear the optional discard input despite never
-    // supplying it. A non-null discard map still requires a distinct pass.
-    if (key=="discard" && value=="null") {
-        program.stats.features.state=true;
-        return {Op::ClearDiscard};
-    }
     if (value!="null" && !value.starts_with("resource") && !value.starts_with("pool") &&
         !value.starts_with("ps-t") && !value.starts_with(materialPrefix)) throw Fault{"expected material texture"};
     const auto src=address(value);
     if (src.offset) throw Fault{"texture region"};
-    if (key=="glow") {
-        if (src.name) program.stats.features.glow=true;
-        return {Op::GlowTexture,0,src.name,src.index};
+    const auto field=active?key.substr(activePrefix.size()):key;
+    if (src.name) {
+        if (field=="glow") program.stats.features.glow=true;
+        if (field=="cutout") program.stats.features.cutout=true;
+        if (field=="rain") program.stats.features.rain=true;
+        if (field=="discard") program.stats.features.discard=true;
+    } else if (field=="discard" && !active) {
+        // An explicit null was already supported by material-state in 0.1.0.86.
+        program.stats.features.state=true;
     }
-    if (key=="cutout") {
-        if (src.name) program.stats.features.cutout=true;
-        return {Op::CutoutTexture,0,src.name,src.index};
-    }
-    if (key=="rain") {
-        if (src.name) program.stats.features.rain=true;
-        return {Op::RainTexture,0,src.name,src.index};
-    }
+    if (active) return {Op::ActiveTexture,program.intern(string(key)),src.name,src.index};
+    if (key=="glow") return {Op::GlowTexture,0,src.name,src.index};
+    if (key=="cutout") return {Op::CutoutTexture,0,src.name,src.index};
+    if (key=="rain") return {Op::RainTexture,0,src.name,src.index};
+    if (key=="discard") return {Op::DiscardTexture,0,src.name,src.index};
     if (const auto index=base_index(key);index>=0) return {Op::MaterialTexture,Id(index),src.name,src.index};
     throw Fault{"unknown material texture"};
 }

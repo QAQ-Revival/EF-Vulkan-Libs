@@ -8,7 +8,7 @@
 // controls, not the pixel contents of a generated texture.
 struct MaterialReport {
     std::array<size_t,3> maps{};
-    size_t nativeGlow{},legacyGlow{},cutouts{},legacyMasks{},rain{};
+    size_t nativeGlow{},legacyGlow{},cutouts{},legacyMasks{},rain{},discard{};
     ef::u32 digest{};
 
     void word(ef::u32 v) { digest=ef::crc32c(&v,sizeof(v),digest); }
@@ -27,13 +27,15 @@ struct MaterialReport {
         word(input.hash);word(input.first);
         word(packet.draw.count);word(packet.draw.first);word(ef::u32(packet.draw.base));
         word(packet.instances);word(packet.start);
-        for (size_t i=0;i<maps.size();++i) maps[i]+=image(slot(input.materials[i]));
+        for (size_t i=0;i<maps.size();++i)
+            if (input.materials[i]>=0) maps[i]+=image(slot(input.materials[i]));
         const bool native=packet.namedMaterial;
-        rain+=image(slot(native?input.rainSlot:74));
+        if (input.rainSlot>=0) rain+=image(slot(native?input.rainSlot:74));
+        if (input.discardSlot>=0) discard+=image(slot(native?input.discardSlot:73));
         const ef::View empty;
         if (image(native?packet.cutout:packet.params?slot(61):empty))
             ++(native?cutouts:legacyMasks);
-        if (image(packet.glow?packet.glow->texture:packet.params?slot(60):empty)) {
+        if (input.outputs==3 && image(packet.glow?packet.glow->texture:packet.params?slot(60):empty)) {
             ++(packet.glow?nativeGlow:legacyGlow);
             const float *values=packet.glow?packet.glow->shift.data():packet.params->data()+217*4;
             digest=ef::crc32c(values,4*sizeof(float),digest);
@@ -42,7 +44,7 @@ struct MaterialReport {
     void print() const {
         std::cout<<"Packet textures diffuse="<<maps[0]<<" lightmap="<<maps[1]<<" normal="<<maps[2]
                  <<" nativeGlow="<<nativeGlow<<" legacyGlow="<<legacyGlow
-                 <<" cutout="<<cutouts<<" legacyMask="<<legacyMasks<<" rain="<<rain
+                 <<" cutout="<<cutouts<<" legacyMask="<<legacyMasks<<" rain="<<rain<<" discard="<<discard
                  <<" packetCRC="<<std::hex<<std::setw(8)<<std::setfill('0')<<digest<<std::dec<<'\n';
     }
 };

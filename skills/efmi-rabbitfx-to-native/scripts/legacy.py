@@ -93,6 +93,10 @@ class LegacyMod:
     def relative(self, path):
         return path.relative_to(self.root).as_posix()
 
+    def possible_image(self, name):
+        rows = self.bindings.get(name)
+        return bool(rows) and all("type" not in row or "texture" in row["type"].lower() for row in rows)
+
     def discover(self, folder):
         children = sorted(folder.iterdir(), key=lambda p: p.name.lower())
         self.directories[self.relative(folder)] = inventory(children)

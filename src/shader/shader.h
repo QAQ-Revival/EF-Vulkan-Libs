@@ -19,7 +19,7 @@ struct Register {
 struct Interface {
     u32 outputs{};
     bool replayable{},uv0{},color0{};
-    int rainSlot=-1;
+    int rainSlot=-1,discardSlot=-1;
     bool singleRainSample{};
     std::vector<Register> cb, t;
     std::vector<u32> sampled;

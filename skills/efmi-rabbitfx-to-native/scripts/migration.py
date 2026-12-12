@@ -6,6 +6,8 @@ import re
 
 from legacy import EXTERNAL, PARAMS, REFERENCE, SOURCE, TEXTURES, symbol
 from material_scopes import prove_scopes
+from active_evidence import pass_condition
+from active_material import plan_active
 
 
 class Migration:
@@ -27,7 +29,11 @@ class Migration:
             return self.mod.issue(event, "non-draw", "此段可能在绘制回调以外执行。", "draw-context")
         if section.startswith("commandlist") and event["phase"] == "post":
             return self.mod.issue(event, "post", "普通 CommandList 的 post 阶段不由原生编译器调度。", "post")
-        if key == "run" and lower.startswith("commandlist" + EXTERNAL):
+        if event["op"] in ("if", "elif") and (condition := pass_condition(event["code"][len(phase):])):
+            feature = "active-material"
+            new = condition
+            event["evidence"] = "pass-comparison"
+        elif key == "run" and lower.startswith("commandlist" + EXTERNAL):
             op = event["op"]
             if op == "unresolved":
                 return self.mod.issue(event, "call", "未识别的 RabbitFX 命令。", "command")
@@ -41,8 +47,10 @@ class Migration:
             if re.fullmatch(r"resource\w+", key):
                 match = re.fullmatch(r"(?:ref|reference) +resource\\rabbitfx\\(\w+)", lower)
                 field = TEXTURES.get(match[1]) if match else None
-                if not field or field == "discard":
-                    return self.mod.issue(event, "pending-texture", "只支持明确引用已知待提交贴图，DiscardMap 不可读。", "state-read")
+                if not field:
+                    return self.mod.issue(event, "pending-texture", "只支持明确引用已知待提交贴图。", "state-read")
+                if field == "discard":
+                    feature = "discard"
                 event["reads_pending"] = [field]
                 lhs = event["code"][len(phase):].partition("=")[0].strip()
                 new = f"{lhs} = ref material.{field}"
@@ -75,9 +83,9 @@ class Migration:
             if not field:
                 return self.mod.issue(event, "texture", "未知的 RabbitFX 贴图字段。", "texture")
             if field == "discard":
-                if lower != "null":
-                    return self.mod.issue(event, "discard", "非空 DiscardMap 未支持，不能用 FXMap 代替。", "discard")
-                feature = "material-state"
+                if lower != "null" and self.mod.runtime < 88:
+                    return self.mod.issue(event, "discard", "此版本不支持非空 DiscardMap，不能用 FXMap 代替。", "discard")
+                feature = "material-state" if lower == "null" else "discard"
             if lower != "null":
                 src = re.fullmatch(r"(?:ref|reference) +(.+)", value, re.I)
                 if not src or not SOURCE.fullmatch(src[1]) or "->" in value:
@@ -88,6 +96,8 @@ class Migration:
                     return self.mod.issue(event, "restore", "恢复此前保存的 RabbitFX 资源，需成对迁移。", "state-restore")
                 if not address.startswith("ps-t") and address not in self.mod.bindings:
                     return self.mod.issue(event, "unresolved-resource", "Mod 内找不到资源声明或赋值。", "resource")
+                if field == "discard" and not address.startswith("ps-t") and not self.mod.possible_image(address):
+                    return self.mod.issue(event, "discard-source", "DiscardMap 的来源不是贴图。", "discard")
                 value = src[1] if field == "rain" else "ref " + src[1]
             if field in ("glow", "cutout", "rain") and (lower != "null" or self.mod.runtime == 84):
                 feature = field
@@ -110,6 +120,8 @@ class Migration:
             self.requires.add(feature)
             if feature == "rain":
                 self.mod.issue(event, "rain-validation", "仅部分采样可确认，需在雨天核对实际通道和画面。", "rain", "verify")
+            if feature == "discard":
+                self.mod.issue(event, "discard-validation", "只确认部分 FaceShadow 采样，需实测遮罩与阴影。", "discard", "verify")
         if state_read:
             self.requires.add("material-state")
         return phase + new
@@ -138,8 +150,12 @@ class Migration:
                         mod.saved.add(target)
                         queue.append(target)
         replacements = {}
+        fieldwise = set()
+        if "active-material" in self.capabilities:
+            replacements, fieldwise = plan_active(mod, self.requires)
         if "material-state" in self.capabilities:
-            replacements, self.scopes = prove_scopes(mod, calls)
+            snapshots, self.scopes = prove_scopes(mod, calls, fieldwise)
+            replacements.update(snapshots)
             if self.scopes:
                 self.requires.add("material-state")
 

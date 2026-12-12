@@ -4,28 +4,28 @@
 namespace ef::script {
 void Machine::NativeMaterial::apply_effects() {
     effects.reset();
-    cutout=pendingCutout.record();
-    pendingCutout={};
-    if (glow.data) {
-        const float mix=std::clamp(parameters[4],0.f,1.f);
-        auto next=std::make_shared<Glow>();
-        next->texture=glow.record();
-        next->shift={parameters[0]/360.f*mix,parameters[1]/100.f*mix,
-                     parameters[2]/100.f*mix,parameters[3]};
-        effects=std::move(next);
-    }
-    glow={};
+    cutout=std::exchange(pendingCutout,{});
+    emission=std::exchange(glow,{});
+    const float mix=std::clamp(parameters[4],0.f,1.f);
+    controls[HueTurns]=parameters[0]/360.f*mix;
+    controls[SaturationOffset]=parameters[1]/100.f*mix;
+    controls[ValueOffset]=parameters[2]/100.f*mix;
+    controls[Intensity]=parameters[3];
+    controls[EffectsEnabled]=1;
     parameters=colorDefaults;
     applied=true;
 }
 
 View &Machine::NativeMaterial::texture(SV field) {
-    if (field=="glow") return glow;
-    if (field=="cutout") return pendingCutout;
-    if (field=="rain") return pendingRain;
+    const bool bound=field.starts_with(activePrefix);
+    if (bound) field.remove_prefix(activePrefix.size());
+    if (field=="glow") return bound?emission:glow;
+    if (field=="cutout") return bound?cutout:pendingCutout;
+    if (field=="rain") return bound?rain:pendingRain;
+    if (field=="discard") return bound?discard:pendingDiscard;
     const auto index=base_index(field);
     if (index<0) throw Fault{"expected material texture"};
-    return pending[index];
+    return bound?active[index]:pending[index];
 }
 
 void Machine::set_material(const Instruction &i) {
@@ -49,36 +49,49 @@ void Machine::set_material(const Instruction &i) {
         materialStack.pop_back();
         break;
     }
-    case Op::ClearDiscard: break;
-    case Op::MaterialTexture: case Op::GlowTexture: case Op::CutoutTexture: case Op::RainTexture: {
+    case Op::DiscardTexture:
+    case Op::ActiveTexture: case Op::MaterialTexture: case Op::GlowTexture: case Op::CutoutTexture: case Op::RainTexture: {
         auto texture=source({i.b,i.c});
         if (texture.data && !texture.data->image) throw Fault{"expected a 2D texture"};
-        if (i.op==Op::RainTexture) native->pendingRain=std::move(texture);
+        if (i.op==Op::ActiveTexture) {
+            native->texture(program.symbols[i.a].name)=std::move(texture);
+            native->applied=true;
+        } else if (i.op==Op::DiscardTexture) native->pendingDiscard=std::move(texture);
+        else if (i.op==Op::RainTexture) native->pendingRain=std::move(texture);
         else if (i.op==Op::CutoutTexture) native->pendingCutout=std::move(texture);
         else if (i.op==Op::GlowTexture) native->glow=std::move(texture);
         else native->pending[i.a]=std::move(texture);
         break;
     }
-    case Op::GlowParameter: {
+    case Op::ActiveParameter: case Op::GlowParameter: {
         const auto value=eval(i.b);
         if (!std::isfinite(value)) throw Fault{"non-finite material parameter"};
-        native->parameters[i.a]=value;
+        if (i.op==Op::ActiveParameter) {
+            native->controls[i.a]=value;
+            native->applied=true;
+        } else native->parameters[i.a]=value;
         break;
     }
     case Op::ApplyTextures:
         native->active=std::exchange(native->pending,{});
         native->rain=std::exchange(native->pendingRain,{});
+        native->discard=std::exchange(native->pendingDiscard,{});
+        native->controls[TexturesEnabled]=1;
         native->applied=true;
         break;
     case Op::ApplyEffects: native->apply_effects();break;
     case Op::ClearEffects:
         native->effects.reset();
+        native->emission={};
         native->cutout={};
+        std::fill_n(native->controls.begin(),EffectsEnabled+1,0.f);
         native->applied=true;
         break;
     case Op::ClearTextures:
         native->active={};
         native->rain={};
+        native->discard={};
+        native->controls[TexturesEnabled]=0;
         native->applied=true;
         break;
     case Op::ClearMaterial: native.emplace().applied=true;break;
@@ -87,7 +100,12 @@ void Machine::set_material(const Instruction &i) {
 }
 
 bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
-    bool changed=cutout.data || (effects && input.outputs==3);
+    bool changed=controls[EffectsEnabled] && (cutout.data || (emission.data && input.outputs==3));
+    if (!controls[TexturesEnabled]) return changed;
+    if (discard.data && input.discardSlot>=0 && u32(input.discardSlot)<input.pixelViews && input.discardSlot<128) {
+        if (slots) slots->bind(DrawSlots::PixelViews,input.discardSlot,discard);
+        changed=true;
+    }
     if (rain.data && input.rainSlot>=0 && size_t(input.rainSlot)<input.pixelViews && input.rainSlot<128) {
         if (slots && !input.singleRainSample) slots->bind(DrawSlots::PixelViews,input.rainSlot,rain);
         changed=true;
@@ -99,5 +117,20 @@ bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
         changed=true;
     }
     return changed;
+}
+
+void Machine::AppliedMaterial::capture(const Input &input,Packet &packet) {
+    packet.namedMaterial=true;
+    bind(input,&packet.slots);
+    if (controls[TexturesEnabled] && input.singleRainSample && input.rainSlot>=0 &&
+        u32(input.rainSlot)<input.pixelViews) packet.rainSample=rain.record();
+    if (!controls[EffectsEnabled]) return;
+    packet.cutout=cutout.record();
+    if (input.outputs!=3 || !emission.data) return;
+    const auto texture=emission.record();
+    const std::array<float,4> shift{controls[HueTurns],controls[SaturationOffset],controls[ValueOffset],controls[Intensity]};
+    if (!effects || effects->texture!=texture || effects->shift!=shift)
+        effects=std::make_shared<Glow>(texture,shift);
+    packet.glow=effects;
 }
 } // namespace ef::script

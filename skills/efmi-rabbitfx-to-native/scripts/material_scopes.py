@@ -80,6 +80,13 @@ def identify(mod, block, rows):
             mod.issue(event, "scope-call", "快照辅助段内另有调用或未解析的指令。", "material-state")
             return
     ns = mod.sources[rows[0].file.lower()]["namespace"]
+    if "active-material" in mod.capabilities and len(matched) > 2:
+        first = rows.index(matched[0])
+        if (rows[first:first + 2] == matched[:2]
+                and {re.sub(r"\s+", "", r.code.lower()) for r in matched[:2]} ==
+                {"run=commandlist" + EXTERNAL + k for k in ("clean", "cleantextures")}
+                and (part := transfer(matched[2].code)) and part[0] == "restore"):
+            matched = matched[2:]  # Preserve both explicit clears before restoring.
     matched, reset = split_reset(rows, matched)
     fields = {}
     edits = []
@@ -137,9 +144,11 @@ def uses_of(mod, names):
     return uses
 
 
-def prove_scopes(mod, calls):
+def prove_scopes(mod, calls, fieldwise=()):
     groups = defaultdict(list)
     for block, rows in mod.rows.items():
+        if block in fieldwise:
+            continue
         item = identify(mod, block, rows)
         if item:
             groups[frozenset(item.fields.items())].append(item)
