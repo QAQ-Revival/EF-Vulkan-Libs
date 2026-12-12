@@ -52,9 +52,10 @@ VkResult Layer::State::renderPass(bool preserve) {
     // Use identical dependencies in both compatible passes. Order previous
     // stores and compositor samples before reloading both attachments.
     const VkSubpassDependency deps[]={
-        {VK_SUBPASS_EXTERNAL,0,writes|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,writes,
-            modify|VK_ACCESS_SHADER_READ_BIT,modify|read,0},
-        {0,VK_SUBPASS_EXTERNAL,writes,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,modify,VK_ACCESS_SHADER_READ_BIT,0}
+        {VK_SUBPASS_EXTERNAL,0,writes|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,writes,
+            modify|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT,modify|read,0},
+        {0,VK_SUBPASS_EXTERNAL,writes,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,
+            modify,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT,0}
     };
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     info.attachmentCount=2;info.pAttachments=attachments;info.subpassCount=1;info.pSubpasses=&sub;
@@ -71,7 +72,7 @@ VkResult Layer::State::allocate(Image &out,const VkPhysicalDeviceMemoryPropertie
     info.imageType=VK_IMAGE_TYPE_2D;info.format=z?depthFormat:colorFormat;
     info.extent={extent.width,extent.height,1};info.mipLevels=1;info.arrayLayers=2;
     info.samples=VK_SAMPLE_COUNT_1_BIT;info.tiling=VK_IMAGE_TILING_OPTIMAL;
-    info.usage=VK_IMAGE_USAGE_SAMPLED_BIT|
+    info.usage=VK_IMAGE_USAGE_SAMPLED_BIT|transfer|
         (z?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     VkImage image{};
     auto rc=api->CreateImage(d,&info,nullptr,&image);
@@ -107,17 +108,24 @@ VkResult Layer::State::allocate(Image &out,const VkPhysicalDeviceMemoryPropertie
 
 VkResult Layer::create(VkDevice device,PFN_vkGetDeviceProcAddr get,
                        const VkPhysicalDeviceMemoryProperties &memory,VkExtent2D extent,VkDeviceSize maxBytes) {
+    return storage(device,get,memory,extent,maxBytes,0);
+}
+
+VkResult Layer::storage(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceMemoryProperties &memory,
+                        VkExtent2D extent,VkDeviceSize maxBytes,VkImageUsageFlags transfer) {
     if (state || !device || !get || !extent.width || !extent.height) return VK_ERROR_INITIALIZATION_FAILED;
     auto s=std::make_unique<State>();
     s->api=std::make_shared<CaptureDevice>();
     if (!s->api->load(device,get)) return VK_ERROR_INITIALIZATION_FAILED;
     s->extent=extent;
     s->limit=maxBytes;
-    auto rc=s->renderPass(false);
-    if (rc!=VK_SUCCESS) return rc;
-    rc=s->allocate(s->color,memory,false);
+    s->transfer=transfer;
+    auto rc=s->allocate(s->color,memory,false);
     if (rc!=VK_SUCCESS) return rc;
     rc=s->allocate(s->depth,memory,true);
+    if (rc!=VK_SUCCESS) return rc;
+    if (transfer==VK_IMAGE_USAGE_TRANSFER_DST_BIT) {state=std::move(s);return VK_SUCCESS;}
+    rc=s->renderPass(false);
     if (rc!=VK_SUCCESS) return rc;
     for (unsigned i=0;i<2;++i) {
         const VkImageView views[]{s->color.view[i],s->depth.view[i]};

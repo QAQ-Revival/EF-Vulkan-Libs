@@ -12,7 +12,9 @@ constexpr VkDescriptorSetLayoutBinding bindings[]={
     {40,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,faces,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
     {48,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}
 };
-constexpr VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(std::uint32_t)};
+struct Params {std::uint32_t pairs;std::int32_t x,y;};
+static_assert(sizeof(Params)==12);
+constexpr VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Params)};
 constexpr VkPipelineColorBlendAttachmentState blend{
     VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_OP_ADD,
     VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
@@ -137,6 +139,11 @@ VkResult Compositor::create(std::unique_ptr<Compositor> &output,VkDevice device,
 
 VkResult Compositor::record(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D extent,
     std::span<const Pair> layers,Sample sceneDepth) const {
+    return compose(cmd,pool,extent,layers,sceneDepth,nullptr);
+}
+
+VkResult Compositor::compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D extent,
+    std::span<const Pair> layers,Sample sceneDepth,const Tile *tile) const {
     if (!cmd || !pool || !extent.width || !extent.height || !readable(sceneDepth,true) ||
         layers.empty() || layers.size()>maxPairs) return VK_ERROR_INITIALIZATION_FAILED;
     std::array<VkDescriptorImageInfo,descriptorsPerDraw> images{};
@@ -167,12 +174,14 @@ VkResult Compositor::record(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D
     }
     s.api.UpdateDescriptorSets(s.d,std::size(writes),writes,0,nullptr);
     const VkViewport view{0,0,float(extent.width),float(extent.height),0,1};
-    const VkRect2D rect{{0,0},extent};
+    const auto rect=tile?tile->bounds():VkRect2D{{0,0},extent};
+    const auto origin=tile?tile->storage().offset:VkOffset2D{};
+    const Params params{pairs,origin.x,origin.y};
     s.api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
     s.api.CmdSetViewport(cmd,0,1,&view);
     s.api.CmdSetScissor(cmd,0,1,&rect);
     s.api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.layout,0,1,&set,0,nullptr);
-    s.api.CmdPushConstants(cmd,s.layout,push.stageFlags,0,push.size,&pairs);
+    s.api.CmdPushConstants(cmd,s.layout,push.stageFlags,0,push.size,&params);
     s.api.CmdDraw(cmd,3,1,0,0);
     return VK_SUCCESS;
 }

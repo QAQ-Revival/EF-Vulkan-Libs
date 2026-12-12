@@ -170,6 +170,7 @@ add_library(efruntime STATIC
   src/vulkan/ttl/capture.cpp src/vulkan/ttl/capture.h src/vulkan/ttl/capture_internal.h
   src/vulkan/ttl/capture_mask.cpp src/vulkan/ttl/capture_targets.cpp
   src/vulkan/ttl/layers.cpp src/vulkan/ttl/layers.h
+  src/vulkan/ttl/tile.cpp src/vulkan/ttl/tile.h src/vulkan/ttl/tile_copy.cpp src/vulkan/ttl/tile_shader.cpp
   src/vulkan/draw/pose_sample.h
   src/vulkan/draw/render_targets.cpp
   src/vulkan/draw/sampling.cpp
@@ -331,7 +332,7 @@ if(EF_GPU_TEST)
   target_link_libraries(ttl_compositor_tests PRIVATE efruntime Vulkan::Vulkan)
   add_test(NAME ttl_compositor COMMAND ttl_compositor_tests)
   add_executable(ttl_capture_tests tests/ttl_capture.cpp tests/ttl_capture_inputs.h
-    tests/ttl_capture_pixels.h tests/ttl_reuse.h)
+    tests/ttl_capture_pixels.h tests/ttl_reuse.h tests/ttl_tiles.h tests/ttl_tile_images.h tests/ttl_tile_replay.h)
   target_link_libraries(ttl_capture_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan)
   add_test(NAME ttl_capture_shaders COMMAND ttl_capture_tests --cpu)
   add_test(NAME ttl_capture COMMAND ttl_capture_tests --gpu)

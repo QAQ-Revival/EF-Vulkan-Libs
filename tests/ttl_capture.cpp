@@ -1,5 +1,6 @@
 #include "ttl_capture_inputs.h"
 #include "ttl_reuse.h"
+#include "ttl_tile_replay.h"
 
 namespace ttl_test {
 struct Test {
@@ -14,6 +15,7 @@ struct Test {
     VkPipelineLayout layout{};
     std::unique_ptr<ef::ttl::Compositor> compositor;
     std::unique_ptr<ef::ttl::Capture> capture;
+    ef::ttl::Capture tiled;
     ef::ttl::Layer layer;
 
     void setupCapture(const Code &code) {
@@ -46,6 +48,10 @@ struct Test {
         recipe.front=VK_FRONT_FACE_CLOCKWISE;recipe.layout=layout;recipe.extras=sets[1];
         capture=std::make_unique<ef::ttl::Capture>();
         VK(capture->create(layer,recipe,code.opacity));
+        CHECK(tiled.createTiled(layer,recipe,code.opacity,code.lit)==VK_ERROR_INITIALIZATION_FAILED);
+        recipe.lit={};
+        CHECK(tiled.createTiled(layer,recipe,code.opacity,code.vs)==VK_ERROR_FEATURE_NOT_PRESENT);
+        VK(tiled.createTiled(layer,recipe,code.opacity,code.lit));
     }
 
     void setupOutput(const Code &code) {
@@ -128,6 +134,7 @@ struct Test {
         inputs.uniformOnly();
         record(false);
         checkReuse(*this);
+        testTiles(*this);
     }
     ~Test() {
         if (!dev.d) return;
@@ -151,6 +158,7 @@ int main(int argc,char **argv) {
         Code code;
         code.compile();
         checkLimits();
+        checkTilePolicy(code);
         if (argc==2 && std::string_view(argv[1])=="--cpu") return 0;
         if (argc!=2 || std::string_view(argv[1])!="--gpu") return 77;
         Diagnostics diagnostics;

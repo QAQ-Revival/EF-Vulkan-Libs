@@ -1,4 +1,5 @@
 #pragma once
+#include "tile.h"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -26,9 +27,12 @@ struct Shaders {
 // One pipeline for a compatible single-sample, single-colour subpass.
 // Destroy only after the last use completes, before destroying its device.
 class Compositor {
+    friend class LayerFrame;
     struct State;
     std::unique_ptr<State> state;
     Compositor();
+    VkResult compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D screen,
+                     std::span<const Pair> layers,Sample sceneDepth,const Tile *tile) const;
 public:
     ~Compositor();
     Compositor(const Compositor &)=delete;

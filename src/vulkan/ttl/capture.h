@@ -43,6 +43,9 @@ class Layer {
     struct State;
     std::unique_ptr<State> state;
     VkResult prepareLoad();
+    VkResult storage(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceMemoryProperties &memory,
+                     VkExtent2D extent,VkDeviceSize maxBytes,VkImageUsageFlags transfer);
+    void archive(VkCommandBuffer cmd,const Layer &destination,VkRect2D area) const;
 public:
     Layer();
     ~Layer();
@@ -57,14 +60,18 @@ class Capture {
     friend class LayerFrame;
     struct State;
     std::unique_ptr<State> state;
+    bool acceptsTile(const Tile &tile,const CaptureDraw &draw) const;
     bool validDraw(VkCommandBuffer cmd,VkDescriptorPool pool,const CaptureDraw &draw) const;
     VkResult recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const Layer &output,
-                         const CaptureDraw &draw,bool load) const;
+                         const CaptureDraw &draw,bool load,const Tile *tile=nullptr,const Layer *archive=nullptr) const;
 public:
     Capture();
     ~Capture();
     VkResult create(const Layer &compatible,const CaptureRecipe &recipe,
                     const MaskCode &mask,VkPipelineCache cache=VK_NULL_HANDLE);
+    // Leave recipe.lit empty. Create the module from the exact verified words.
+    VkResult createTiled(const Layer &compatible,CaptureRecipe recipe,const MaskCode &mask,
+                         std::span<const std::uint32_t> lit,VkPipelineCache cache=VK_NULL_HANDLE);
     // Outside a render pass, with IB, VB, base sets and vertex constants bound.
     // Each call clears both faces and leaves them ready for the compositor.
     VkResult record(VkCommandBuffer cmd,VkDescriptorPool pool,

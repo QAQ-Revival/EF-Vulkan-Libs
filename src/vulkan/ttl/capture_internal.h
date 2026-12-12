@@ -10,7 +10,7 @@ struct CaptureDevice {
     X(BindImageMemory) X(CreateImageView) X(DestroyImageView) X(CreateShaderModule) X(DestroyShaderModule) \
     X(CreateGraphicsPipelines) X(DestroyPipeline) X(AllocateDescriptorSets) X(UpdateDescriptorSets) \
     X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdSetViewport) X(CmdSetScissor) X(CmdBindPipeline) \
-    X(CmdBindDescriptorSets) X(CmdDrawIndexed)
+    X(CmdBindDescriptorSets) X(CmdDrawIndexed) X(CmdPipelineBarrier) X(CmdCopyImage)
 #define DECLARE(name) PFN_vk##name name{};
     CAPTURE_CALLS(DECLARE)
 #undef DECLARE
@@ -34,6 +34,7 @@ struct Layer::State {
     VkExtent2D extent{};
     VkRenderPass pass{},keep{};
     VkDeviceSize bytes{},limit{};
+    VkImageUsageFlags transfer{};
     VkFramebuffer targets[2]{};
     ~State();
     VkResult renderPass(bool preserve);

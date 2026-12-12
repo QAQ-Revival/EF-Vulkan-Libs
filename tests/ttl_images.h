@@ -13,7 +13,7 @@ struct Image {
     VkBufferImageCopy region{};
 
     void create(const Device &dev,VkFormat format,U count,VkImageUsageFlags usage,
-                VkImageAspectFlags aspect,VkDeviceSize offset) {
+                VkImageAspectFlags aspect,VkDeviceSize offset,VkExtent2D area=extent) {
         d=dev.d;
         VkFormatProperties props{};
         vkGetPhysicalDeviceFormatProperties(dev.gpu,format,&props);
@@ -21,7 +21,7 @@ struct Image {
         if (usage&VK_IMAGE_USAGE_SAMPLED_BIT) CHECK(flags&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
         if (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) CHECK(flags&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.imageType=VK_IMAGE_TYPE_2D;info.format=format;info.extent={extent.width,extent.height,1};
+        info.imageType=VK_IMAGE_TYPE_2D;info.format=format;info.extent={area.width,area.height,1};
         info.mipLevels=1;info.arrayLayers=count;info.samples=VK_SAMPLE_COUNT_1_BIT;
         info.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|usage;
         VK(vkCreateImage(d,&info,nullptr,&image));

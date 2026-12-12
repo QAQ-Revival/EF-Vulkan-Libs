@@ -34,18 +34,39 @@ VkDeviceSize LayerPool::nominalBytes(VkExtent2D extent,std::uint32_t calls) {
     return stride && pixels>VK_WHOLE_SIZE/stride?VK_WHOLE_SIZE:pixels*stride;
 }
 
+VkDeviceSize LayerPool::tileBytes(const Tile &tile,std::uint32_t calls) {
+    if (!calls) return 0;
+    return nominalBytes(tile.workspace(),1)+nominalBytes(tile.storage().extent,std::min(calls,maxPairs)-1);
+}
+
 std::shared_ptr<LayerFrame> LayerPool::begin(std::uint64_t frame,VkExtent2D extent) {
+    return select(frame,extent,{});
+}
+
+std::shared_ptr<LayerFrame> LayerPool::beginTiled(std::uint64_t frame,const Tile &tile) {
+    return select(frame,tile.storage().extent,tile);
+}
+
+std::shared_ptr<LayerFrame> LayerPool::select(std::uint64_t frame,VkExtent2D extent,std::optional<Tile> tile) {
     if (!extent.width || !extent.height) {release();return {};}
-    if (current && current->size.width==extent.width && current->size.height==extent.height) {
-        if (current->frame==frame) return current;
+    // A pending group cannot change its screen-space origin, even if the
+    // two rectangles have identical dimensions.
+    if (current && current->frame==frame && current->used && current->tile!=tile) return {};
+    const bool sameStorage=current && current->tile.has_value()==tile.has_value() &&
+        (!tile || (current->tile->storage().offset.x==tile->storage().offset.x &&
+                   current->tile->storage().offset.y==tile->storage().offset.y));
+    if (sameStorage && current->size.width==extent.width && current->size.height==extent.height) {
+        if (current->frame==frame && current->tile==tile) return current;
         if (current.use_count()==1) {
             current->frame=frame;
+            current->tile=tile;
             current->consumed();
             return current;
         }
     }
     release();
     current.reset(new LayerFrame(budget,frame,extent));
+    current->tile=tile;
     return current;
 }
 
@@ -63,7 +84,9 @@ VkResult LayerFrame::reserve(std::uint32_t calls) {
     if (need<=count) return VK_SUCCESS;
     if (need>budget->layerLimit) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     const auto available=std::min(budget->limit-budget->live.load(),budget->headroom);
-    const auto minimum=LayerPool::nominalBytes(size,need-count);
+    const bool archive=tile && tile->offset();
+    const auto minimum=archive && !count?LayerPool::tileBytes(*tile,need):
+        LayerPool::nominalBytes(size,need-count);
     if (minimum==VK_WHOLE_SIZE || minimum>available) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     // Never publish a partial expansion. Actual image requirements can exceed
     // the nominal pixel footprint, particularly for small images.
@@ -72,16 +95,19 @@ VkResult LayerFrame::reserve(std::uint32_t calls) {
     for (auto i=count;i<need;++i) {
         auto &slot=staged[i];
         slot=std::make_unique<Layer>();
-        auto rc=slot->create(budget->device,budget->get,budget->memory,size,available-added);
+        VkImageUsageFlags transfer=0;
+        if (archive) transfer=i?VK_IMAGE_USAGE_TRANSFER_DST_BIT:VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        const auto dimensions=archive && !i?tile->workspace():size;
+        auto rc=slot->storage(budget->device,budget->get,budget->memory,dimensions,available-added,transfer);
         if (rc!=VK_SUCCESS) return rc;
-        if (i+1==maxPairs) {
-            rc=slot->prepareLoad();
-            if (rc!=VK_SUCCESS) return rc;
-        }
         added+=slot->bytes();
     }
+    if (need==maxPairs) {
+        const auto last=archive?0:maxPairs-1;
+        auto rc=(slots[last]?slots[last]:staged[last])->prepareLoad();
+        if (rc!=VK_SUCCESS) return rc;
+    }
     for (auto i=count;i<need;++i) {
-        views[i]=staged[i]->samples();
         slots[i]=std::move(staged[i]);
     }
     count=need;bytes+=added;
@@ -93,12 +119,26 @@ VkResult LayerFrame::reserve(std::uint32_t calls) {
 VkResult LayerFrame::record(const Capture &capture,VkCommandBuffer cmd,VkDescriptorPool pool,
                             const CaptureDraw &draw) {
     if (!capture.validDraw(cmd,pool,draw)) return VK_ERROR_INITIALIZATION_FAILED;
+    if (tile && !capture.acceptsTile(*tile,draw)) return VK_ERROR_FEATURE_NOT_PRESENT;
     auto rc=reserve(used+1);
     if (rc!=VK_SUCCESS) return rc;
     const bool load=used==maxPairs;
     const auto index=load?maxPairs-1:used;
-    rc=capture.recordLayer(cmd,pool,*slots[index],draw,load);
-    if (rc==VK_SUCCESS && !load) ++used;
+    const bool cropped=tile && tile->offset();
+    auto &live=*slots[cropped?0:index];
+    const Layer *previous=cropped && used && !load?slots[index].get():nullptr;
+    rc=capture.recordLayer(cmd,pool,live,draw,load,tile?&*tile:nullptr,previous);
+    if (rc==VK_SUCCESS && !load) {
+        if (previous) views[index-1]=previous->samples();
+        views[index]=live.samples();
+        ++used;
+    }
     return rc;
+}
+
+VkResult LayerFrame::compose(const Compositor &compositor,VkCommandBuffer cmd,VkDescriptorPool pool,
+                             Sample sceneDepth) const {
+    if (!used || retired) return VK_ERROR_INITIALIZATION_FAILED;
+    return compositor.compose(cmd,pool,tile?tile->screen():size,samples(),sceneDepth,tile?&*tile:nullptr);
 }
 }

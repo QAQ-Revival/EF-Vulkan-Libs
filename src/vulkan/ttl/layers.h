@@ -14,6 +14,7 @@ class LayerFrame {
     std::array<Pair,maxPairs> views{};
     std::uint64_t frame{};
     VkExtent2D size{};
+    std::optional<Tile> tile;
     VkDeviceSize bytes{};
     std::uint32_t count{},used{};
     bool retired{};
@@ -26,6 +27,9 @@ public:
     const Layer *compatible() const {return slots[0].get();}
     VkResult record(const Capture &capture,VkCommandBuffer cmd,VkDescriptorPool pool,
                     const CaptureDraw &draw);
+    VkResult compose(const Compositor &compositor,VkCommandBuffer cmd,VkDescriptorPool pool,Sample sceneDepth) const;
+    // Use compose() for a tile. Earlier pairs may use local coordinates while
+    // the last pair always retains the original screen coordinates.
     std::span<const Pair> samples() const {return {views.data(),used};}
     std::uint32_t allocated() const {return count;}
     VkDeviceSize allocatedBytes() const {return bytes;}
@@ -35,6 +39,7 @@ public:
 class LayerPool {
     std::shared_ptr<LayerBudget> budget;
     std::shared_ptr<LayerFrame> current;
+    std::shared_ptr<LayerFrame> select(std::uint64_t frame,VkExtent2D extent,std::optional<Tile> tile);
 public:
     LayerPool(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceMemoryProperties &memory,
               VkDeviceSize maxBytes,std::uint32_t layerLimit=maxPairs);
@@ -42,11 +47,13 @@ public:
     LayerPool(const LayerPool &)=delete;
     LayerPool &operator=(const LayerPool &)=delete;
     std::shared_ptr<LayerFrame> begin(std::uint64_t frame,VkExtent2D extent);
+    std::shared_ptr<LayerFrame> beginTiled(std::uint64_t frame,const Tile &tile);
     void release();
     VkDeviceSize residentBytes() const;
     // Replace only on a fresh driver budget sample. Successful allocations
     // spend this allowance until refreshed, even if a retired slot is freed.
     void setHeadroom(VkDeviceSize available);
     static VkDeviceSize nominalBytes(VkExtent2D extent,std::uint32_t calls);
+    static VkDeviceSize tileBytes(const Tile &tile,std::uint32_t calls);
 };
 }

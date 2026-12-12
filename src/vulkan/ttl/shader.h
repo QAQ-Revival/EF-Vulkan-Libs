@@ -17,7 +17,7 @@ float4 main(uint vertex : SV_VertexID) : SV_Position {
 Texture2D<float4> litOpacity[8] : register(t0);
 Texture2D<float> faceDepth[8] : register(t8);
 Texture2D<float> opaqueDepth : register(t16);
-struct Settings { uint pairs; };
+struct Settings { uint pairs; int originX; int originY; };
 [[vk::push_constant]] ConstantBuffer<Settings> config;
 
 struct Face {
@@ -52,9 +52,13 @@ void over(inout float4 outColor, Face face) {
 float4 main(float4 position : SV_Position) : SV_Target0 {
     uint pairs = config.pairs;
     if (pairs < 1 || pairs > 4) discard;
-    int3 p = int3(int2(position.xy), 0);
-    float scene = opaqueDepth.Load(p);
-    #define FETCH(I) visibleFace(faceDepth[I].Load(p), litOpacity[I].Load(p), scene)
+    int3 screen = int3(int2(position.xy), 0);
+    int3 p = screen - int3(config.originX, config.originY, 0);
+    float scene = opaqueDepth.Load(screen);
+    // Only completed earlier pairs were archived. The final pair is still
+    // in the live attachment, with its original screen-space coordinates.
+    #define AT(I) ((I) < 2u * (pairs-1u) ? p : screen)
+    #define FETCH(I) visibleFace(faceDepth[I].Load(AT(I)), litOpacity[I].Load(AT(I)), scene)
     // Insert a new face into a sorted prefix, using constant local indices too.
     // Keep the ordering stable without key packing or a depth epsilon.
     #define INSERT_1 order(f[0], f[1])
@@ -87,6 +91,7 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
         INSERT_7;
     }
     #undef FETCH
+    #undef AT
     #undef INSERT_1
     #undef INSERT_2
     #undef INSERT_3

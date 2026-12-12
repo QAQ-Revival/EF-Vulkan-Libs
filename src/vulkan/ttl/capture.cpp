@@ -17,6 +17,7 @@ struct Capture::State {
     VkPipelineLayout layout{};
     VkDescriptorSetLayout extras{};
     std::uint32_t slot{};
+    bool tileSafe{};
     VkPipeline variants[2][2]{}; // front / back, RGB / alpha
     ~State() {
         for (auto &face:variants) for (auto pipeline:face)
@@ -114,25 +115,50 @@ VkResult Capture::record(VkCommandBuffer cmd,VkDescriptorPool pool,
     return recordLayer(cmd,pool,output,draw,false);
 }
 
+VkResult Capture::createTiled(const Layer &compatible,CaptureRecipe recipe,const MaskCode &mask,
+                              std::span<const std::uint32_t> lit,VkPipelineCache cache) {
+    if (state || !compatible.state || recipe.lit.module || recipe.lit.pNext || recipe.lit.pSpecializationInfo ||
+        recipe.lit.flags || recipe.lit.pName) return VK_ERROR_INITIALIZATION_FAILED;
+    if (checkLit(lit)!=ScreenUse::Independent) return VK_ERROR_FEATURE_NOT_PRESENT;
+    const auto &api=*compatible.state->api;
+    VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    module.codeSize=lit.size_bytes();module.pCode=lit.data();
+    VkShaderModule fs{};
+    auto rc=api.CreateShaderModule(api.d,&module,nullptr,&fs);
+    if (rc!=VK_SUCCESS) return rc;
+    recipe.lit={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main"};
+    rc=create(compatible,recipe,mask,cache);
+    api.DestroyShaderModule(api.d,fs,nullptr);
+    if (rc==VK_SUCCESS) state->tileSafe=true;
+    return rc;
+}
+
+bool Capture::acceptsTile(const Tile &tile,const CaptureDraw &draw) const {
+    return state && state->tileSafe && draw.flipViewport==tile.flipped();
+}
+
 bool Capture::validDraw(VkCommandBuffer cmd,VkDescriptorPool pool,const CaptureDraw &draw) const {
     return state && cmd && pool && draw.count && draw.instances && draw.params.buffer &&
            draw.params.range>=sizeof(MaskParams) && valid(draw.mask) && valid(draw.cutout);
 }
 
 VkResult Capture::recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const Layer &output,
-                              const CaptureDraw &draw,bool load) const {
+                              const CaptureDraw &draw,bool load,const Tile *tile,const Layer *archive) const {
     if (!validDraw(cmd,pool,draw) || !output.state || state->api->d!=output.state->api->d ||
         (load && !output.state->keep)) return VK_ERROR_INITIALIZATION_FAILED;
     VkDescriptorSet opacity{};
     auto result=state->parameters(pool,draw,opacity);
     if (result!=VK_SUCCESS) return result;
+    if (archive) output.archive(cmd,*archive,tile->storage());
     const auto &api=*state->api;
     const auto &target=*output.state;
     const auto h=float(target.extent.height);
-    const VkViewport vp{0,draw.flipViewport?h:0.f,float(target.extent.width),draw.flipViewport?-h:h,0,1};
+    const auto vp=tile?tile->viewport():
+        VkViewport{0,draw.flipViewport?h:0.f,float(target.extent.width),draw.flipViewport?-h:h,0,1};
     const VkClearValue clear[2]{}; // Zero coverage and reversed-Z far plane.
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass=load?target.keep:target.pass;begin.renderArea.extent=target.extent;
+    begin.renderPass=load?target.keep:target.pass;
+    begin.renderArea=tile?tile->storage():VkRect2D{{0,0},target.extent};
     if (!load) {begin.clearValueCount=2;begin.pClearValues=clear;}
     for (unsigned face:{1u,0u}) {
         begin.framebuffer=target.targets[face];
