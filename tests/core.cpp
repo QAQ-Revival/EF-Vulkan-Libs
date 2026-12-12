@@ -175,6 +175,32 @@ int main() {
     CHECK(ranges.put(page.data(),256,768,seed)==768);
     ranges.rewind();
     CHECK(ranges.put(page.data(),0,1024,{})==1024 && page[256]==0 && page[0]==0);
+    {
+        ef::UploadRanges history;
+        ef::Bytes gpu(8192,0xcd),mirror(8192,0xcd),source(4097,7);
+        size_t saved=0;
+        auto upload=[&](size_t offset,bool compare=true) {
+            history.rewind();
+            auto written=history.put(gpu.data(),offset,5120,source,compare?mirror.data():nullptr,&saved);
+            if (!std::equal(source.begin(),source.end(),gpu.begin()+offset) ||
+                !std::all_of(gpu.begin()+offset+source.size(),gpu.begin()+offset+5120,[](auto b){return b==0;}))
+                return SIZE_MAX;
+            return written;
+        };
+        CHECK(upload(0)==5120 && saved==0);
+        CHECK(upload(0)==0 && saved==4097);
+        source[1023]=4;source[4096]=5;
+        CHECK(upload(0)==1025 && saved==3072);
+        source.resize(2048);
+        CHECK(upload(0)==2049 && saved==2048);
+        source.resize(4097,7);
+        CHECK(upload(0)==2049);
+        CHECK(upload(256)==5120 && saved==0);
+        CHECK(upload(256,false)==4097 && saved==0);
+        gpu[256]=42;
+        CHECK(upload(256)==4097 && saved==0);
+        CHECK(upload(256)==0 && saved==4097);
+    }
     ef::MenuKey shortcut;
     shortcut.sample(true);shortcut.sample(false);
     CHECK(shortcut.consume() && !shortcut.consume());

@@ -49,6 +49,7 @@ struct NewBinding {
     u32 minimum;
     const ef::View *view;
     const VkDescriptorImageInfo *gameImage{};
+    bool readOnly{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
@@ -92,7 +93,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         const auto bytes=v.size();
         if (!bytes) return false;
         const auto before=rt->metrics.streamBytes;
-        auto buffer=snapshot(cmd,v,change.minimum);
+        auto buffer=snapshot(cmd,v,change.minimum,change.readOnly);
         if (!buffer.buffer) return false;
         (uniform?rt->metrics.constantBytes:rt->metrics.storageBytes)+=rt->metrics.streamBytes-before;
         entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
@@ -195,7 +196,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             if (it==rt->desc.imageViews.end() || it->second.serial!=v.data->imageViewSerial) continue;
             gameImage=&entry->image;
         }
-        bindings[r.binding]={r.size,&v,gameImage};
+        bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
     }
     if (changes.empty()) return true;
     if (!layout.layout) return false;

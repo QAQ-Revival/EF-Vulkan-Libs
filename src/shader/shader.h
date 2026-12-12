@@ -18,6 +18,7 @@ struct Register {
     bool indexed{};
     u32 packedStride{};
     u32 descriptors=1,id{};
+    bool readOnly{};
 };
 struct Interface {
     u32 outputs{};

@@ -28,6 +28,7 @@ struct Metrics {
     u32 patched{},patchFailed{};
     uint64_t painted{},menuRecordings{},menuReplays{};
     uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
+    uint64_t reusedBlocks{};
     std::atomic_uint sampleStart{};
     u32 checkedWindows{},changedWindows{},unavailableWindows{};
     std::map<std::string,std::array<u32,2>> samples;

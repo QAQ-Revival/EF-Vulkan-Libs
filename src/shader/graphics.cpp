@@ -62,7 +62,8 @@ bool link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraS
         if (!original || original->type!=r.type || original->descriptors!=1 ||
             original->uintImage!=r.uintImage || original->sampled2D!=r.sampled2D ||
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && !r.sampled2D) ||
-            (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (!r.stride || r.stride!=original->stride)) ||
+            (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (!r.stride || r.stride!=original->stride ||
+                (original->readOnly && !r.readOnly))) ||
             (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size>original->size)) return false;
         slots[r.id]={original->set,original->binding};
     }

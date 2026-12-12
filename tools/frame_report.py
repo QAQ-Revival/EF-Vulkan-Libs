@@ -45,6 +45,7 @@ def add_line(row, line):
             "frames": "frames", "seconds": "seconds", "hash": "hash_ms_f", "script": "script_ms_f",
             "binding": "binding_ms_f", "shader(included)": "shader_included_ms_f", "UI": "ui_ms_f",
             "uploadKB": "upload_kb_f", "constantKB": "constant_kb_f", "storageKB": "storage_kb_f",
+            "reusedBlockKB": "reused_block_kb_f", "mirrorKB": "mirror_kb",
         })
     elif line.startswith("scripts=") and "fallback=" in line:
         values = numbers(line)
@@ -290,7 +291,7 @@ def table(report, summary_only):
         ("Summary", "windows start_s end_s seconds frames fps presents_s worst_window worst_p99_ms"),
         ("Setup", "graphics_setup_ms patch_ms graphics_ms_s hlsl_ms compute_pipelines_ms decode_ms"),
         ("Compute", "gpu_dispatches submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
-        ("Transfers", "upload_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
+        ("Transfers", "upload_kb_f reused_block_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),

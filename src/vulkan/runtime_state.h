@@ -40,6 +40,7 @@ struct Runtime {
     std::unordered_map<VkDeviceMemory, Mapping> mapped;
     std::unordered_map<VkCommandBuffer, CommandState> commands;
     std::unordered_map<VkCommandBuffer,Recording> recordings;
+    size_t mirrorBytes{};
     std::chrono::steady_clock::time_point saved;
     u32 windowW=1,windowH=1;
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;

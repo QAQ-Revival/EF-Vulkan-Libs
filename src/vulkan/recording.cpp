@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <bit>
+#include <new>
 
 namespace ef::vk {
 void reset_recording(VkCommandBuffer cmd, bool free) {
@@ -16,6 +17,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     it->second.snapshots.clear();
     for (auto &p:it->second.pages) {
         if (free) {
+            if (p.mirror) rt->mirrorBytes-=p.capacity;
             api.UnmapMemory(rt->device,p.memory);
             api.DestroyBuffer(rt->device,p.buffer,nullptr);
             api.FreeMemory(rt->device,p.memory,nullptr);
@@ -27,15 +29,23 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     if (free) rt->recordings.erase(it);
 }
 
-Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum) {
+Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum,bool compare) {
     if (data.empty() && !minimum) return {};
     auto &pages=rt->recordings[cmd].pages;
     const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
     auto put=[&](Page &p) {
         Bound b{p.buffer,p.used};
-        const auto written=p.ranges.put(p.ptr,p.used,size,data);
+        constexpr size_t budget=64ull<<20;
+        auto stable=compare && data.size()>=65536 && p.ranges.repeats(p.used,size);
+        if (stable && !p.mirror && p.capacity<=budget-rt->mirrorBytes) {
+            p.mirror.reset(new (std::nothrow) unsigned char[p.capacity]);
+            if (p.mirror) rt->mirrorBytes+=p.capacity;
+        }
+        size_t saved{};
+        const auto written=p.ranges.put(p.ptr,p.used,size,data,stable?p.mirror.get():nullptr,&saved);
         rt->metrics.streamBytes+=written;
-        rt->metrics.reusedZeros+=size-written;
+        rt->metrics.reusedZeros+=size-written-saved;
+        rt->metrics.reusedBlocks+=saved;
         p.used+=size;
         return b;
     };
@@ -59,7 +69,7 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
         if (api.AllocateMemory(d,&ai,nullptr,&p.memory)!=VK_SUCCESS) continue;
         if (api.BindBufferMemory(d,p.buffer,p.memory,0)!=VK_SUCCESS ||
             api.MapMemory(d,p.memory,0,p.capacity,0,reinterpret_cast<void **>(&p.ptr))!=VK_SUCCESS) break;
-        pages.push_back(p);
+        pages.push_back(std::move(p));
         return put(pages.back());
     }
     api.DestroyBuffer(d,p.buffer,nullptr);
@@ -67,19 +77,19 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
     return {};
 }
 
-Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum) {
+Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum,bool readOnly) {
     const auto bytes=v.read();
     if (!v.data || bytes.empty()) return {};
     if (v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
     auto &record=rt->recordings[cmd];
-    auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum);
+    auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum,readOnly);
     if (auto found=record.snapshots.find(key);found!=record.snapshots.end() && !found->second.source.expired()) {
         ++rt->metrics.cacheHits;
         return found->second.bound;
     }
     const auto end=v.data->zeroFrom;
     const auto active=end>v.offset?std::min(bytes.size(),end-v.offset):0;
-    auto bound=stream(cmd,bytes.first(active),std::max(minimum,bytes.size()));
+    auto bound=stream(cmd,bytes.first(active),std::max(minimum,bytes.size()),readOnly);
     if (bound.buffer) {
         record.snapshots[key]={v.data,bound};
     }

@@ -11,10 +11,11 @@ struct Page {
     unsigned char *ptr{};
     size_t capacity{}, used{};
     ef::UploadRanges ranges;
+    std::unique_ptr<unsigned char[]> mirror;
 };
 struct Recording {
     struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};
-    std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t>,Snapshot> snapshots;
+    std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t,bool>,Snapshot> snapshots;
     struct Replacement {
         u32 binding;
         VkDescriptorType type;
@@ -50,6 +51,6 @@ struct Recording {
 };
 
 void reset_recording(VkCommandBuffer cmd,bool free);
-Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum=0);
-Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum=0);
+Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum=0,bool compare=false);
+Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum=0,bool readOnly=true);
 } // namespace ef::vk

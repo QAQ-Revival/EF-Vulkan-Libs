@@ -143,6 +143,11 @@ Interface reflect(std::span<const u32> words) {
     for (auto *b:bindings) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
         r.descriptors=b->count;r.id=b->spirv_id;
+        r.readOnly=r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+            (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
+             ((b->decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE) ||
+              (b->block.member_count==1 && !b->block.members[0].member_count &&
+               (b->block.members[0].decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE))));
         r.uintImage=unsignedType[b->spirv_id];
         r.sampled2D=b->image.dim==SpvDim2D && !b->image.arrayed &&
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);

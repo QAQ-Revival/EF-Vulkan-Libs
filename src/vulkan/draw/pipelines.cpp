@@ -113,6 +113,15 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
                 if (pixel!=rt->desc.graphicsShaders.end()) layout.pixelSource=pixel->second;
             }
         }
+        // A storage descriptor can be visible to both stages. A write in
+        // either stage invalidates any CPU comparison with the last upload.
+        auto check_shared=[](auto &stage,const auto &other) {
+            for (auto &r:stage.t) if (r.readOnly)
+                for (const auto &b:other.bindings)
+                    if (b.set==r.set && b.binding==r.binding && !b.readOnly) r.readOnly=false;
+        };
+        check_shared(layout.vs,layout.ps);
+        check_shared(layout.ps,layout.vs);
         auto sharedSlot=[&](int slot) {
             if (slot<0 || size_t(slot)>=layout.ps.t.size()) return false;
             const auto &r=layout.ps.t[slot];
