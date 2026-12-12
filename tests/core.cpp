@@ -28,37 +28,31 @@ int main() {
     CHECK(depth.get(12,dynamic,D::Compare,3)==-1);
     depth.update(12,D::Write,1);
     CHECK(depth.get(12,dynamic,D::Compare,3)==-1 && depth.get(12,dynamic,D::Write,0)==1);
-    ef::DepthProbe ab;
-    ef::Input actor{0x12345678,12,3};
-    ef::Output native,mod;
-    native.skip=mod.skip=true;
-    ef::Slots slots;
-    native.draws.emplace_back(slots,ef::Draw{12,3,0},1u,0u);
-    slots.ib=allocate(24);slots.vb[0]=allocate(512);slots.wideBlend=true;
-    mod.draws.emplace_back(slots,ef::Draw{12,3,0},1u,0u);
-    ab.held=true;
-    CHECK(!ab.omit(10,actor,native));
-    actor.outputs=3;
-    ab.visible(10,actor,mod);
-    CHECK(!ab.omit(10,actor,native));
-    actor.outputs=0;
-    CHECK(!ab.omit(10,actor,mod));
-    CHECK(ab.omit(10,actor,native));
-    actor.first=4;
-    CHECK(!ab.omit(10,actor,native));
-    actor.first=3;
-    actor.instances=2;
-    CHECK(!ab.omit(10,actor,native));
-    actor.instances=1;
-    ab.held=false;
-    CHECK(!ab.omit(12,actor,native));
-    ab.held=true;
-    CHECK(!ab.omit(13,actor,native));
-    bool reported=false;
-    ab.report(13,[&](const auto &,auto last,auto bits,auto seen,auto dropped) {
-        reported=last==12 && bits==5 && seen==2 && dropped==1;
-    });
-    CHECK(reported && ab.suppressed==1);
+    // Two unsignalled batches may be portions of a single game frame.
+    // An asynchronous presentation must not split its depth and colour passes.
+    ef::FrameClock generated;
+    CHECK(!generated.before_script(1));
+    generated.submission(1,200,2,true,false);
+    generated.submission(1,0,2,false,true,23); // unrelated queue
+    CHECK(!generated.before_script(3));
+    CHECK(!generated.present(4));
+    generated.submission(1,800,5,true,true);
+    CHECK(generated.before_script(6)); // next frame starts before present
+    CHECK(!generated.present(7));
+    generated.submission(2,8,8,false,true); // overlay
+    CHECK(!generated.present(9) && !generated.before_script(10));
+    generated.submission(1,900,11,true,true);
+    CHECK(generated.present(12));
+    CHECK(!generated.present(13) && !generated.present(14));
+    CHECK(!generated.before_script(15));
+    generated.submission(1,500,16,true,false);
+    generated.submission(1,0,17,false,true);
+    CHECK(generated.before_script(18) && !generated.present(19));
+    CHECK(generated.handoffs==2);
+    CHECK(generated.marker(9,20));
+    generated.submission(1,500,21,true,true);
+    CHECK(!generated.before_script(22) && !generated.present(23));
+    CHECK(generated.marker(10,24));
     ef::UploadRanges ranges;
     std::array<unsigned char,1024> page;
     page.fill(255);

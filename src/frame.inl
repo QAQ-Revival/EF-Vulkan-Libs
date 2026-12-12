@@ -116,14 +116,6 @@ static void present_scripts() {
         }
         return true;
     };
-    const bool compareDepth=pressed(VK_F8) && !pressed(VK_CONTROL) && !pressed(VK_SHIFT) && !pressed(VK_MENU);
-    if (compareDepth!=rt->depthProbe.held) {
-        rt->depthProbe.held=compareDepth;
-        rt->log<<"F8 original depth comparison "<<(compareDepth?"on":"off")<<" frame="<<rt->frame
-               <<" omitted="<<std::exchange(rt->depthProbe.suppressed,0u)<<std::endl;
-        rt->sampleStart=rt->frame;
-        rt->samples.clear();
-    }
     const bool reload=pressed(VK_F10);
     if (reload && !rt->reloadKey && !rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
@@ -136,7 +128,6 @@ static void present_scripts() {
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
         rt->meshes={};
-        rt->depthProbe={};
         rt->log<<"F10 reloaded "<<rt->scripts.stats().files<<" scripts"<<std::endl;
     }
     rt->reloadKey=reload;

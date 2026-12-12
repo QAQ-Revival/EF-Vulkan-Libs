@@ -354,11 +354,6 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         ++rt->fallback;
         return false;
     }
-    if (in.outputs) rt->depthProbe.visible(rt->frame,in,result);
-    else if ((targets.known || layout.depthTest || layout.stencil) && rt->depthProbe.omit(rt->frame,in,result)) {
-        ++rt->skipped;
-        return true;
-    }
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->replaced;
     return result.skip;

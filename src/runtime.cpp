@@ -80,6 +80,7 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
+    bool scripted{};
     ef::SampledDepth depth;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
@@ -171,7 +172,6 @@ struct Runtime {
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
     ef::FrameClock clock;
-    ef::DepthProbe depthProbe;
     ef::FrameTimes frameTimes;
     ef::MenuKey slash;
     uint64_t lastKeySample{};
@@ -371,11 +371,11 @@ void log_frame() {
     if (rt->checkedWindows || rt->unavailableWindows)
         rt->log<<"instance windows checked="<<std::exchange(rt->checkedWindows,0u)
             <<" changed="<<std::exchange(rt->changedWindows,0u)<<" unavailable="<<std::exchange(rt->unavailableWindows,0u)<<'\n';
-    rt->depthProbe.report(rt->frame,[](const auto &region,u32 last,uint64_t mask,u32 seen,u32 dropped){
-        const auto [hash,first,count]=region;
-        rt->log<<"original depth "<<std::hex<<hash<<std::dec<<"["<<first<<"+"<<count<<"] last="<<last
-               <<" mask="<<std::hex<<mask<<std::dec<<" seen="<<seen<<" omitted="<<dropped<<'\n';
-    });
+    auto &clock=rt->clock;
+    rt->log<<"frame submissions scripts="<<std::exchange(clock.batches,0u)
+           <<" signalled="<<std::exchange(clock.signalled,0u)
+           <<" beforeNextDraw="<<std::exchange(clock.handoffs,0u)
+           <<" presentsDuringRecording="<<std::exchange(clock.duringRecording,0u)<<'\n';
     rt->sampleStart=rt->frame+1;
     rt->samples.clear();
 }
@@ -441,7 +441,6 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (rt->device) return result;
     rt->device = *device;
     rt->clock={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
-    rt->depthProbe={};
     rt->samples.clear();rt->sampleStart=0;
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
@@ -820,6 +819,7 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
 }
 #include "scriptdraw.inl"
 static void sample_menu_key(uint64_t now);
+void end_frame();
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     std::unique_lock lock(rt->guard,std::try_to_lock);
     if (!lock) {
@@ -847,6 +847,8 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     ++rt->tested;
     const auto hash=region_crc(ib->second,offset,data);
     if (rt->scripts.interested(hash,count,first)) {
+        if (rt->clock.before_script(GetTickCount64())) end_frame();
+        s.scripted=true;
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }
         catch (...) { ++rt->fallback;return false; }
     }
@@ -889,6 +891,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;
             parent.indexed+=found->second.indexed;
+            parent.scripted|=found->second.scripted;
             const auto &checks=found->second.instances;
             if (!checks.empty() && parent.instances.size()<512)
                 parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
@@ -896,16 +899,20 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
     }
     next(cmd,count,children);
 }
-template<class Submit> void note_submission(u32 n,const Submit *submits) {
+template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *submits) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
     u32 draws=0;
+    bool scripted=false,signals=false;
     for (u32 i=0;i<n;++i) {
         const auto &s=submits[i];
+        if constexpr (std::is_same_v<Submit,VkSubmitInfo>) signals|=s.signalSemaphoreCount!=0;
+        else signals|=s.signalSemaphoreInfoCount!=0;
         auto note=[&](VkCommandBuffer cmd) {
             auto it=rt->commands.find(cmd);
             if (it==rt->commands.end()) return;
             draws+=it->second.indexed;
+            scripted|=it->second.scripted;
             for (const auto &check:it->second.instances) {
                 const auto bytes=check.window.read();
                 if (bytes.empty()) {++rt->unavailableWindows;continue;}
@@ -923,14 +930,14 @@ template<class Submit> void note_submission(u32 n,const Submit *submits) {
     }
     const auto now=GetTickCount64();
     sample_menu_key(now);
-    rt->clock.submission(GetCurrentThreadId(),draws,now);
+    rt->clock.submission(GetCurrentThreadId(),draws,now,scripted,signals,reinterpret_cast<uintptr_t>(queue));
 }
 VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
-    note_submission(n,submits);
+    note_submission(q,n,submits);
     return api.QueueSubmit(q,n,submits,fence);
 }
 VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
-    note_submission(n,submits);
+    note_submission(q,n,submits);
     return next(q,n,submits,fence);
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
