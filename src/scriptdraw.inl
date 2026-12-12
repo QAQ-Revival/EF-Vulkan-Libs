@@ -32,6 +32,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
     return {data,0,size_t(length),id};
 }
 
+#include "sets.inl"
 Bound geometry(VkCommandBuffer cmd,const ef::View &v) {
     if (!v.data) return {};
     if (!v.data->file.empty() && !v.data->revision) {
@@ -52,6 +53,7 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
     draw.draw=packet.draw;draw.instances=packet.instances;draw.start=packet.start;
     if (!draw.instances || !draw.draw.count) return false;
     const auto &slots=packet.slots;
+    if (slots.wideBlend && layout.wide) draw.pipeline=layout.wide;
     if (slots.ib.original==-2) return false;
     if (slots.ib.data && slots.ib.original<0) {
         const auto &f=slots.ib.data->format;
@@ -72,17 +74,20 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
             if (!layout.stride[j]) continue;
             const auto &v=slots.vb[j];
             if (!v.data || v.original>=0 || !s.vb[j].buffer) return false;
-            auto stride=v.data->stride?v.data->stride:layout.stride[j];
-            if (layout.stride[j]!=stride || int64_t(largest)+draw.draw.base>=int64_t(v.size()/stride)) return false;
+            const auto stride=j==2 && draw.pipeline?16:layout.stride[j];
+            if ((v.data->stride && v.data->stride!=stride && v.data->stride!=4) ||
+                int64_t(largest)+draw.draw.base>=int64_t(v.size()/stride)) return false;
             draw.vb[j]=geometry(cmd,v);
             if (!draw.vb[j].buffer) return false;
         }
     } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
                draw.draw.base!=in.base) return false;
-    return true;
+    return prepare_sets(cmd,s,layout,slots,draw);
 }
 
 void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, const BatchDraw &draw) {
+    for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+        layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
     for (u32 i=0;i<draw.vb.size();++i)
         if (draw.vb[i].buffer) api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
@@ -97,6 +102,11 @@ void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, co
         else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
     }
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
+    for (auto &set:draw.sets) {
+        auto &offsets=s.sets[set.slot].offsets;
+        api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout.layout->layout,set.slot,
+            1,&set.original,u32(offsets.size()),offsets.data());
+    }
 }
 
 bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 instances,u32 first,int base,u32 start) {
@@ -105,11 +115,13 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
+    for (size_t i=0;i<layout.vs.cb.size() && i<16;++i) in.vsSize[i]=layout.vs.cb[i].size/16;
+    for (size_t i=0;i<layout.ps.cb.size() && i<16;++i) in.psSize[i]=layout.ps.cb[i].size/16;
     in.resolve=[&](std::string_view name)->ef::View {
         if (auto i=slot_of(name,"vb");i>=0 && i<16)
             return game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,layout.stride[i],i);
         if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
-        return {};
+        return binding_view(s,layout,name);
     };
     auto result=rt->scripts.execute(in);
     ++rt->scripted;

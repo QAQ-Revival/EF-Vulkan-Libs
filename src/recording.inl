@@ -7,6 +7,8 @@ struct Page {
     size_t capacity{}, used{};
 };
 struct Recording {
+    struct Bank {VkDescriptorPool pool{};u32 remaining{};};
+    std::unordered_map<VkDescriptorSetLayout,Bank> setPools;
     std::vector<std::shared_ptr<void>> pins;
     std::vector<Page> pages;
     std::vector<VkDescriptorPool> descriptors;

@@ -23,7 +23,11 @@ namespace fs = std::filesystem;
     X(UnmapMemory) X(FreeMemory) X(DestroyBuffer) X(DestroyDevice) X(BeginCommandBuffer) X(FreeCommandBuffers) X(DestroyCommandPool) X(AllocateCommandBuffers) \
     X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdDrawIndexed) X(QueuePresentKHR) \
     X(CreateGraphicsPipelines) X(DestroyPipeline) X(CmdBindPipeline) X(BindBufferMemory2) \
-    X(ResetCommandPool) X(DestroyDescriptorPool) X(CmdBindVertexBuffers2) X(CmdBindIndexBuffer2) X(MapMemory2) X(UnmapMemory2)
+    X(ResetCommandPool) X(DestroyDescriptorPool) X(CmdBindVertexBuffers2) X(CmdBindIndexBuffer2) X(MapMemory2) X(UnmapMemory2) \
+    X(CreateShaderModule) X(DestroyShaderModule) X(CreatePipelineLayout) X(DestroyPipelineLayout) \
+    X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(ResetDescriptorPool) \
+    X(AllocateDescriptorSets) X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) \
+    X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) X(DestroyDescriptorUpdateTemplate)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
     PFN_vkGetDeviceProcAddr device;
@@ -36,7 +40,9 @@ struct Region { VkDeviceMemory memory; VkDeviceSize offset, size; };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "recording.inl"
+#include "descriptor_types.inl"
 struct State {
+    std::array<UseSet,8> sets;
     VkPipeline pipeline{};
     Bound ib{};
     VkIndexType type{};
@@ -47,6 +53,9 @@ struct State {
     bool dynamicBindings{};
 };
 struct Layout {
+    ef::Interface vs,ps;
+    std::shared_ptr<PipelineLayout> layout;
+    VkPipeline wide{};
     std::array<u32, 16> stride{};
     bool fixed = true;
 };
@@ -72,6 +81,8 @@ struct Runtime {
     u32 windowW=1,windowH=1;
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, Layout> pipelines;
+    DescriptorState desc;
+    std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
     std::atomic_uint64_t unmapped{};
     fs::path base;
@@ -89,6 +100,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     if (it==rt->recordings.end()) return;
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
+    it->second.setPools.clear();
     it->second.pins.clear();
     for (auto &p:it->second.pages) {
         if (free) {
@@ -263,7 +275,10 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->mapped.clear();
         rt->commands.clear();
         rt->pools.clear();
+        for(auto &[_,p]:rt->pipelines) if (p.wide) api.DestroyPipeline(d,p.wide,nullptr);
         rt->pipelines.clear();
+        rt->layouts.clear();
+        rt->desc={};
         rt->device = nullptr;
     }
     api.DestroyDevice(d, a);
@@ -344,6 +359,7 @@ void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCal
     api.FreeMemory(d, m, a);
 }
 
+#include "descriptors.inl"
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
@@ -353,6 +369,15 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (!out[i] || !info[i].pVertexInputState) continue;
         auto &input = *info[i].pVertexInputState;
         Layout layout{};
+        auto li=rt->layouts.find(info[i].layout);
+        if (li!=rt->layouts.end()) layout.layout=li->second;
+        for (u32 stage=0;stage<info[i].stageCount;++stage) {
+            auto &desc=info[i].pStages[stage];
+            auto it=rt->desc.shaders.find(desc.module);
+            if (it==rt->desc.shaders.end()) continue;
+            if (desc.stage==VK_SHADER_STAGE_VERTEX_BIT) layout.vs=it->second;
+            if (desc.stage==VK_SHADER_STAGE_FRAGMENT_BIT) layout.ps=it->second;
+        }
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
@@ -364,14 +389,38 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             if (b.binding >= layout.stride.size() || b.inputRate != VK_VERTEX_INPUT_RATE_VERTEX || !b.stride) layout.fixed = false;
             else layout.stride[b.binding] = b.stride;
         }
-        rt->pipelines[out[i]] = layout;
+        // Build the wider bone-index variant while the game still owns the
+        // shader modules, render pass and the full pipeline create chain.
+        if (layout.fixed && layout.stride[2] && input.vertexAttributeDescriptionCount) {
+            auto attrs=std::vector(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
+            bool change=false;
+            for(auto &attr:attrs) if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) {
+                attr.format=VK_FORMAT_R16G16B16A16_UINT;
+                change=true;
+            }
+            if (change && !info[i].pNext && !(info[i].flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) {
+                auto bindings=std::vector(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
+                for (auto &b:bindings) if (b.binding==2) b.stride=16;
+                auto vertex=input;
+                vertex.pVertexBindingDescriptions=bindings.data();
+                vertex.pVertexAttributeDescriptions=attrs.data();
+                auto variant=info[i];
+                variant.pVertexInputState=&vertex;
+                api.CreateGraphicsPipelines(d,cache,1,&variant,nullptr,&layout.wide);
+            }
+        }
+        rt->pipelines[out[i]] = std::move(layout);
     }
     return r;
 }
 void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) {
     if (track_meshes.load() && d == active.load()) {
         std::unique_lock lock(rt->guard);
-        rt->pipelines.erase(p);
+        auto it=rt->pipelines.find(p);
+        if (it!=rt->pipelines.end()) {
+            if (it->second.wide) api.DestroyPipeline(d,it->second.wide,nullptr);
+            rt->pipelines.erase(it);
+        }
     }
     api.DestroyPipeline(d, p, a);
 }
@@ -544,6 +593,21 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(DestroyCommandPool)
     ENTRY(ResetCommandPool)
     ENTRY(CreateGraphicsPipelines)
+    ENTRY(CreateShaderModule)
+    ENTRY(DestroyShaderModule)
+    ENTRY(CreatePipelineLayout)
+    ENTRY(DestroyPipelineLayout)
+    ENTRY(CreateDescriptorSetLayout)
+    ENTRY(DestroyDescriptorSetLayout)
+    ENTRY(AllocateDescriptorSets)
+    ENTRY(FreeDescriptorSets)
+    ENTRY(UpdateDescriptorSets)
+    ENTRY(CmdBindDescriptorSets)
+    ENTRY(ResetDescriptorPool)
+    ENTRY(DestroyDescriptorPool)
+    ENTRY(CreateDescriptorUpdateTemplate)
+    ENTRY(UpdateDescriptorSetWithTemplate)
+    ENTRY(DestroyDescriptorUpdateTemplate)
     ENTRY(DestroyPipeline)
     ENTRY(CmdBindPipeline)
     ENTRY(CmdBindIndexBuffer)

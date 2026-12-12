@@ -21,11 +21,12 @@ VkShaderModule shader(VkDevice device, const char *file) {
     info.codeSize = words.size()*4;
     info.pCode = words.data();
     VkShaderModule m{};
-    return vkCreateShaderModule(device, &info, nullptr, &m) == VK_SUCCESS ? m : nullptr;
+    auto create = reinterpret_cast<PFN_vkCreateShaderModule>(vkGetDeviceProcAddr(device,"vkCreateShaderModule"));
+    return create(device, &info, nullptr, &m) == VK_SUCCESS ? m : nullptr;
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 0};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 0};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -42,7 +43,11 @@ int main() {
         << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4\nrun=CommandListTriangle\nendif\n"
         << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
         << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
-        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n";
+        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n"
+        << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
+        << "\nmatch_index_count=3\nif vs->cb_size(0)==1 && vs-cb0->Size==16\n"
+        << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
+        << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n";
     std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
         Texture1D<float4> IniParams : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);
@@ -91,6 +96,9 @@ int main() {
     API(CreateBuffer); API(BindBufferMemory); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
+    API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
+    API(CreatePipelineLayout); API(DestroyPipelineLayout); API(DestroyPipeline); API(DestroyShaderModule);
+    API(DestroyDescriptorPool); API(DestroyDescriptorSetLayout);
     VkQueue queue;
     vkGetDeviceQueue(d,family,0,&queue);
     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -102,8 +110,8 @@ int main() {
     VkCommandBuffer cmd;
     VK(AllocateCommandBuffers(d,&ca,&cmd));
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-    bi.size=sizeof(indices)+sizeof(vertices);
+    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bi.size=528;
     VkBuffer b;
     VK(CreateBuffer(d,&bi,nullptr,&b));
     VkMemoryRequirements requirements;
@@ -123,6 +131,25 @@ int main() {
     VK(MapMemory(d,memory,0,bi.size,0,&dst));
     memcpy(dst,indices,sizeof(indices));
     memcpy(static_cast<char*>(dst)+sizeof(indices),vertices,sizeof(vertices));
+    *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
+    VkDescriptorSetLayoutBinding ub{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dl.bindingCount=1; dl.pBindings=&ub;
+    VkDescriptorSetLayout sl;
+    VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
+    VkDescriptorPoolSize poolSize{ub.descriptorType,1};
+    VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dp.maxSets=1; dp.poolSizeCount=1; dp.pPoolSizes=&poolSize;
+    VkDescriptorPool descriptors;
+    VK(vkCreateDescriptorPool(d,&dp,nullptr,&descriptors));
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool=descriptors;alloc.descriptorSetCount=1;alloc.pSetLayouts=&sl;
+    VkDescriptorSet set;
+    VK(AllocateDescriptorSets(d,&alloc,&set));
+    VkDescriptorBufferInfo cbInfo{b,0,16};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet=set;write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub.descriptorType;write.pBufferInfo=&cbInfo;
+    UpdateDescriptorSets(d,1,&write,0,nullptr);
 
     VkSubpassDescription subpass{};
     VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
@@ -135,7 +162,8 @@ int main() {
     VK(vkCreateFramebuffer(d,&fi,nullptr,&fb));
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkPipelineLayout layout;
-    VK(vkCreatePipelineLayout(d,&li,nullptr,&layout));
+    li.setLayoutCount=1;li.pSetLayouts=&sl;
+    VK(CreatePipelineLayout(d,&li,nullptr,&layout));
     VkPipelineShaderStageCreateInfo stages[]={
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,shader(d,"triangle.vert.spv"),"main"},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,shader(d,"triangle.frag.spv"),"main"}
@@ -164,20 +192,22 @@ int main() {
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=5;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=7;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,5);
+    vkCmdResetQueryPool(cmd,qp,0,7);
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass; rbi.framebuffer=fb; rbi.renderArea=scissor;
     vkCmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    u32 dynamic=512;
+    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,1,&dynamic);
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<5;++i) {
+    for (u32 i=0;i<7;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -188,17 +218,19 @@ int main() {
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    u32 samples[5]{};
-    VK(vkGetQueryPoolResults(d,qp,0,5,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, scripted compute:";
+    u32 samples[7]{};
+    VK(vkGetQueryPoolResults(d,qp,0,7,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
-    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]);
+    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
-    vkDestroyPipeline(d,pipeline,nullptr);
-    vkDestroyPipelineLayout(d,layout,nullptr);
-    for(auto &s:stages) vkDestroyShaderModule(d,s.module,nullptr);
+    DestroyPipeline(d,pipeline,nullptr);
+    DestroyPipelineLayout(d,layout,nullptr);
+    DestroyDescriptorPool(d,descriptors,nullptr);
+    DestroyDescriptorSetLayout(d,sl,nullptr);
+    for(auto &s:stages) DestroyShaderModule(d,s.module,nullptr);
     vkDestroyFramebuffer(d,fb,nullptr);
     vkDestroyRenderPass(d,pass,nullptr);
     UnmapMemory(d,memory);
