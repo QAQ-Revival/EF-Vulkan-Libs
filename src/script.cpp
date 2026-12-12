@@ -1861,7 +1861,12 @@ bool Scripts::persist(const fs::path &path) {
     f.close();
     if (!f) return false;
     std::error_code ec;
-    fs::rename(tmp,path,ec);
+    // A just-closed file can remain briefly locked on Windows. Retry
+    // only this rename, without sleeping or rewriting the settings.
+    for (unsigned attempt=0;attempt<5;++attempt) {
+        fs::rename(tmp,path,ec);
+        if (ec!=std::errc::permission_denied && ec!=std::errc::device_or_resource_busy) break;
+    }
     if (ec) return false;
     impl->saved=std::move(updated);
     impl->changedValues.clear();
