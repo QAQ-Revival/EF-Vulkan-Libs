@@ -1,0 +1,155 @@
+#include "script.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+
+namespace ef {
+bool Data::load() {
+    if (!bytes.empty()) return true;
+    if (file.empty() || image) return false;
+    std::ifstream f(file, std::ios::binary | std::ios::ate);
+    auto length = f.tellg();
+    if (length <= 0 || length > 256ll*1024*1024) return false;
+    bytes.resize(size_t(length));
+    f.seekg(0);
+    if (!f.read(reinterpret_cast<char *>(bytes.data()), length)) { bytes.clear(); return false; }
+    return true;
+}
+size_t View::size() const {
+    if (length) return length;
+    if (!data || !data->load() || offset > data->bytes.size()) return 0;
+    return data->bytes.size()-offset;
+}
+std::span<const unsigned char> View::read() const {
+    if (!data || !data->load() || offset > data->bytes.size() || size() > data->bytes.size()-offset) return {};
+    return {data->bytes.data()+offset,size()};
+}
+View View::copy() const {
+    auto src = read();
+    if (src.empty()) return {};
+    View result{std::make_shared<Data>()};
+    result.data->bytes.assign(src.begin(),src.end());
+    result.data->format = data->format;
+    result.data->stride = data->stride;
+    return result;
+}
+
+namespace {
+struct Invalid {};
+struct Buffer {
+    const View &v;
+    std::span<const unsigned char> bytes;
+    bool write;
+    explicit Buffer(const View &view, bool rw = false): v(view), bytes(v.read()), write(rw) {}
+    template<class T> T at(size_t i) const {
+        if (i >= bytes.size()/sizeof(T)) throw Invalid{};
+        T value;
+        memcpy(&value,bytes.data()+i*sizeof(T),sizeof(T));
+        return value;
+    }
+    template<class T> void put(size_t i, T value) {
+        if (!write || i >= bytes.size()/sizeof(T)) throw Invalid{};
+        memcpy(v.data->bytes.data()+v.offset+i*sizeof(T),&value,sizeof(T));
+    }
+    u32 index(size_t i) const {
+        if (v.data && (v.data->format == "r16_uint" || v.data->stride == 2)) return at<uint16_t>(i);
+        return at<u32>(i);
+    }
+    float delta(size_t i) const {
+        if (v.data && v.data->format == "r16_float") {
+            const u32 h = at<uint16_t>(i);
+            const auto e = (h >> 10) & 31, m = h & 1023;
+            if (e == 31) throw Invalid{};
+            return (h & 32768 ? -1.f : 1.f) * std::ldexp(float(e ? 1024+m : m), e ? int(e)-25 : -24);
+        }
+        return at<float>(i);
+    }
+};
+
+u32 positive(float x) {
+    if (!(x >= 0 && x < 4294967296.0f)) throw Invalid{};
+    return static_cast<u32>(x);
+}
+}
+
+// Execute the small EFMI reference kernels directly on the mapped source
+// data. The same byte layouts are used when publishing Vulkan buffers.
+bool core_dispatch(const std::filesystem::path &source, Compute &c) {
+    auto name = source.filename().wstring();
+    std::transform(name.begin(),name.end(),name.begin(),::towlower);
+    const auto &p = c.params;
+    auto x = [&](size_t i){ return positive(p[i]); };
+    try {
+        if (!c.groups[0] || !c.groups[1] || !c.groups[2]) return true;
+        if (name == L"mergedskeleton_bonedatainitializer.hlsl") {
+            Buffer out(c.uav[0],true);
+            const auto n = std::min<size_t>(size_t(c.groups[0])*64, out.bytes.size()/48);
+            for (size_t i=0;i<n*12;++i) out.put<float>(i, (i%12)%5 == 0 ? 1.f : 0.f);
+        } else if (name == L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl" ||
+                   name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
+            const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
+            Buffer config(c.cb[0]), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
+            const size_t configIndex = size_t(x(4))*4;
+            for (size_t side=0;side<2;++side) {
+                auto from = rolling ? config.at<u32>(configIndex+side) : positive(config.at<float>(configIndex+side+1));
+                if ((rolling && from < 1536) || (!rolling && side && from == positive(config.at<float>(configIndex+1)))) continue;
+                auto n = std::min<size_t>(x(1),size_t(c.groups[0])*64);
+                for (size_t i=0;i<n;++i) {
+                    auto bone = x(2) ? size_t(remap.index(i)) : i;
+                    size_t input = (from + (rolling ? 3ull : 4ull) + bone*3)*4;
+                    size_t output = (size_t(x(5)) + side*x(6) + (x(0)+i)*3)*4;
+                    for (size_t j=0;j<12;++j) dst.put<float>(output+j,src.at<float>(input+j)*p[3]);
+                }
+            }
+        } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
+                   name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
+            const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
+            Buffer config(c.cb[0]), dst(c.uav[0],true);
+            for (size_t i=0;i<(rolling?64:16);++i)
+                dst.put<u32>(i,config.at<u32>(size_t(x(1))*4+i));
+            if (rolling) for (size_t i=0;i<2;++i) {
+                u32 value = config.at<u32>(size_t(x(1))*4+20+i);
+                if (value >= 1536) value = x(0)+(i?x(3):0);
+                dst.put<u32>(size_t(x(2))*4+20+i,value);
+            }
+        } else if (name == L"skapekeysetter.hlsl" || name == L"shapekeysetter.hlsl") {
+            Buffer values(c.uav[3],true);
+            values.put<float>(size_t(x(0))+x(0)/127,p[1]);
+        } else if (name == L"shapekeyloader.hlsl") {
+            Buffer config(c.inputs[0]), ids(c.inputs[1]), offsets(c.inputs[2]), values(c.uav[3]), dst(c.uav[0],true);
+            size_t batch=x(0), base=(2+batch*33)*4, start=config.at<u32>(base);
+            size_t idStride=ids.v.data ? std::max(1u,ids.v.data->stride/4) : 1;
+            size_t deltaStride=offsets.v.data ? std::max(1u,offsets.v.data->stride/4) : 1;
+            for (size_t i=0;i<127;++i) {
+                auto value=values.at<float>(batch*128+i);
+                if (!value) continue;
+                const auto begin=config.at<u32>(base+4+i);
+                auto end=std::min<size_t>(config.at<u32>(base+5+i),size_t(c.groups[0])*32);
+                for (size_t j=begin;j<end;++j) {
+                    size_t index=ids.index((start+j)*idStride);
+                    for (size_t k=0;k<3;++k) {
+                        float delta=offsets.delta(((start+j)*3+k)*deltaStride)*value*config.at<float>(k);
+                        if (!(delta >= -2147483648.f && delta < 2147483648.f)) throw Invalid{};
+                        auto quantized = int32_t(std::nearbyint(delta));
+                        dst.put<u32>(index*3+k,dst.at<u32>(index*3+k)+static_cast<u32>(quantized));
+                    }
+                }
+            }
+        } else if (name == L"shapekeydequantizer.hlsl" || name == L"shapekeyedpositioncopier.hlsl") {
+            bool convert = name == L"shapekeydequantizer.hlsl";
+            Buffer positions(c.inputs[convert?1:0]), cfg(c.inputs[0]), deltas(c.uav[0]), dst(c.uav[convert?2:0],true);
+            size_t n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
+            if (x(2)<3 || x(3)<3 || n>dst.bytes.size()/12) throw Invalid{};
+            for (size_t i=x(0);i<size_t(x(0))+n;++i) for (size_t k=0;k<3;++k) {
+                float v=positions.at<float>(i*x(2)+k);
+                if (convert) v+=float(deltas.at<int32_t>(i*3+k))*cfg.at<float>(4+k);
+                dst.put<float>(i*x(3)+k,v);
+            }
+        } else return false;
+        for (auto &u:c.uav) if (u.data) ++u.data->revision;
+        return true;
+    } catch (Invalid) { return false; }
+}
+}

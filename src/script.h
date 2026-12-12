@@ -1,0 +1,95 @@
+#pragma once
+#include "rules.h"
+#include <array>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace ef {
+using Bytes = std::vector<unsigned char>;
+
+// Views of game data live only for the current draw. A reference retained
+// by a script owns its bytes, including snapshots used by a later draw.
+struct Data {
+    std::filesystem::path file;
+    Bytes bytes;
+    std::string format;
+    u32 stride{}, width{}, height{};
+    uint64_t revision{};
+    bool image{};
+    bool load();
+};
+struct View {
+    std::shared_ptr<Data> data;
+    size_t offset{}, length{};
+    int original = -1;
+    float filter{};
+    explicit operator bool() const { return data || original >= 0; }
+    size_t size() const;
+    std::span<const unsigned char> read() const;
+    View copy() const;
+    bool operator==(const View &) const = default;
+};
+struct Slots {
+    View ib;
+    std::array<View, 16> vb{}, vsCB{}, psCB{};
+    std::array<View, 128> vs{}, ps{};
+    bool wideBlend{};
+};
+struct Compute {
+    std::array<View, 16> cb{}, uav{};
+    std::array<View, 128> inputs{};
+    std::array<float, 256*4> params{};
+    std::array<u32,3> groups{};
+};
+using Dispatch = std::function<bool(const std::filesystem::path &, Compute &)>;
+struct Input {
+    u32 hash{}, count{}, first{}, instances = 1, start{}, number{};
+    int base{};
+    u32 width = 1, height = 1;
+    std::array<u32, 16> vsSize{}, psSize{};
+    std::array<u32, 128> imageHashes{};
+    std::function<View(std::string_view)> resolve;
+};
+struct Packet {
+    Slots slots;
+    Draw draw;
+    u32 instances{}, start{};
+};
+struct Output {
+    std::vector<Packet> draws;
+    bool matched{}, skip{}, failed{};
+    std::string reason;
+};
+struct Statistics {
+    size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
+    uint64_t instructions{}, dispatches{}, matches{}, errors{};
+};
+struct Frame {
+    float time{}, cursorX{}, cursorY{};
+    u32 width{}, height{};
+    std::function<bool(std::string_view)> pressed;
+};
+class Scripts {
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+public:
+    Scripts();
+    ~Scripts();
+    Scripts(Scripts &&) noexcept;
+    Scripts &operator=(Scripts &&) noexcept;
+    void load(const std::filesystem::path &mods);
+    void set_dispatch(Dispatch run);
+    void present(const Frame &frame = {});
+    void persist(const std::filesystem::path &path);
+    bool interested(u32 hash, u32 count, u32 first) const;
+    bool wants_count(u32 count) const;
+    Output execute(const Input &draw);
+    const Statistics &stats() const;
+    std::string diagnostics(size_t limit = 6) const;
+    float value(std::string name) const;
+};
+bool core_dispatch(const std::filesystem::path &source, Compute &cs);
+}

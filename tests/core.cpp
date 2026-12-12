@@ -1,0 +1,76 @@
+#include "script.h"
+#include <cstring>
+#include <iostream>
+#define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
+
+static ef::View allocate(size_t bytes) {
+    ef::View v{std::make_shared<ef::Data>()};
+    v.data->bytes.resize(bytes);
+    return v;
+}
+template<class T> T &word(ef::View &v, size_t i) {
+    return reinterpret_cast<T *>(v.data->bytes.data())[i];
+}
+int main() {
+    ef::Compute cs;
+    cs.groups = {8,1,1};
+    cs.uav[0] = allocate(1600*16);
+    CHECK(ef::core_dispatch("MergedSkeleton_BoneDataInitializer.hlsl",cs));
+    CHECK(word<float>(cs.uav[0],511*12+10)==1 && word<float>(cs.uav[0],511*12+11)==0);
+    cs.cb[0] = allocate(256);
+    cs.inputs[0] = allocate(1600*16);
+    cs.inputs[1] = allocate(2);
+    cs.inputs[1].data->stride=2;
+    word<uint16_t>(cs.inputs[1],0)=1;
+    word<unsigned>(cs.cb[0],20)=1536;
+    word<unsigned>(cs.cb[0],21)=1548;
+    word<float>(cs.inputs[0],1542*4)=5;
+    word<float>(cs.inputs[0],1554*4)=7;
+    cs.params={1,1,1,2,5,1536,12};
+    CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl",cs));
+    CHECK(word<float>(cs.uav[0],1539*4)==10 && word<float>(cs.uav[0],1551*4)==14);
+    cs.uav[0]=allocate(256);
+    cs.params={1650,0,0,12};
+    word<unsigned>(cs.cb[0],21)=255;
+    CHECK(ef::core_dispatch("MergedSkeleton_InstanceConfigOverrider_RollingBuffer.hlsl",cs));
+    CHECK(word<unsigned>(cs.uav[0],20)==1650 && word<unsigned>(cs.uav[0],21)==255);
+    cs.uav[0]=allocate(128*16);
+    cs.cb[0]=allocate(128*16);
+    cs.params={0,1,0,1,0,4,12};
+    word<float>(cs.cb[0],1)=8;
+    word<float>(cs.cb[0],2)=16;
+    word<float>(cs.cb[0],12*4)=30;
+    CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_ConstantBuffer.hlsl",cs));
+    cs.params={1,0,0,12};
+    CHECK(ef::core_dispatch("MergedSkeleton_InstanceConfigOverrider_ConstantBuffer.hlsl",cs));
+    CHECK(word<float>(cs.uav[0],1)==8 && word<float>(cs.uav[0],16)==30);
+    cs.groups={1,1,1};
+    cs.params={0,.5f};
+    cs.uav[3]=allocate(128*4);
+    CHECK(ef::core_dispatch("SkapeKeySetter.hlsl",cs));
+    cs.inputs[0]=allocate(35*16);
+    cs.inputs[1]=allocate(4);
+    cs.inputs[2]=allocate(6);
+    cs.inputs[2].data->format="r16_float";
+    word<uint16_t>(cs.inputs[2],0)=0x4000;
+    word<uint16_t>(cs.inputs[2],1)=0xbc00;
+    for(int j=0;j<3;++j){
+        word<float>(cs.inputs[0],j)=100;
+        word<float>(cs.inputs[0],4+j)=.01f;
+    }
+    for(int j=13;j<140;++j) word<unsigned>(cs.inputs[0],j)=1;
+    cs.uav[0]=allocate(12);
+    CHECK(ef::core_dispatch("ShapeKeyLoader.hlsl",cs));
+    cs.inputs[1]=allocate(12);
+    word<float>(cs.inputs[1],1)=1;
+    cs.uav[2]=allocate(16);
+    cs.params={0,1,3,4};
+    CHECK(ef::core_dispatch("ShapeKeyDequantizer.hlsl",cs));
+    CHECK(word<float>(cs.uav[2],0)==1 && word<float>(cs.uav[2],1)==.5f);
+    cs.inputs[0]=cs.uav[2];
+    cs.params={0,1,4,3};
+    CHECK(ef::core_dispatch("ShapeKeyedPositionCopier.hlsl",cs));
+    CHECK(word<float>(cs.uav[0],1)==.5f);
+    cs.uav[0]=allocate(4);
+    CHECK(!ef::core_dispatch("ShapeKeyedPositionCopier.hlsl",cs));
+}
