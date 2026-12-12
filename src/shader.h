@@ -28,6 +28,11 @@ struct ComputeQueue {
     std::vector<u32> families;
     bool reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &create, PFN_vkGetPhysicalDeviceQueueFamilyProperties properties);
 };
+// CPU wall time, including the wait for the private queue. Image staging
+// uses that same queue but can also happen outside a compute dispatch.
+struct ComputeStats {
+    uint64_t small{},dispatches{},images{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
+};
 class Kernels {
     struct Impl;
     std::unique_ptr<Impl> context;
@@ -38,6 +43,7 @@ public:
         PFN_vkGetDeviceProcAddr get, std::ostream &log);
     void stop();
     void reload();
+    ComputeStats take_stats();
     bool execute(const std::filesystem::path &file, Compute &cs);
     std::shared_ptr<Texture> image(const View &source);
 };

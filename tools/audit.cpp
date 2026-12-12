@@ -102,6 +102,14 @@ int wmain(int argc, wchar_t **argv) {
         }
     }
     auto &s=vm.stats();
+#ifdef EF_GPU_TEST
+    if (probe.d) {
+        const auto t=probe.kernels.take_stats();
+        std::cout<<"Compute totals: "<<t.dispatches<<" GPU, "<<t.images<<" images, "<<t.small<<" small kernels, "
+                 <<t.submitNs/1e6<<" ms submit, "<<t.waitNs/1e6<<" ms fence, "<<t.imageWaitNs/1e6
+                 <<" ms image fence, "<<t.readbackNs/1e6<<" ms readback ("<<t.readbackBytes<<" bytes)\n";
+    }
+#endif
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "
               << s.dispatches<<" dispatches, "<< s.errors << " execution failures\n" << vm.diagnostics(32);

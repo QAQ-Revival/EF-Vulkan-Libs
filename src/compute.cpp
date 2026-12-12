@@ -2,11 +2,13 @@
 #include "images.h"
 #include "small_kernels.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <set>
+#include <utility>
 
 namespace ef {
 // Ask the game device for one unused queue so render passes never have to
@@ -98,6 +100,11 @@ struct Kernels::Impl {
     std::set<std::pair<std::filesystem::path,u32>> reported;
     VkSampler sampler{};
     bool lost{};
+    ComputeStats stats;
+    using Clock=std::chrono::steady_clock;
+    static uint64_t elapsed(Clock::time_point start) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+    }
 
     void clear_views() {
         for (auto view:views) if (view) DestroyBufferView(d,view,nullptr);
@@ -212,7 +219,7 @@ struct Kernels::Impl {
             *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
             return false;
         }
-        if (k.small!=SmallKernel::None && run_small(k.small,cs)) return true;
+        if (k.small!=SmallKernel::None && run_small(k.small,cs)) {++stats.small;return true;}
         if (!k.pipeline) return false;
         const auto &bindings=k.slots.bindings;
         std::vector<VkDescriptorImageInfo> images(bindings.size());
@@ -284,12 +291,17 @@ struct Kernels::Impl {
         barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
-        if (!finish()) return false;
+        if (!finish(stats.waitNs)) return false;
+        ++stats.dispatches;
+        if (outputs.empty()) return true;
+        const auto readback=Clock::now();
         for (auto &o:outputs) {
             auto dst=o.target.write();
             if (dst.size()!=o.size) return false;
             memcpy(dst.data(),mapped+o.offset,o.size);
+            stats.readbackBytes+=o.size;
         }
+        stats.readbackNs+=elapsed(readback);
         return true;
     }
 };
@@ -297,6 +309,9 @@ Kernels::Kernels()=default;
 Kernels::~Kernels()=default;
 void Kernels::stop() {context.reset();}
 void Kernels::reload() {if(context) context->clear_cache();}
+ComputeStats Kernels::take_stats() {
+    return context ? std::exchange(context->stats,ComputeStats{}) : ComputeStats{};
+}
 void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memory,const ComputeQueue &queue,
         PFN_vkGetDeviceProcAddr get,std::ostream &log) {
     stop();

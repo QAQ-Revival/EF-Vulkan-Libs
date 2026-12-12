@@ -264,11 +264,17 @@ void log_frame() {
         << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
         << " unmapped=" << rt->unmapped.exchange(0) << std::endl;
     rt->log<<rt->scripts.diagnostics(5);
+    const auto compute=rt->kernels.take_stats();
+    const auto perFrame=1.0/std::max(1u,frames);
+    rt->log<<"compute CPU ms/frame submit="<<compute.submitNs*perFrame/1e6
+           <<" fence="<<compute.waitNs*perFrame/1e6<<" imageFence="<<compute.imageWaitNs*perFrame/1e6
+           <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
+           <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small<<std::endl;
     std::vector<std::pair<uint64_t,std::string>> costs;
     for (auto &[name,c]:rt->costs) costs.emplace_back(c.ns,name);
     std::sort(costs.rbegin(),costs.rend());
     rt->log<<"snapshot hits="<<std::exchange(rt->cacheHits,0ull)<<" patched="<<rt->patched
-           <<" patch failures="<<rt->patchFailed<<"; GPU dispatch time per frame:";
+           <<" patch failures="<<rt->patchFailed<<"; shader CPU ms/frame and interval calls:";
     for (size_t i=0;i<std::min<size_t>(costs.size(),6);++i) {
         auto &[ns,name]=costs[i];
         rt->log<<" "<<name<<" "<<double(ns)/1e6/std::max(1u,frames)<<"ms/"<<rt->costs[name].calls;
@@ -887,6 +893,6 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
         rt->log << "Vulkan loader unavailable" << std::endl;
         return false;
     }
-    rt->log << "EF-Vulkan-Libs ready" << std::endl;
+    rt->log << "EF-Vulkan-Libs ready " << EF_BUILD << std::endl;
     return true;
 }

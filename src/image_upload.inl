@@ -27,14 +27,18 @@
         info.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         return BeginCommandBuffer(cmd,&info)==VK_SUCCESS;
     }
-    bool finish() {
+    bool finish(uint64_t &waitNs) {
         if (EndCommandBuffer(cmd)!=VK_SUCCESS || ResetFences(d,1,&fence)!=VK_SUCCESS) return false;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
-        if (QueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS || WaitForFences(d,1,&fence,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) {
-            lost=true;return false;
-        }
-        return true;
+        const auto start=Clock::now();
+        if (QueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS) {lost=true;return false;}
+        stats.submitNs+=elapsed(start);
+        const auto waiting=Clock::now();
+        const auto result=WaitForFences(d,1,&fence,VK_TRUE,UINT64_MAX);
+        waitNs+=elapsed(waiting);
+        if (result!=VK_SUCCESS) lost=true;
+        return !lost;
     }
 
     static bool texture_type(VkDescriptorType type) {
@@ -118,7 +122,8 @@
         barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
-        if (!finish()) return {};
+        if (!finish(stats.imageWaitNs)) return {};
+        ++stats.images;
         data->texture=t;
         return t;
     }
