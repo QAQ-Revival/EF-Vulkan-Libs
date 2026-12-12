@@ -254,5 +254,6 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&slot.ready;
     if (api.QueueSubmit(queue,1,&submit,slot.complete)!=VK_SUCCESS) return {};
     slot.submitted=true;
+    if (rt->traceMenu) rt->log<<"Menu present frame="<<rt->frame<<" submitted"<<std::endl;
     return slot.ready;
 }

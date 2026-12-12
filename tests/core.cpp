@@ -14,6 +14,13 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
+    ef::MenuKey shortcut;
+    shortcut.sample(true);shortcut.sample(false);
+    CHECK(shortcut.consume() && !shortcut.consume());
+    shortcut.sample(true);
+    CHECK(shortcut.consume() && shortcut.consume() && !shortcut.pending);
+    shortcut.sample(false);
+    CHECK(!shortcut.consume());
     ef::FrameClock clock;
     clock.submission(1,1200,10);
     CHECK(clock.present(11));

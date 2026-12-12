@@ -3,6 +3,19 @@
 #include <utility>
 
 namespace ef {
+// A short press can fall entirely between two game frames. Only game
+// frames consume the pending edge, even when DLSS presents extra images.
+struct MenuKey {
+    bool held{},pending{};
+    void sample(bool down) {
+        if (down && !held) pending=true;
+        held=down;
+    }
+    bool consume() {
+        return std::exchange(pending,false) || held;
+    }
+};
+
 // A generated image can arrive while recording the next game frame. A
 // recording is not a frame boundary. Prefer Reflex present IDs, then
 // submitted graphics work, falling back to ordinary presentation if neither

@@ -137,7 +137,7 @@ post vs-cb2=null
     key.pressed=[](auto n){return n=="alt 1";};
     vm.present(key);
     vm.present(key);
-    CHECK(vm.execute(in).draws.size()==1);
+    CHECK(vm.execute(in).draws.size()==1 && vm.stats().keyActivations==1);
     in.hash=0x01020304;
     auto f=vm.execute(in);
     CHECK(f.failed && !f.skip && f.draws.empty());

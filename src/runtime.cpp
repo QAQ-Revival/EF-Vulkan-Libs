@@ -145,6 +145,9 @@ struct Runtime {
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
     ef::FrameClock clock;
+    ef::MenuKey slash;
+    uint64_t lastKeySample{};
+    u32 traceMenu{};
     bool reloadKey{}, paintedOnce{};
     std::atomic<PFN_vkSetLatencyMarkerNV> marker{};
 };
@@ -355,6 +358,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (rt->device) return result;
     rt->device = *device;
     rt->clock={}; rt->frame=rt->lastFrame=1;
+    rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     VkDescriptorSetLayoutBinding extras[]={
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
@@ -705,8 +709,10 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
     return memo.hash;
 }
 #include "scriptdraw.inl"
+static void sample_menu_key(uint64_t now);
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     std::unique_lock lock(rt->guard);
+    sample_menu_key(GetTickCount64());
     rt->clock.drew=true;
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;
@@ -762,7 +768,9 @@ template<class Submit> void note_submission(u32 n,const Submit *submits) {
             for (u32 j=0;j<s.commandBufferInfoCount;++j) note(s.pCommandBufferInfos[j].commandBuffer);
         }
     }
-    rt->clock.submission(GetCurrentThreadId(),draws,GetTickCount64());
+    const auto now=GetTickCount64();
+    sample_menu_key(now);
+    rt->clock.submission(GetCurrentThreadId(),draws,now);
 }
 VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
     note_submission(n,submits);
@@ -778,6 +786,7 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
     VkSemaphore done{};
     {
         std::unique_lock lock(rt->guard);
+        if (active.load()) sample_menu_key(GetTickCount64());
         if (active.load() && rt->clock.present(GetTickCount64())) end_frame();
         if (active.load() && info->swapchainCount==1) {
             try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }

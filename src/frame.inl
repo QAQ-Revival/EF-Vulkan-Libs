@@ -35,6 +35,7 @@ static WORD gamepad_mask(std::string_view key) {
 }
 static int virtual_key(std::string_view s) {
     if (s.starts_with("vk_")) s.remove_prefix(3);
+    if (s=="/") return VK_OEM_2;
     if (s.size()==1) {
         if (s[0]>='a' && s[0]<='z') return int(s[0]-'a'+'A');
         if (s[0]>='0' && s[0]<='9') return s[0];
@@ -56,6 +57,14 @@ static int virtual_key(std::string_view s) {
     auto it=special.find(s);
     return it==special.end()?0:it->second;
 }
+static void sample_menu_key(uint64_t now) {
+    if (now-rt->lastKeySample<4) return;
+    rt->lastKeySample=now;
+    DWORD owner=0;
+    if (auto window=GetForegroundWindow()) GetWindowThreadProcessId(window,&owner);
+    if (owner!=GetCurrentProcessId()) {rt->slash={};return;}
+    rt->slash.sample((GetAsyncKeyState(VK_OEM_2)&0x8000)!=0);
+}
 static void present_scripts() {
     auto hwnd=GetForegroundWindow();
     DWORD owner=0;
@@ -76,6 +85,10 @@ static void present_scripts() {
     }
     f.width=rt->windowW; f.height=rt->windowH;
     std::array<signed char,256> sampled{};
+    if (!focused) rt->slash={};
+    else rt->slash.sample((GetAsyncKeyState(VK_OEM_2)&0x8000)!=0);
+    const bool menuEdge=rt->slash.pending;
+    sampled[VK_OEM_2]=rt->slash.consume()?1:-1;
     std::optional<WORD> gamepad;
     auto pressed=[&](int k) {
         if (!focused || k<=0 || k>255) return false;
@@ -115,7 +128,17 @@ static void present_scripts() {
         rt->log<<"F10 reloaded "<<rt->scripts.stats().files<<" scripts"<<std::endl;
     }
     rt->reloadKey=reload;
+    const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
+    if (menuEdge) {
+        rt->log<<"Menu shortcut frame="<<rt->frame<<" accepted="<<rt->scripts.stats().keyActivations-before<<std::endl;
+        rt->traceMenu=3;
+    }
+    if (rt->traceMenu) {
+        --rt->traceMenu;
+        rt->log<<"Menu frame="<<rt->frame<<" items="<<rt->scripts.overlay().size()
+               <<" owner="<<rt->scripts.value("$\\local\\modularmenufocus\\owner")<<std::endl;
+    }
     rt->activity.publish(rt->scripts,f.time);
     if (now-rt->saved>std::chrono::seconds(2)) {
         rt->scripts.persist(rt->base/"ef-vulkan-user.ini");

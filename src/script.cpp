@@ -1236,6 +1236,7 @@ void Scripts::Impl::present_frame(const Frame &f) {
         key.pressed=pressed;
         try {
             if (pressed && key.condition && !eval(key.condition)) continue;
+            if (pressed) ++stats.keyActivations;
             if (!pressed && !key.hold) {
                 if (key.on && !key.toggle) { invoke(key.up);key.on=false; }
                 continue;
