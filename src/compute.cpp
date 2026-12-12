@@ -1,5 +1,6 @@
 #include "shader.h"
 #include "images.h"
+#include "small_kernels.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -51,6 +52,7 @@ namespace {
     X(CreateImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CreateImageView) X(DestroyImage) \
     X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdClearColorImage) X(CmdCopyImage) X(CreateSampler) X(DestroySampler)
 struct Kernel {
+    SmallKernel small=SmallKernel::None;
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
     VkDescriptorSetLayout descriptors{};
@@ -155,6 +157,7 @@ struct Kernels::Impl {
     bool create(Kernel &k,const std::filesystem::path &path) {
         std::string source;
         if (!include_file(path,source,0)) return false;
+        k.small=recognize_kernel(source);
         std::string error;
         auto words=compile_hlsl(source,VK_SHADER_STAGE_COMPUTE_BIT,error);
         if (words.empty()) {
@@ -209,6 +212,7 @@ struct Kernels::Impl {
             *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
             return false;
         }
+        if (k.small!=SmallKernel::None && run_small(k.small,cs)) return true;
         if (!k.pipeline) return false;
         const auto &bindings=k.slots.bindings;
         std::vector<VkDescriptorImageInfo> images(bindings.size());

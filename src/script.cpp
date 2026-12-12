@@ -90,7 +90,7 @@ struct Instruction {
     Id a{},b{},c{};
 };
 struct Address { Id name{}, index{}, offset{}, length{}; };
-struct Transfer { Address to,from; bool copy{}; };
+struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
 struct List {
     std::vector<Instruction> code;
     fs::path shader;
@@ -176,7 +176,7 @@ struct Scripts::Impl {
     std::vector<Transfer> transfers;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;
-    std::vector<Id> constants,present,post;
+    std::vector<Id> constants,afterConstants,present,post;
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;
@@ -494,10 +494,13 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key=="o0" || key=="o1" || key=="od") {
                 bool copy=take(value,"copy ");
+                bool description=take(value,"copy_desc ");
                 if (!take(value,"ref ")) take(value,"reference ");
-                if (take(value,"unless_null ")) take(value,"ref ");
+                bool unlessNull=take(value,"unless_null ");
+                if (unlessNull) take(value,"ref ");
+                if (value.ends_with(" unless_null")) {value.resize(value.size()-12);unlessNull=true;}
                 auto dst=address(key), src=address(value);
-                transfers.push_back({dst,src,copy});
+                transfers.push_back({dst,src,copy,description,unlessNull});
                 code.push_back({Op::Bind,Id(transfers.size()-1)});
             } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
                 key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
@@ -618,13 +621,11 @@ void Scripts::Impl::load_file(const File &f) {
         if (!command_section(s.name)) continue;
         if (s.name=="present" || s.name=="constants") {
             compile(key,s,f.dir);
-            if (s.name=="constants") constants.push_back(key);
-            else {
-                present.push_back(key);
-                if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
-                    auto id=intern("#post"+std::to_string(stats.sections));
-                    compile(id,s,f.dir,true); post.push_back(id);
-                }
+            (s.name=="constants"?constants:present).push_back(key);
+            if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
+                auto id=intern("#post"+std::to_string(stats.sections));
+                compile(id,s,f.dir,true);
+                (s.name=="constants"?afterConstants:post).push_back(id);
             }
         } else if (s.name.starts_with("textureoverride")) {
             u32 hash=0;
@@ -730,6 +731,10 @@ void Scripts::Impl::load(const fs::path &mods) {
             float num;
             if (std::from_chars(v.data(),v.data()+v.size(),num).ec==std::errc{} && std::isfinite(num)) symbols[it->second].val=num;
         }
+    }
+    for (auto id:afterConstants) {
+        budget=500000;
+        try {run(id);} catch (const Fault &e) {record_fault(e.what);}
     }
     dirty=false;
 }
@@ -947,6 +952,7 @@ float Scripts::Impl::query(const Expr &e) {
     if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
     if (method=="mips") return v.data?float(v.data->mips):0;
     if (method=="offset") return float(v.offset);
+    if ((method=="width" || method=="height") && v.data) v.data->dimensions();
     if (method=="width") return v.data?float(v.data->width):0;
     if (method=="height") return v.data?float(v.data->height):0;
     if (method=="format") {
@@ -1099,6 +1105,26 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             const auto &transfer=transfers[i.a];
             const auto &to=transfer.to;
             auto value=source(transfer.from);
+            if (!value && transfer.unlessNull) break;
+            if (transfer.description && value.data) {
+                auto d=std::make_shared<Data>();
+                auto &src=*value.data;
+                src.dimensions();
+                d->width=src.width;d->height=src.height;d->image=src.image;
+                d->stride=src.stride;d->sourceStride=src.sourceStride;
+                d->format=src.format;d->mips=src.mips;
+                auto decl=declarations.find(target(to.name));
+                if (decl!=declarations.end()) {
+                    if (!decl->second.fmt.empty()) d->format=decl->second.fmt;
+                    if (decl->second.stride) d->stride=positive(eval(decl->second.stride));
+                }
+                if (!d->image) {
+                    auto size=value.size();
+                    if (!size || size>256ull*1024*1024) throw Fault{"copy_desc bounds"};
+                    d->bytes.resize(size);
+                }
+                value=View{std::move(d)};
+            }
             if (!value && transfer.from.name && (symbols[to.name].name=="ib" ||
                 symbols[to.name].name.starts_with("vb")) && symbols[transfer.from.name].name.starts_with("resource") &&
                 !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
@@ -1291,6 +1317,20 @@ Output Scripts::execute(const Input &draw) {
             ++m.stats.matches;
             m.run(t.command);
         }
+        if (result.matched && result.draws.empty() && !result.skip) {
+            // Height and material helpers may replace a binding and rely on
+            // the caller's original draw. Capture it before post restores.
+            const auto changed=[](const auto &slots) {
+                return std::any_of(slots.begin(),slots.end(),[](const View &v) {
+                    return v.data && (v.original<0 || v.offset);
+                });
+            };
+            if (changed(m.slots.vsCB) || changed(m.slots.psCB) || changed(m.slots.vs) || changed(m.slots.ps)
+                || changed(m.slots.vb) || (m.slots.ib.data && m.slots.ib.original<0)) {
+                result.draws.push_back({m.slots,{draw.count,draw.first,draw.base},draw.instances,draw.start});
+                result.skip=true;
+            }
+        }
         for (const auto &t:it->second) if (t.post && t.indexRule && (!t.count || t.count==draw.count) &&
             (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
         for (auto [filter,id]:m.materialAfter) if (draw.pixelFilter==filter) m.run(id);
@@ -1303,6 +1343,7 @@ Output Scripts::execute(const Input &draw) {
     return result;
 }
 const Statistics &Scripts::stats() const { return impl->stats; }
+bool Scripts::defined(string n) const {return impl->names.contains(lower(n));}
 float Scripts::value(string n) const {
     auto pos=impl->names.find(lower(n));
     return pos==impl->names.end()?0:impl->symbols[pos->second].val;

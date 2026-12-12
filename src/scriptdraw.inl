@@ -1,4 +1,5 @@
 struct BatchDraw {
+    int64_t maxVertex=-1;
     Bound ib{};
     VkIndexType type{};
     std::array<Bound,16> vb{};
@@ -74,29 +75,36 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
             largest=std::max(largest,idx);smallest=std::min(smallest,idx);
         }
         if (int64_t(smallest)+draw.draw.base<0) return false;
-        for (size_t j=0;j<16;++j) {
-            if (!layout.perVertex[j]) continue;
-            const auto &v=slots.vb[j];
-            if (!s.vb[j].buffer) return false;
-            if (layout.dynamicStride && (!s.dynamicStride[j] || !api.CmdBindVertexBuffers2)) return false;
-            const auto gameStride=layout.dynamicStride?u32(s.strides[j]):layout.stride[j];
-            if (!v.data || v.original>=0) {
-                if (!gameStride) continue;
-                auto original=rt->buffers.find(s.vb[j].buffer);
-                auto end=(int64_t(largest)+draw.draw.base+1)*gameStride;
-                if (original==rt->buffers.end() || s.vb[j].offset+end>original->second.size) return false;
-                continue;
-            }
-            auto stride=j==2 && draw.pipeline?16:gameStride;
-            if (layout.dynamicStride && v.data->stride>4) stride=v.data->stride;
-            if (!stride || (v.data->stride && v.data->stride!=stride && v.data->stride!=4) ||
-                int64_t(largest)+draw.draw.base>=int64_t(v.size()/stride)) return false;
-            if (layout.dynamicStride) draw.stride[j]=stride;
-            draw.vb[j]=geometry(cmd,v);
-            if (!draw.vb[j].buffer) return false;
-        }
+        draw.maxVertex=int64_t(largest)+draw.draw.base;
     } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
                draw.draw.base!=in.base) return false;
+    for (size_t j=0;j<16;++j) {
+        if (!layout.perVertex[j]) continue;
+        auto v=slots.vb[j];
+        const auto gameStride=layout.dynamicStride?u32(s.strides[j]):layout.stride[j];
+        if (!gameStride && !v.data) continue;
+        if (!s.vb[j].buffer) return false;
+        if (!v.data || v.original>=0) {
+            if (!gameStride || !draw.ib.buffer) continue;
+            auto original=rt->buffers.find(s.vb[j].buffer);
+            auto end=(draw.maxVertex+1)*gameStride;
+            if (original==rt->buffers.end() || s.vb[j].offset+end>original->second.size) return false;
+            continue;
+        }
+        if (layout.dynamicStride && (!s.dynamicStride[j] || !api.CmdBindVertexBuffers2)) return false;
+        auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
+        auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
+        if (layout.dynamicStride && src>4) stride=src;
+        if (src && src!=stride && src!=4) {
+            if (j!=1 && j!=2) return false;
+            v=v.repack(stride);
+            if (!v) return false;
+        }
+        if (!stride || draw.maxVertex>=int64_t(v.size()/stride)) return false;
+        if (layout.dynamicStride) draw.stride[j]=stride;
+        draw.vb[j]=geometry(cmd,v);
+        if (!draw.vb[j].buffer) return false;
+    }
     if (packet.params && (draw.pipeline?layout.wideFx:layout.fx))
         prepare_fx(cmd,layout,packet,draw);
     return prepare_sets(cmd,s,layout,slots,draw);

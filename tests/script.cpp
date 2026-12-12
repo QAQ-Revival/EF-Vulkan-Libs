@@ -1,4 +1,5 @@
 #include "script.h"
+#include "activity.h"
 #include <fstream>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -15,6 +16,9 @@ int main() {
         "global persist $Scale=1.0003\nglobal persist $active=1\n";
     std::ofstream(base/"qaqm/cache/disabled.ini") << "namespace=QAQM\\Persist\\Bridge_Test\n[Constants]\nglobal $active=0\n";
     std::ofstream(base/"d3dx_user.ini") << "[Constants]\n$\\qaqm\\persist\\bridge_test\\scale = 0.75\n";
+    const unsigned token=(GetCurrentProcessId()%0xfffffe)+1;
+    std::ofstream(dir/"activity.ini") << "namespace=QAQM\\Activity\n[Constants]\nglobal $token=0\n"
+        "post $token="<<token<<"\nglobal $m0=0\n[Present]\n$m0=$\\test\\enabled\n";
     std::ofstream(base/"Core/EFMI/main.ini") << R"(namespace=EFMIv1
 [Constants]
 global $ready=1
@@ -79,6 +83,28 @@ match_index_count=3
 if asdf ? 1
 handling=skip
 endif
+[ResourceSource]
+type=RWTexture2D
+width=128
+height=64
+format=R8G8B8A8_UNORM
+[ResourceTarget]
+type=Texture2D
+[ResourceHeight]
+type=Buffer
+stride=16
+array=16
+[TextureOverrideHeight]
+hash=babababa
+match_index_count=3
+if !@ResourceTarget
+ ResourceTarget=copy_desc ResourceSource
+ $builds=$builds+1
+endif
+if ResourceTarget->Width==128 && ResourceTarget->Height==64
+ vs-cb2=copy ResourceHeight
+endif
+post vs-cb2=null
 )";
     ef::Scripts vm;
     vm.load(dir);
@@ -91,6 +117,17 @@ endif
     CHECK(a.matched && !a.skip && !a.failed && a.draws.empty());
     vm.present();
     CHECK(vm.value("$\\test\\object")==0 && vm.value("$\\test\\enabled")==1);
+    ef::Activity channel;
+    channel.configure(vm);
+    channel.publish(vm,1.f);
+    auto mapping=OpenFileMappingW(FILE_MAP_READ,FALSE,(L"Local\\QAQR.Activity.v1."+std::to_wstring(token)).c_str());
+    CHECK(mapping);
+    auto values=static_cast<const DWORD *>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,28));
+    CHECK(values && values[0]==0x31524151 && values[3]==token && values[5]==1);
+    CHECK(std::bit_cast<float>(values[4])==1.f);
+    channel.publish(vm,2.f);
+    CHECK(std::bit_cast<float>(values[4])==2.f && !(values[2]&1));
+    UnmapViewOfFile(values);CloseHandle(mapping);
     auto b=vm.execute(in);
     if (b.failed) std::cerr << b.reason << '\n';
     CHECK(!b.failed && b.skip && b.draws.size()==2);
@@ -106,4 +143,13 @@ endif
     CHECK(f.failed && !f.skip && f.draws.empty());
     in.hash=0xff000000;
     CHECK(vm.execute(in).failed);
+    in.hash=0xbabababa;
+    in.first=18;in.instances=2;in.start=4;
+    for(int i=0;i<2;++i) {
+        auto result=vm.execute(in);
+        CHECK(!result.failed && result.skip && result.draws.size()==1);
+        CHECK(result.draws[0].slots.vsCB[2].size()==256 && result.draws[0].draw.first==18);
+        CHECK(result.draws[0].instances==2 && result.draws[0].start==4);
+    }
+    CHECK(vm.value("$\\test\\builds")==1);
 }

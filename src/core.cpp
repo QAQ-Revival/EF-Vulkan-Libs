@@ -6,6 +6,17 @@
 #include <fstream>
 
 namespace ef {
+void Data::dimensions() {
+    if (!image || file.empty() || (width && height)) return;
+    std::ifstream fileStream(file,std::ios::binary);
+    u32 header[8]{};
+    if (!fileStream.read(reinterpret_cast<char *>(header),sizeof(header))) return;
+    if (header[0]==0x20534444 && header[1]==124) {
+        height=header[3];width=header[4];mips=std::max(1u,header[7]);
+    } else if (header[0]==0x474e5089 && header[1]==0x0a1a0a0d) {
+        width=_byteswap_ulong(header[4]);height=_byteswap_ulong(header[5]);
+    }
+}
 bool Data::load() {
     if (!bytes.empty()) return true;
     if (file.empty() || image) return false;
@@ -30,6 +41,26 @@ std::span<const unsigned char> View::read() const {
     }
     if (!data || !data->load() || offset > data->bytes.size() || size() > data->bytes.size()-offset) return {};
     return {data->bytes.data()+offset,size()};
+}
+View View::repack(u32 stride) const {
+    if (!data || !data->stride || !stride || stride>256 || !size() || size()%data->stride) return {};
+    if (data->stride==stride) return *this;
+    const auto source=read();
+    if (source.empty()) return {};
+    const auto count=source.size()/data->stride;
+    if (count>256ull*1024*1024/stride) return {};
+    bool cacheable=!offset && !length && !data->mapped;
+    if (cacheable) {
+        auto found=data->converted.find(stride);
+        if (found!=data->converted.end() && found->second->revision==data->revision) return {found->second};
+    }
+    auto result=std::make_shared<Data>();
+    result->revision=data->revision;result->stride=stride;result->sourceStride=data->stride;
+    result->bytes.resize(count*stride);
+    for (size_t i=0;i<count;++i)
+        memcpy(result->bytes.data()+i*stride,source.data()+i*data->stride,std::min(stride,data->stride));
+    if (cacheable) data->converted[stride]=result;
+    return {result};
 }
 View View::copy() const {
     if (data && data->image) return {std::make_shared<Data>(*data)};

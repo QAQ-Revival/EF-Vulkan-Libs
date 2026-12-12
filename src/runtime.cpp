@@ -8,6 +8,7 @@
 #include "rules.h"
 #include "shader.h"
 #include "images.h"
+#include "activity.h"
 #include "patch.h"
 #include <array>
 #include <atomic>
@@ -103,6 +104,7 @@ struct Runtime {
     VkDevice device{};
     VkPhysicalDeviceMemoryProperties memory{};
     ef::Scripts scripts;
+    ef::Activity activity;
     ef::Kernels kernels;
     std::map<fs::path, std::shared_ptr<Upload>> uploads;
     std::unordered_map<VkBuffer, Region> buffers;
@@ -371,6 +373,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             return result;
         });
         rt->scripts.load(rt->base / "Mods");
+        rt->activity.configure(rt->scripts);
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family<<std::endl;
@@ -393,6 +396,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         track_meshes.store(false);
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();
+        rt->activity.close();
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
         rt->kernels.stop();
@@ -537,7 +541,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             }
             if (change && !(info[i].flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) {
                 auto bindings=std::vector(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
-                for (auto &b:bindings) if (b.binding==2) b.stride=16;
+                for (auto &b:bindings) if (b.binding==2) b.stride=layout.stride[2]==4?8:16;
                 auto vertex=input;
                 vertex.pVertexBindingDescriptions=bindings.data();
                 vertex.pVertexAttributeDescriptions=attrs.data();

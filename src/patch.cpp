@@ -154,7 +154,12 @@ Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32
         if (end==text.npos) return {};
         first=end+1;
     }
-    text.insert(first,"@zz_entry\nOpBranch %ef_start\n%ef_start = OpLabel\n");
+    // Preserve the original block ID for instructions that precede an
+    // outgoing edge. Successor OpPhi pairs still refer to that ID.
+    auto labelStart=text.rfind('\n',label)+1;
+    auto originalLabel=text.substr(labelStart,label-labelStart);
+    text.insert(first,"@zz_entry\nOpBranch "+originalLabel+"\n"+originalLabel+" = OpLabel\n");
+    text.replace(labelStart,label-labelStart,"%ef_prologue");
     auto globals=text.find(" = OpFunction ");
     if (globals==text.npos) return {};
     text.insert(text.rfind('\n',globals)+1,module.declarations+"@zz_globals\n");

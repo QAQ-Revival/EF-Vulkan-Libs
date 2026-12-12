@@ -109,12 +109,14 @@ static void present_scripts() {
         rt->kernels.reload();
         rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");
+        rt->activity.configure(rt->scripts);
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
         rt->log<<"F10 reloaded "<<rt->scripts.stats().files<<" scripts"<<std::endl;
     }
     rt->reloadKey=reload;
     rt->scripts.present(f);
+    rt->activity.publish(rt->scripts,f.time);
     if (now-rt->saved>std::chrono::seconds(2)) {
         rt->scripts.persist(rt->base/"ef-vulkan-user.ini");
         rt->saved=now;

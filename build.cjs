@@ -38,7 +38,7 @@ function build({ output = path.join(__dirname, 'out'), work = path.join(__dirnam
   const manifest = {
     source: 'https://github.com/QAQ-Revival/EF-Vulkan-Libs', sourceCommit,
     sourceDirty: !!git('status', '--porcelain', '--untracked-files=no'),
-    version, backend: 'vulkan-native', vendor: 'nvidia', files
+    version, backend: 'vulkan-native', vendor: 'nvidia', activityProtocol: 1, files
   };
   fs.writeFileSync(path.join(output, 'component.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;

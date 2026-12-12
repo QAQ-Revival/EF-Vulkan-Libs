@@ -1,0 +1,8 @@
+#pragma once
+#include "script.h"
+
+namespace ef {
+enum class SmallKernel { None, Face, Height, HeightSelected, HeightRows, HeightRows245, Hide, Owner, OwnerOffset };
+SmallKernel recognize_kernel(std::string_view source);
+bool run_small(SmallKernel kernel, Compute &cs);
+}

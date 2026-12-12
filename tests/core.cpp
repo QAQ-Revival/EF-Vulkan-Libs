@@ -1,4 +1,5 @@
 #include "script.h"
+#include "small_kernels.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -12,6 +13,13 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes.data())[i];
 }
 int main() {
+    auto uv=allocate(16);
+    uv.data->stride=8;
+    word<unsigned>(uv,2)=42;
+    auto padded=uv.repack(12);
+    CHECK(padded.size()==24 && word<unsigned>(padded,2)==0 && word<unsigned>(padded,3)==42);
+    CHECK(uv.repack(12).data==padded.data && padded.repack(8).data->bytes==uv.data->bytes);
+    CHECK(uv.repack(20).size()==40);
     ef::Compute cs;
     cs.groups = {8,1,1};
     cs.uav[0] = allocate(1600*16);
@@ -73,4 +81,17 @@ int main() {
     CHECK(word<float>(cs.uav[0],1)==.5f);
     cs.uav[0]=allocate(4);
     CHECK(!ef::core_dispatch("ShapeKeyedPositionCopier.hlsl",cs));
+    cs.inputs[0]=allocate(1024*1024);
+    cs.cb[0]=allocate(256);
+    cs.uav[0]=allocate(256);
+    word<unsigned>(cs.cb[0],20)=1536;
+    word<float>(cs.inputs[0],1542*4)=4;
+    cs.params={.75f,0,1};
+    CHECK(ef::run_small(ef::SmallKernel::Face,cs));
+    CHECK(word<float>(cs.uav[0],0)==3);
+    word<float>(cs.cb[0],0)=4; word<float>(cs.cb[0],3)=9;
+    word<float>(cs.cb[0],24)=8;
+    CHECK(ef::run_small(ef::SmallKernel::Height,cs));
+    CHECK(word<float>(cs.uav[0],0)==3 && word<float>(cs.uav[0],3)==9 && word<float>(cs.uav[0],24)==6);
+    CHECK(ef::recognize_kernel("void main(){}")==ef::SmallKernel::None);
 }

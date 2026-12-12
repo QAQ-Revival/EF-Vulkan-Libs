@@ -24,8 +24,10 @@ struct Data {
     std::function<float()> filterLookup;
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
+    std::unordered_map<u32,std::shared_ptr<Data>> converted;
     bool image{},opaqueBlank{};
     bool load();
+    void dimensions();
 };
 struct View {
     std::shared_ptr<Data> data;
@@ -36,6 +38,7 @@ struct View {
     size_t size() const;
     std::span<const unsigned char> read() const;
     View copy() const;
+    View repack(u32 stride) const;
     bool operator==(const View &) const = default;
 };
 struct Slots {
@@ -116,6 +119,7 @@ public:
     const Statistics &stats() const;
     std::string diagnostics(size_t limit = 6) const;
     float value(std::string name) const;
+    bool defined(std::string name) const;
 };
 bool core_dispatch(const std::filesystem::path &source, Compute &cs);
 }
