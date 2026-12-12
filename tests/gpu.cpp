@@ -289,10 +289,12 @@ ${end} = OpLabel\n
     };
     CHECK(stages[0].module && stages[1].module);
     VkVertexInputBindingDescription vb[]={{0,8,VK_VERTEX_INPUT_RATE_VERTEX},{2,8,VK_VERTEX_INPUT_RATE_VERTEX}};
-    VkVertexInputAttributeDescription attr{0,0,VK_FORMAT_R32G32_SFLOAT,0};
+    // Two attributes point into one game stream. After the Mod clears
+    // its replacement both reads must see the degenerate triangle.
+    VkVertexInputAttributeDescription attr[]={{0,0,VK_FORMAT_R32G32_SFLOAT,0},{1,2,VK_FORMAT_R32G32_SFLOAT,0}};
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount=2; vi.pVertexBindingDescriptions=vb;
-    vi.vertexAttributeDescriptionCount=1; vi.pVertexAttributeDescriptions=&attr;
+    vi.vertexAttributeDescriptionCount=2; vi.pVertexAttributeDescriptions=attr;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkViewport viewport{0,0,32,32,0,1};

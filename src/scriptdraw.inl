@@ -79,19 +79,14 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         draw.maxVertex=int64_t(largest)+draw.draw.base;
     } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
                draw.draw.base!=in.base) return false;
+    const auto strideAt=[&](size_t j){return layout.dynamicStride?u32(s.strides[j]):layout.stride[j];};
     for (size_t j=0;j<16;++j) {
         if (!layout.perVertex[j]) continue;
         auto v=slots.vb[j];
-        const auto gameStride=layout.dynamicStride?u32(s.strides[j]):layout.stride[j];
+        const auto gameStride=strideAt(j);
         if (!gameStride && !v.data) continue;
         if (!s.vb[j].buffer) return false;
-        if (!v.data || v.original>=0) {
-            if (!gameStride || !draw.ib.buffer) continue;
-            auto original=rt->buffers.find(s.vb[j].buffer);
-            auto end=(draw.maxVertex+1)*gameStride;
-            if (original==rt->buffers.end() || s.vb[j].offset+end>original->second.size) return false;
-            continue;
-        }
+        if (!v.data || v.original>=0) continue;
         if (layout.dynamicStride && (!s.dynamicStride[j] || !api.CmdBindVertexBuffers2)) return false;
         auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
         auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
@@ -105,6 +100,26 @@ bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
         if (layout.dynamicStride) draw.stride[j]=stride;
         draw.vb[j]=geometry(cmd,v);
         if (!draw.vb[j].buffer) return false;
+    }
+    // Some passes split attributes of the same stream across bindings.
+    // Resolve explicit replacements first, including higher numbered slots.
+    for (size_t j=0;j<draw.vb.size();++j) {
+        if (!layout.perVertex[j] || draw.vb[j].buffer || !strideAt(j)) continue;
+        for (size_t k=0;k<draw.vb.size();++k) {
+            if (!draw.vb[k].buffer || s.vb[j].buffer!=s.vb[k].buffer ||
+                s.vb[j].offset!=s.vb[k].offset || strideAt(j)!=strideAt(k)) continue;
+            if (draw.stride[k] && !s.dynamicStride[j]) return false;
+            draw.vb[j]=draw.vb[k];
+            draw.stride[j]=draw.stride[k];
+            ++rt->aliasBindings;
+            break;
+        }
+        if (draw.vb[j].buffer || !draw.ib.buffer) continue;
+        auto original=rt->buffers.find(s.vb[j].buffer);
+        if (original==rt->buffers.end() || s.vb[j].offset>=original->second.size) return false;
+        auto available=original->second.size-s.vb[j].offset;
+        if (s.sized[j]) available=std::min(available,s.sizes[j]);
+        if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
     }
     if (packet.params && (draw.pipeline?layout.wideFx:layout.fx))
         prepare_fx(cmd,layout,packet,draw);
