@@ -4,6 +4,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -100,10 +101,10 @@ struct List {
 };
 struct Decl {
     fs::path path;
-    string fmt;
+    string fmt,initial;
     uint16_t viewFormat{};
     Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
-    bool image{};
+    bool image{},structured{};
 };
 struct Pool {
     std::unordered_map<int,float> values;
@@ -154,7 +155,12 @@ static File read_file(const fs::path &path, const fs::path &base) {
     std::ifstream in(path);
     for (string line;std::getline(in,line);) {
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
-        line=trim(SV(line).substr(0,line.find(';')));
+        auto comment=line.find(';');
+        if (comment!=line.npos && line.find('"')<comment) {
+            const auto end=line.find('"',line.find('"')+1);
+            if (end!=line.npos && end>comment) comment=line.find(';',end+1);
+        }
+        line=trim(SV(line).substr(0,comment));
         if (line.empty()) continue;
         if (line.front()=='[' && line.back()==']') {
             f.sections.push_back({lower(trim(SV(line).substr(1,line.size()-2)))});
@@ -622,7 +628,11 @@ void Scripts::Impl::load_file(const File &f) {
                 try {
                     if (k=="filename") d.path=asset(root,f.dir,raw);
                     else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;d.viewFormat=format_code(v);}
-                    else if (k=="type") d.image=v.find("texture")!=string::npos;
+                    else if (k=="type") {
+                        d.image=v.find("texture")!=string::npos;
+                        d.structured=v.find("structured")!=string::npos;
+                    }
+                    else if (k=="data") d.initial=raw;
                     else if (k=="array") d.array=expression(v);
                     else if (k=="stride") d.stride=expression(v);
                     else if (k=="width") d.width=expression(v);
@@ -811,6 +821,56 @@ u32 format_width(SV f) {
     }
     return bits/8;
 }
+
+// Inline Buffer data can carry a source format even when the destination
+// is a structured buffer whose stride is inferred from its array length.
+static void initial_buffer(const Decl &decl,Data &data,u32 count) {
+    const auto &s=decl.initial;
+    auto &bytes=*(data.bytes=std::make_shared<Bytes>());
+    if (s.size()>=2 && s.front()=='"' && s.back()=='"') {
+        if (data.format.empty()) data.format="r8_uint";
+        if (data.format!="r8_uint" && data.format!="r8_sint") throw Fault{"text buffer format"};
+        bytes.assign(s.begin()+1,s.end()-1);
+    } else {
+        std::istringstream values(s);
+        string token,fmt=data.format;
+        if (!(values>>token)) throw Fault{"missing buffer data"};
+        auto prefix=lower(token);
+        take(prefix,"dxgi_format_");
+        if (format_width(prefix)) {
+            fmt=prefix;
+            if (data.format.empty() && !decl.structured) data.format=fmt;
+        } else values.seekg(0);
+        const auto width=fmt.starts_with("r32")?4:fmt.starts_with("r16")?2:fmt.starts_with("r8")?1:0;
+        if (!width) throw Fault{"unsupported initial buffer format"};
+        while (values>>token) {
+            char *end{};
+            u32 bits{};
+            if (token.starts_with("0x") || token.starts_with("0X"))
+                bits=u32(std::strtoull(token.c_str(),&end,16));
+            else if (fmt.ends_with("_float") && width==4)
+                bits=std::bit_cast<u32>(std::strtof(token.c_str(),&end));
+            else if (fmt.ends_with("_uint") || fmt.ends_with("_sint"))
+                bits=u32(std::strtoll(token.c_str(),&end,10));
+            else if (width<=2 && (fmt.ends_with("_unorm") || fmt.ends_with("_snorm"))) {
+                const bool sign=fmt.ends_with("_snorm");
+                const auto n=std::strtof(token.c_str(),&end);
+                bits=u32(std::lround(std::clamp(n,sign?-1.f:0.f,1.f)*((1<<(width*8-sign))-1)));
+            } else throw Fault{"unsupported initial buffer format"};
+            if (end!=token.data()+token.size()) throw Fault{"invalid buffer data"};
+            const auto pos=bytes.size();
+            bytes.resize(pos+width);
+            memcpy(bytes.data()+pos,&bits,width);
+        }
+    }
+    if (decl.structured && !data.stride && count) {
+        if (bytes.size()%count) throw Fault{"structured data size"};
+        data.stride=u32(bytes.size()/count);
+    }
+    if (!data.stride) data.stride=format_width(data.format);
+    if (count && data.stride && uint64_t(count)*data.stride!=bytes.size())
+        throw Fault{"buffer data size"};
+}
 }
 void Scripts::Impl::texture_desc(Data &data,const Decl &decl) {
     // copy_desc starts with the donor description. Destination overrides
@@ -827,7 +887,7 @@ void Scripts::Impl::init_view(Id id) {
     auto &d=it->second;
     auto &s=symbols[id];
     s.assigned=true;
-    if (d.path.empty() && !d.array && !d.width) return;
+    if (d.path.empty() && !d.array && !d.width && d.initial.empty()) return;
     auto data=std::make_shared<Data>();
     data->file=d.path;
     data->format=d.fmt;
@@ -835,7 +895,9 @@ void Scripts::Impl::init_view(Id id) {
     texture_desc(*data,d);
     auto ext=lower(utf(d.path.extension()));
     data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
-    if (!data->image && data->file.empty() && d.array) {
+    if (!data->image && data->file.empty() && !d.initial.empty()) {
+        initial_buffer(d,*data,d.array?positive(eval(d.array)):0);
+    } else if (!data->image && data->file.empty() && d.array) {
         auto bytes=uint64_t(positive(eval(d.array)))*data->stride;
         if (bytes>256ull*1024*1024) throw Fault{"allocation too large"};
         data->bytes=std::make_shared<Bytes>(bytes);

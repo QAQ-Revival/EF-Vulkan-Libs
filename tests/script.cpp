@@ -335,6 +335,24 @@ hash=59595959
 [TextureOverrideExplicitZero]
 hash=60606060
 filter_index=0
+[ResourceLabel]
+type=Buffer
+data="Mixed; Case" ; comment
+[ResourceRows]
+type=StructuredBuffer
+array=2
+data=R32_FLOAT +1 -0.5 0.25 2
+[ResourceTags]
+type=Buffer
+format=R16_UINT
+data=7 0x1234
+[TextureOverrideInline]
+hash=67676767
+match_index_count=3
+vb0=ref ResourceLabel
+vb1=ref ResourceRows
+vb2=ref ResourceTags
+drawindexed=3,0,0
 [TextureOverrideActors]
 hash=57575757
 match_index_count=3
@@ -410,4 +428,14 @@ $secondSlot=PoolActors[$b]->Index
     in.pixelViews=84;
     auto realSlot=vm.execute(in);
     CHECK(!realSlot.failed && realSlot.draws.size()==1 && !realSlot.draws[0].slots.get(ef::DrawSlots::PixelViews,8).data);
+    in.hash=0x67676767;
+    auto init=vm.execute(in);
+    CHECK(!init.failed && init.draws.size()==1);
+    auto &streams=init.draws[0].slots.vb;
+    CHECK(streams[0].data->stride==1 && streams[0].size()==11);
+    CHECK(!std::memcmp(streams[0].read().data(),"Mixed; Case",11));
+    const float rows[]{1,-.5f,.25f,2};
+    CHECK(streams[1].data->stride==8 && streams[1].size()==sizeof(rows));
+    CHECK(!std::memcmp(streams[1].read().data(),rows,sizeof(rows)));
+    CHECK(streams[2].size()==4 && streams[2].read()[2]==0x34 && streams[2].read()[3]==0x12);
 }
