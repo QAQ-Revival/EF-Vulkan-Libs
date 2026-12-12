@@ -306,9 +306,11 @@ void log_frame() {
     rt->log<<rt->scripts.diagnostics(5);
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
-    if (compute.compiled || compute.shared || compute.decoded || rt->graphicsSetup.ns) {
+    if (compute.compiled || compute.shared || compute.precompiled || compute.decoded || rt->graphicsSetup.ns) {
         rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled
                <<" shared="<<compute.shared<<" computePipelines="<<compute.pipelineNs/1e6
+               <<" firstUse="<<compute.firstUseNs/1e6<<" precompiled="<<compute.precompiled
+               <<" background="<<compute.backgroundNs/1e6
                <<" graphicsSetup="<<rt->graphicsSetup.per(1)<<" patch(included)="<<rt->patchCost.per(1)
                <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
     }
@@ -459,6 +461,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             return result;
         });
         rt->scripts.load(rt->base / "Mods");
+        rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors

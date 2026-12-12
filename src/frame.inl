@@ -131,6 +131,7 @@ static void present_scripts() {
         rt->kernels.reload();
         rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");
+        rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();

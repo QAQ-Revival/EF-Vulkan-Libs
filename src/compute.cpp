@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <windows.h>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -57,6 +61,8 @@ namespace {
     X(CreateImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CreateImageView) X(DestroyImage) \
     X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdClearColorImage) X(CmdCopyImage) X(CreateSampler) X(DestroySampler)
 struct Kernel {
+    std::once_flag initialize;
+    std::string error;
     SmallKernel small=SmallKernel::None;
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
@@ -129,6 +135,9 @@ struct Kernels::Impl {
     // different Mods can share one compiled kernel on this device.
     std::map<std::filesystem::path,Kernel *> paths;
     std::unordered_map<std::string,Kernel> programs;
+    std::mutex programMutex;
+    std::jthread worker;
+    std::atomic_uint64_t precompiled{},backgroundNs{};
     std::ostream *log{};
     std::vector<u32> families;
     View blank,blankUint,discard;
@@ -154,6 +163,7 @@ struct Kernels::Impl {
         mapped=nullptr;scratch=nullptr;memory=nullptr;capacity=0;
     }
     void clear_cache() {
+        cancel_prewarm();
         recent.reset();
         paths.clear();
         reported.clear();
@@ -169,6 +179,7 @@ struct Kernels::Impl {
     }
     ~Impl() {
         if (!d) return;
+        cancel_prewarm();
         if (sampler) DestroySampler(d,sampler,nullptr);
         blank={};blankUint={};discard={};
         if (pool) DestroyCommandPool(d,pool,nullptr);
@@ -253,15 +264,14 @@ struct Kernels::Impl {
         return input.buffer;
     }
 #include "image_upload.inl"
-    bool create(Kernel &k,const std::string &source) {
+    bool create(Kernel &k,const std::string &source,bool background) {
         k.small=recognize_kernel(source);
         std::string error;
         const auto compiling=Clock::now();
         auto words=compile_hlsl(source,VK_SHADER_STAGE_COMPUTE_BIT,error);
-        stats.compileNs+=elapsed(compiling);
-        ++stats.compiled;
+        if (!background) {stats.compileNs+=elapsed(compiling);++stats.compiled;}
         if (words.empty()) {
-            *log<<"HLSL failed: "<<error.substr(0,250)<<std::endl;
+            k.error=error.substr(0,250);
             return false;
         }
         k.slots=reflect(words);
@@ -301,27 +311,70 @@ struct Kernels::Impl {
         ci.layout=k.layout;
         const auto building=Clock::now();
         auto result=CreateComputePipelines(d,nullptr,1,&ci,nullptr,&k.pipeline);
-        stats.pipelineNs+=elapsed(building);
+        if (!background) stats.pipelineNs+=elapsed(building);
         DestroyShaderModule(d,module,nullptr);
         return result==VK_SUCCESS;
+    }
+    Kernel &program(std::string source,bool background) {
+        // Node addresses survive rehash. Keep the registry lock out of
+        // HLSL and driver compilation. Only matching programs wait for one
+        // another, and only the render thread submits work or updates sets.
+        std::unique_lock lock(programMutex);
+        auto [entry,added]=programs.try_emplace(std::move(source));
+        auto &k=entry->second;
+        const auto &code=entry->first;
+        lock.unlock();
+        if (!background && !added) ++stats.shared;
+        std::call_once(k.initialize,[&] {
+            const auto start=Clock::now();
+            try {
+                if (!create(k,code,background) && k.error.empty()) k.error="pipeline creation failed";
+            } catch (...) { k.error="shader compilation failed"; }
+            if (background) {
+                if (k.pipeline) ++precompiled;
+                backgroundNs+=elapsed(start);
+            }
+        });
+        return k;
+    }
+    void cancel_prewarm() {
+        if (worker.joinable()) {
+            worker.request_stop();
+            worker.join();
+        }
+    }
+    void warm(std::vector<std::filesystem::path> files) {
+        cancel_prewarm();
+        if (files.empty()) return;
+        worker=std::jthread([this,files=std::move(files)](std::stop_token stop){
+            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+            for (const auto &file:files) {
+                if (stop.stop_requested()) break;
+                try {
+                    std::string source;
+                    if (include_file(file,source,0) && !stop.stop_requested()) program(std::move(source),true);
+                } catch (...) { break; }
+            }
+        });
     }
     bool dispatch(const std::filesystem::path &path,Compute &cs) {
         if (lost || !queue || path.empty()) return false;
         for (auto n:cs.groups) if (n>65535) return false;
         auto [it,created]=paths.try_emplace(path);
         if (created) {
+            const auto firstUse=Clock::now();
             std::string source;
             if (!include_file(path,source,0)) {
                 *log<<"Could not read compute shader "<<path.filename().string()<<std::endl;
                 return false;
             }
-            auto [program,unique]=programs.try_emplace(std::move(source));
-            if (unique && !create(program->second,program->first)) {
-                *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
+            auto &compiled=program(std::move(source),false);
+            stats.firstUseNs+=elapsed(firstUse);
+            if (!compiled.pipeline) {
+                *log<<"Could not make compute pipeline "<<path.filename().string()<<" "<<compiled.error<<std::endl;
                 return false;
             }
-            if (!unique) ++stats.shared;
-            it->second=&program->second;
+            it->second=&compiled;
         }
         if (!it->second || !it->second->pipeline) return false;
         auto &k=*it->second;
@@ -495,8 +548,21 @@ Kernels::Kernels()=default;
 Kernels::~Kernels()=default;
 void Kernels::stop() {context.reset();}
 void Kernels::reload() {if(context) context->clear_cache();}
+void Kernels::prewarm(std::vector<std::filesystem::path> files) {
+    if (context) {
+        try {context->warm(std::move(files));}
+        catch (const std::system_error &) { *context->log<<"Compiling shaders on first use"<<std::endl; }
+    }
+}
+void Kernels::finish_prewarm() {
+    if (context && context->worker.joinable()) context->worker.join();
+}
 ComputeStats Kernels::take_stats() {
-    return context ? std::exchange(context->stats,ComputeStats{}) : ComputeStats{};
+    if (!context) return {};
+    auto result=std::exchange(context->stats,ComputeStats{});
+    result.precompiled=context->precompiled.exchange(0);
+    result.backgroundNs=context->backgroundNs.exchange(0);
+    return result;
 }
 void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memory,const ComputeQueue &queue,
         PFN_vkGetDeviceProcAddr get,std::ostream &log) {

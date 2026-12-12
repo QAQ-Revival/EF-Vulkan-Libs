@@ -64,14 +64,22 @@ int wmain(int argc, wchar_t **argv) {
 #endif
     ef::Scripts vm;
 #ifdef EF_GPU_TEST
-    if (argc==3 && std::wstring_view(argv[2])==L"--gpu-probe") {
+    const bool warm=argc==3 && std::wstring_view(argv[2])==L"--warm-probe";
+    if (warm || (argc==3 && std::wstring_view(argv[2])==L"--gpu-probe")) {
         if (!probe.start()) return 3;
         vm.set_dispatch([&](auto &file,auto &cs){return probe.kernels.execute(file,cs);});
     }
 #endif
     vm.load(argv[1]);
+#ifdef EF_GPU_TEST
+    if (warm) {
+        probe.kernels.prewarm(vm.compute_files());
+        probe.kernels.finish_prewarm();
+    }
+#endif
     vm.present();
-    if (argc==3 && (std::wstring_view(argv[2])==L"--probe" || std::wstring_view(argv[2])==L"--gpu-probe")) {
+    if (argc==3 && (std::wstring_view(argv[2])==L"--probe" || std::wstring_view(argv[2])==L"--gpu-probe" ||
+        std::wstring_view(argv[2])==L"--warm-probe")) {
         auto make=[](int bytes,ef::u32 stride) {
             ef::View v{std::make_shared<ef::Data>()};
             v.data->bytes=std::make_shared<ef::Bytes>(bytes);
@@ -116,6 +124,7 @@ int wmain(int argc, wchar_t **argv) {
 #ifdef EF_GPU_TEST
     if (probe.d) {
         const auto t=probe.kernels.take_stats();
+        std::cout<<"Precompiled="<<t.precompiled<<" background ms="<<t.backgroundNs/1e6<<" first use ms="<<t.firstUseNs/1e6<<"\n";
         std::cout<<"Shaders compiled="<<t.compiled<<" shared="<<t.shared<<" compile ms="<<t.compileNs/1e6
                  <<" pipeline ms="<<t.pipelineNs/1e6<<" decoded="<<t.decoded<<" decode ms="<<t.decodeNs/1e6<<"\n";
         if (t.samples) std::cout<<"Sampled "<<t.samples<<" dispatches, GPU "<<t.sampledGpuNs/t.samples/1000

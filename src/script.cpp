@@ -1555,6 +1555,15 @@ void Scripts::load(const fs::path &mods) {
     impl=std::move(next);
 }
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
+std::vector<fs::path> Scripts::compute_files() const {
+    std::set<fs::path> files;
+    for (const auto &[id,list]:impl->lists) {
+        if (list.custom && !list.shader.empty() && (!list.core || list.textLayout) &&
+            std::any_of(list.code.begin(),list.code.end(),[](const auto &i){return i.op==Op::Dispatch;}))
+            files.insert(list.shader);
+    }
+    return {files.begin(),files.end()};
+}
 void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
 const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
 const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->patches;}

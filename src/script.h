@@ -149,6 +149,7 @@ public:
     Scripts &operator=(Scripts &&) noexcept;
     void load(const std::filesystem::path &mods);
     void set_dispatch(Dispatch run);
+    std::vector<std::filesystem::path> compute_files() const;
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
     const std::vector<ShaderRule> &shader_rules() const;

@@ -213,6 +213,8 @@ endif
     });
     vm.load(dir);
     in.hash=0x55555555;
+    const auto shaders=vm.compute_files();
+    CHECK(shaders.size()==1 && shaders[0].filename()=="write.hlsl");
     auto versions=vm.execute(in);
     CHECK(!versions.failed && versions.draws.size()==4);
     auto byte=[&](size_t i,int slot) {return versions.draws[i].slots.vb[slot].read()[0];};
@@ -483,6 +485,7 @@ draw=4096,0
         return true;
     });
     vm.load("text-case/Mods");
+    CHECK(vm.compute_files().size()==1 && vm.compute_files()[0].filename()=="TextPrinter.hlsl");
     vm.present();
     const auto &label=vm.overlay();
     CHECK(vm.stats().errors==0 && label.size()==2);

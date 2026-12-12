@@ -40,6 +40,7 @@ struct ComputeStats {
     uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
     uint64_t samples{},sampledWaitNs{};
     uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
+    uint64_t precompiled{},backgroundNs{},firstUseNs{};
     double sampledGpuNs{};
 };
 class Kernels {
@@ -52,6 +53,8 @@ public:
         PFN_vkGetDeviceProcAddr get, std::ostream &log);
     void stop();
     void reload();
+    void prewarm(std::vector<std::filesystem::path> files);
+    void finish_prewarm();
     ComputeStats take_stats();
     bool execute(const std::filesystem::path &file, Compute &cs);
     std::shared_ptr<Texture> image(const View &source);
