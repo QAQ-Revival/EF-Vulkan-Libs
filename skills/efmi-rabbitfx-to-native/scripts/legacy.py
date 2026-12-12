@@ -74,6 +74,7 @@ class LegacyMod:
         self.rows = defaultdict(list)
         self.directories = {}
         self.native = {}
+        self.manifest = None
         self.blocks = defaultdict(list)
         self.bindings = defaultdict(list)
         self.saved = set()
@@ -114,7 +115,10 @@ class LegacyMod:
             elif path.is_dir():
                 yield from self.discover(path)
             elif path.name.lower() == "ef-vulkan.mod" or path.suffix.lower() == ".efvk":
-                self.native[self.relative(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+                raw = path.read_bytes()
+                self.native[self.relative(path)] = hashlib.sha256(raw).hexdigest()
+                if path.name.lower() == "ef-vulkan.mod":
+                    self.manifest = raw
             elif path.suffix.lower() in (".ini", ".vkini"):
                 if path.suffix.lower() == ".ini" and path.with_suffix(".vkini").is_file():
                     self.skipped.append({"path": self.relative(path), "reason": "vkini"})

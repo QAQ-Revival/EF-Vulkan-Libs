@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 import sys
 
+from entry_review import compare_entries, discard_inputs
 from legacy import LegacyMod, disabled
 from migration import Migration
 from preview_output import digest, seal, serialize, write_preview
@@ -65,6 +66,8 @@ class Preview(LegacyMod):
             "requires": requires, "entries": entries, "bridges": sorted(self.bridges),
             "scopes": migration.scopes, "issues": self.issues, "includes": self.includes,
             "skipped": self.skipped, "sources": sources, "existing_native": self.native,
+            "entry_review": compare_entries(self, sources, requires),
+            "discard_inputs": discard_inputs(self.references, draws),
             "core_proofs": self.core_proofs,
         }
         self.files["events.json"] = serialize({"sections": self.blocks, "bindings": self.bindings})

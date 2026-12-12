@@ -21,7 +21,7 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities b
 - 默认目标 `.84` 含 `base-textures,glow`。`.85` 增加 `cutout` 和分组清理。`.86` 和 `.87` 选 `--runtime 86`，支持 `material-state`。`.88` 增加 `active-material`。
 - `--capabilities` 指定完整能力集合，须含 `base-textures`。非空 RainMap 和 DiscardMap 默认关闭。从 `.85` 可显式加入 `rain`，从 `.88` 可再加入 `discard`。只确认了部分雨水和 FaceShadow 采样，需分别实测雨天及面部阴影。
 - 同名 `.vkini` 优先于 `.ini`。显式 include 相对引用文件解析。检查 `skipped` 和 `issues`，尤其是跳出 Mod 的 include、嵌套原生包和隐式命名空间变化。禁用、隐藏和链接目录不展开。
-- 根目录已有原生入口时仍可独立预览旧脚本。用 `existing_native` 和来源的 `matches_native` 核对现有文件与预览是否逐字节一致。不同处可能是原生版专属改动，保留并对照。工具不判断游戏实际选择的入口。
+- 根目录已有原生入口时仍可独立预览旧脚本。先看 `entry_review`。没有清单时为 `no-manifest`。声明、能力与文件都符合预览时为 `matches-preview`。遇到 `differs` 时检查漏列入口、额外入口、缺失文件、能力差异及清单格式。仅有 `matches_native` 不能证明清单列出了对应入口。原生专属改动保留对照，工具不判断游戏实际选择的入口。
 - 源脚本或目标版本变化后可在同一独立目录重跑。工具核对源文件与上次生成文件的哈希，更新有变化的输出，移除已失去来源的预览。源文件在扫描期间变化时重扫。若输出已有活动清单、手改文件、其他内容或无校验记录的旧版报告，保留该目录并另选新位置。
 
 ## 核对预览
@@ -45,5 +45,6 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 88 --capabilities b
 - `material.active.*` 只读写已应用的字段。核对 `effects_enabled`、`textures_enabled` 的独立开关，禁用时仍保留字段。保留原来从色相圈数转为度数的 `*360` 以及饱和度和明度的 `*100`。不要增加整组提交。
 - 查阅 `summary.active_evidence` 和事件的 `evidence`、`reads_active`、`writes_active`。固定槽需有通道与启用位、私有保存恢复、或调色着色器输出与效果提交等关联证据。按字段迁移的局部快照保留原条件及临时变量，单独出现的游戏资源槽维持原样。
 - DiscardMap 随基础贴图提交，FXMap 随效果提交。互不代换。缺少能力、引用来源不明或涉及非等价复制时，保留对应旧路径。
+- `discard_inputs` 按原行列出非空的待提交 DiscardMap 输入，排除已合并的快照恢复。每行的 `candidate_draw_sites` 是静态候选位置数，不同分支可能指向同一绘制。贴图名含 Cutout 也要按赋值字段判断。FaceShadow 目前仅确认特定红通道采样，遇到图形只在 Alpha 变化的遮罩应单列待实测，勿自动换通道。
 
 汇报目标版本、能力、映射和保留行数、阻塞位置及待实测项。`legacy-required` 表示仍需完整旧路径。`needs-validation` 只表示已有候选入口。`no-references` 表示扫描范围内未识别到依赖。后续核对独立加载、旧角色同屏、连续绘制、换装、菜单、持久化、F10 重载、主画面、阴影和雨天效果。
