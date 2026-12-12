@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "packet.h"
+#include "variants.h"
 #include <algorithm>
 #include <cstring>
 
@@ -36,12 +37,12 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
     return {gpu->buffer,v.offset};
 }
 
-bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,
+bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &layout,
     const ef::Input &in,const ef::Packet &packet,BatchDraw &draw) {
     draw.draw=packet.draw;draw.instances=packet.instances;draw.start=packet.start;
     if (!draw.instances || !draw.draw.count) return false;
     const auto &slots=packet.slots;
-    if (slots.wideBlend && layout.wide) draw.pipeline=layout.wide;
+    draw.wide=slots.wideBlend && layout.blendOffset!=UINT32_MAX;
     if (slots.ib.original==-2) return false;
     if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
         const auto width=slots.ib.index_width();
@@ -78,7 +79,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipe
         if (!s.vb[j].buffer) return false;
         if (!v.data || (v.original==int(j) && !v.offset)) continue;
         if (layout.dynamicStride && (!s.dynamicStride[j] || !s.bindVertices2)) return false;
-        auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
+        auto stride=j==2 && draw.wide?(gameStride==4?8u:16u):gameStride;
         auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
         if (layout.dynamicStride && src>4) stride=src;
         if (src && src!=stride && src!=4) {
@@ -121,6 +122,8 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipe
     }
     if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
         prepare_fx(cmd,layout,packet,draw);
+    // An effect variant already carries the right vertex format.
+    if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;
     return prepare_sets(cmd,s,layout,slots,draw);
 }
 

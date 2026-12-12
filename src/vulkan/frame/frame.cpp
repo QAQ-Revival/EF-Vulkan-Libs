@@ -169,8 +169,11 @@ static void present_scripts() {
 }
 
 void end_frame(char boundary) {
-    rt->frameTimes.note(std::chrono::duration_cast<std::chrono::nanoseconds>(
+    const auto now=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
+    const auto last=rt->frameTimes.last;
+    rt->metrics.finish_pipelines(rt->frame,last && now>last?now-last:0);
+    rt->frameTimes.note(now);
     if (rt->metrics.sampleStart && rt->frame==rt->metrics.sampleStart+1) {
         for (const auto &[key,n]:rt->metrics.samples)
             rt->log<<"passes "<<rt->metrics.sampleStart<<" "<<n[0]<<"/"<<n[1]<<" "<<key<<'\n';

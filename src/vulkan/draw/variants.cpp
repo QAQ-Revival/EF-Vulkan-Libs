@@ -1,0 +1,176 @@
+#include "variants.h"
+#include "pipeline_snapshot.h"
+#include "vulkan/runtime_state.h"
+#include "shader/patch.h"
+#include <algorithm>
+
+namespace ef::vk {
+struct PipelineRecipe {
+    PipelineSnapshot snapshot;
+    std::shared_ptr<RenderPass> pass;
+    std::array<std::shared_ptr<GraphicsShader>,2> sources;
+};
+
+namespace {
+std::shared_ptr<GraphicsShader> source(VkShaderModule module) {
+    auto it=rt->desc.graphicsShaders.find(module);
+    return it==rt->desc.graphicsShaders.end()?nullptr:it->second;
+}
+
+VkShaderModule module(std::span<const u32> words) {
+    VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    ci.codeSize=words.size_bytes();
+    ci.pCode=words.data();
+    VkShaderModule out{};
+    if (api.CreateShaderModule(rt->device,&ci,nullptr,&out)!=VK_SUCCESS) return nullptr;
+    return out;
+}
+
+VkShaderModule fragment_module(GraphicsShader &shader,const GraphicsPipeline &layout,FragmentMode mode,bool rain) {
+    if (!shader.effects || (rain && !shader.rain)) return nullptr;
+    const auto set=layout.layout->extras;
+    auto [it,created]=shader.variants.try_emplace(std::tuple{set,mode,rain});
+    if (!created) return it->second;
+    std::string error;
+    auto patch=[&] {
+        Timing::Measure timer{layout.recipe?rt->metrics.variantPatch:rt->metrics.patchCost};
+        if (mode==FragmentMode::Script)
+            return ef::patch_fragment(shader.original,layout.ps,set,rt->scripts.shader_rules(),error);
+        return ef::material_fragment(shader.original,set,mode,error,rain?&*shader.rain:nullptr);
+    }();
+    if (patch.words.empty()) {
+        if (!error.empty() && ++rt->metrics.patchFailed<=10)
+            rt->log<<(mode==FragmentMode::Script?"ShaderRegex: ":"Native material: ")<<error.substr(0,220)<<std::endl;
+        return nullptr;
+    }
+    if ((it->second=module(patch.words))) ++rt->metrics.patched;
+    return it->second;
+}
+
+// A recipe owns every pointer and uses a private layout and pass. Unsupported
+// create chains take the immediate path while the original arguments are live.
+std::shared_ptr<PipelineRecipe> capture(const VkGraphicsPipelineCreateInfo &info,
+                                       const GraphicsPipeline &layout,const std::shared_ptr<RenderPass> &pass) {
+    if (!layout.layout || !layout.layout->layout) return {};
+    auto recipe=std::make_shared<PipelineRecipe>();
+    recipe->pass=pass;
+    if (!recipe->snapshot.capture(info,pass?pass->replica:nullptr,layout.targets.colors!=0,layout.targets.depth)) return {};
+    for (u32 i=0;i<info.stageCount;++i) {
+        auto shader=source(info.pStages[i].module);
+        if (!shader || !shader->replayable) return {};
+        recipe->sources[i]=std::move(shader);
+    }
+    return recipe;
+}
+
+VkPipeline build(GraphicsPipeline &layout,const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
+                 bool wide,const GraphicsPipeline::Variant *effect,bool rain) {
+    auto info=original;
+    std::vector<VkPipelineShaderStageCreateInfo> stages(original.pStages,original.pStages+original.stageCount);
+    info.pStages=stages.data();
+    for (u32 i=0;i<stages.size();++i) {
+        auto &stage=stages[i];
+        if (effect && stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT) {
+            auto shader=layout.recipe?layout.recipe->sources[i]:source(stage.module);
+            if (!shader) return nullptr;
+            stage.module=fragment_module(*shader,layout,effect->mode,rain);
+        } else if (layout.recipe) {
+            auto &shader=*layout.recipe->sources[i];
+            if (!shader.replica) shader.replica=module(shader.original);
+            stage.module=shader.replica;
+        }
+        if (!stage.module) return nullptr;
+    }
+    if (effect) info.layout=layout.layout->extended;
+    else if (layout.recipe) info.layout=layout.layout->layout;
+    auto input=*original.pVertexInputState;
+    std::vector<VkVertexInputBindingDescription> bindings;
+    std::vector<VkVertexInputAttributeDescription> attrs;
+    if (wide) {
+        attrs.assign(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
+        for (auto &attr:attrs)
+            if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) attr.format=VK_FORMAT_R16G16B16A16_UINT;
+        bindings.assign(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
+        for (auto &b:bindings) if (b.binding==2) b.stride=layout.stride[2]==4?8:16;
+        input.pVertexBindingDescriptions=bindings.data();
+        input.pVertexAttributeDescriptions=attrs.data();
+        info.pVertexInputState=&input;
+    }
+    VkPipeline out{};
+    auto &m=rt->metrics;
+    const auto start=std::chrono::steady_clock::now();
+    auto result=api.CreateGraphicsPipelines(rt->device,cache,1,&info,nullptr,&out);
+    const auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+    m.variantCost.ns+=ns;
+    m.longestVariantNs=std::max(m.longestVariantNs,ns);
+    if (result!=VK_SUCCESS || !out) {++m.failedVariants;return nullptr;}
+    ++m.builtVariants;
+    return out;
+}
+
+void enable_effects(const VkGraphicsPipelineCreateInfo &info,GraphicsPipeline &layout) {
+    if (!layout.layout || !layout.layout->extended || !layout.perVertex[0] || !layout.perVertex[2]) return;
+    for (u32 i=0;i<info.stageCount;++i) {
+        if (info.pStages[i].stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
+        auto shader=source(info.pStages[i].module);
+        if (!shader || !shader->effects) return;
+        const auto &ps=layout.ps;
+        const auto &features=rt->scripts.stats().features;
+        const bool rain=ps.singleRainSample && shader->rain.has_value();
+        const bool emission=features.glow && ps.uv0 && ps.outputs==3 && ps.color0;
+        layout.script.enabled[0]=(ps.outputs==3 || ps.outputs==31) && !rt->scripts.shader_rules().empty();
+        layout.rain.enabled[1]=rain;
+        layout.glow.enabled[0]=emission;
+        layout.glow.enabled[1]=emission && rain;
+        layout.masked.mode=emission?FragmentMode::MaskedGlow:FragmentMode::Cutout;
+        layout.masked.enabled[0]=features.cutout && ps.uv0;
+        layout.masked.enabled[1]=layout.masked.enabled[0] && rain;
+        return;
+    }
+}
+}
+
+void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,GraphicsPipeline &layout,
+                   const std::shared_ptr<RenderPass> &pass) {
+    if (info.flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT) return;
+    auto &input=*info.pVertexInputState;
+    if (layout.perVertex[2]) for (u32 i=0;i<input.vertexAttributeDescriptionCount;++i) {
+        const auto &attr=input.pVertexAttributeDescriptions[i];
+        if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) layout.blendOffset=attr.offset;
+    }
+    const bool wide=layout.blendOffset!=UINT32_MAX;
+    enable_effects(info,layout);
+    const std::array effects{&layout.script,&layout.glow,&layout.masked,&layout.rain};
+    u32 candidates=wide?1:0;
+    for (auto effect:effects) for (bool enabled:effect->enabled)
+        if (enabled) candidates+=wide?2:1;
+    if (!candidates) return;
+    rt->metrics.possibleVariants+=candidates;
+    layout.recipe=capture(info,layout,pass);
+    if (layout.recipe) {++rt->metrics.deferred;return;}
+    ++rt->metrics.immediate;
+    if (wide) layout.wide=build(layout,info,cache,true,nullptr,false);
+    for (auto effect:effects) for (bool rain:{false,true}) if (effect->enabled[rain]) {
+        effect->pipeline[0][rain]=build(layout,info,cache,false,effect,rain);
+        if (layout.wide) effect->pipeline[1][rain]=build(layout,info,cache,true,effect,rain);
+    }
+}
+
+VkPipeline wide_pipeline(GraphicsPipeline &layout) {
+    if (layout.recipe && !layout.wideTried && layout.blendOffset!=UINT32_MAX) {
+        Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
+        layout.wideTried=true;
+        layout.wide=build(layout,layout.recipe->snapshot.info,nullptr,true,nullptr,false);
+    }
+    return layout.wide;
+}
+
+VkPipeline effect_pipeline(GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,bool wide,bool rain) {
+    if (layout.recipe && effect.enabled[rain] && !effect.tried[wide][rain]) {
+        Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
+        effect.tried[wide][rain]=true;
+        effect.pipeline[wide][rain]=build(layout,layout.recipe->snapshot.info,nullptr,wide,&effect,rain);
+    }
+    return effect.get(wide,rain);
+}
+} // namespace ef::vk

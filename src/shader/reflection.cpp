@@ -70,6 +70,7 @@ Interface reflect(std::span<const u32> words) {
     Interface out;
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
+    out.stage=VkShaderStageFlags(module.shader_stage);
     bool deterministic=module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT;
     if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT) {
         for (u32 i=0;i<module.input_variable_count;++i) {

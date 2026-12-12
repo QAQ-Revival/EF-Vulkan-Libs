@@ -1,0 +1,102 @@
+"""Small in-memory log fragments, including a live writer's incomplete tail."""
+
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import frame_report as report
+
+
+HEADER = "EF-Vulkan-Libs ready 0.1.0.90 example\nscripts=8000 instructions=10 fallbackPacks=0\n"
+
+
+def window(frames=100, seconds=10, errors=0, dispatches=40, p99=16, fallback=0, extra=""):
+    return (f"game fps={frames/seconds} presents/s={2*frames/seconds} game frame ms p50=7 p95=10 p99={p99}\n"
+            f"game frames={frames} clock=submit seconds={seconds} ms/frame script=1 uploadKB=80\n"
+            f"scripts=15 fallback={fallback} dispatches={dispatches} errors={errors} presents={2*frames}\n"
+            f"{extra}"
+            "draw lock waits=10 ms/frame=4e-05 longestMs=0.1\n"
+            "snapshot hits=3 patched=20 patch failures=1; shader CPU ms/frame and interval calls:\n"
+            "frame submissions scripts=100 signalled=100 earlierBatches=0\n")
+
+
+def parse(data):
+    return list(report.parse(BytesIO(data.encode())))
+
+
+class FrameReportTests(unittest.TestCase):
+    def test_units_and_variable_length_windows(self):
+        first = ("setup interval ms graphicsSetup=1333 patch(included)=50 textureDecode=24\n"
+                 "variants deferred=4 immediate=1 candidates=8 built=2 failed=0 createMs=99 longestMs=60 firstDrawMs=23 firstPatchMs=2\n"
+                 "slowest frame=54 intervalMs=380 gamePipelineMs=32 setupMs=8 firstDrawMs=1\n"
+                 "compute samples=2 GPU us/sample=50 CPU fence us/sample=100\n"
+                 "compute CPU ms/frame submit=.25 fence=.5 imageFence=.2 core=4 readback=.1 "
+                 "readbackKB=8 interval GPU=6 inputKB/frame=12\n")
+        second = ("slowest frame=302 intervalMs=220 gamePipelineMs=79 setupMs=1 firstDrawMs=10\n"
+                  "compute samples=6 GPU us/sample=10 CPU fence us/sample=20\n"
+                  "compute CPU ms/frame submit=0 fence=0 core=1 readback=0 readbackKB=4 interval GPU=0\n")
+        session, = parse(HEADER + window(100, 10, extra=first) + window(300, 15, p99=200, extra=second))
+        a, b = session.windows
+        self.assertEqual(b["graphics_setup_ms"], 0)
+        self.assertEqual(a["compute_input_kb_f"], 12)
+        self.assertEqual(a["lock_ms_f"], 4e-5)
+        s = report.summarize(session.windows)
+        self.assertEqual((s["fps"], s["presents_s"]), (16, 32))
+        self.assertEqual((s["graphics_setup_ms"], s["patch_ms"]), (1333, 50))
+        self.assertEqual((s["variants_longestMs"], s["lock_max_ms"]), (60, .1))
+        self.assertEqual((s["variants_firstDrawMs"], s["variants_firstPatchMs"]), (23, 2))
+        self.assertEqual((s["slowest_frame"], s["slowest_gamePipelineMs"], s["slowest_firstDrawMs"]), (54, 32, 1))
+        self.assertEqual((s["gpu_dispatches"], s["gpu_us_sample"]), (6, 20))
+        self.assertEqual((s["core_ms_f"], s["readback_kb_f"]), (1.75, 5))
+        self.assertEqual((s["worst_window"], s["worst_p99_ms"]), (2, 200))
+        self.assertNotIn("p99_ms", s)
+        self.assertTrue(s["zero_new_errors"])
+        self.assertEqual(report.select(session, 10, 20), [b])
+        self.assertEqual(report.select(session, 9, 11), [a, b])
+        self.assertEqual(report.select(session, last=1), [b])
+
+    def test_counter_deltas_reset_and_session_boundary(self):
+        data = HEADER + window(errors=2, fallback=3, extra="2 x compute example\nfallback 3 x absent\n")
+        data += window(errors=2, dispatches=50)
+        data += "F10 reloaded 8000 scripts nativeEntries=26 fallbackPacks=1\n"
+        data += window(errors=3, dispatches=80) + window(errors=0, dispatches=8)
+        data += HEADER + window()
+        a, b = parse(data)
+        self.assertEqual([w["errors"] for w in a.windows], [2, 0, 3, 0])
+        self.assertEqual([w["dispatches"] for w in a.windows], [40, 10, 80, 8])
+        self.assertEqual([w["reset"] for w in a.windows], ["", "", "F10", "script"])
+        self.assertEqual(a.windows[0]["script_diagnostics_total"], {"compute example": 2})
+        self.assertEqual(a.windows[0]["fallback_reasons"], {"absent": 3})
+        s = report.summarize(a.windows)
+        self.assertEqual((s["errors"], s["fallback"], s["max_fallback_packs"]), (5, 3, 1))
+        self.assertEqual(s["patchFailures"], 1)
+        self.assertEqual(b.windows[0]["start_s"], 0)
+        self.assertTrue(report.summarize(report.select(a, windows=(2, 2)))["zero_new_errors"])
+
+    def test_unfinished_log_and_missing_fields(self):
+        s, = parse(HEADER + window() + "passes 123 ...\n" + window().split("frame submissions")[0] + "frame submi")
+        self.assertEqual((len(s.windows), s.skipped, s.partial_lines), (1, 1, 1))
+        old, = parse(HEADER.replace(".90", ".43") + window().split("frame submissions")[0].replace(" errors=0", ""))
+        summary = report.summarize(old.windows)
+        self.assertNotIn("zero_new_errors", summary)
+        self.assertNotIn("graphics_setup_ms", summary)
+
+    def test_compare_same_named_logs(self):
+        logs = [BytesIO((HEADER + window(n)).encode()) for n in (100, 200)]
+        text = StringIO()
+        with patch.object(Path, "open", side_effect=logs), redirect_stdout(text):
+            status = report.main(["a/run.log", "b/run.log", "--summary-only", "--format", "json"])
+        self.assertEqual(status, 0)
+        a, b = json.loads(text.getvalue())
+        self.assertNotEqual(a["log"], b["log"])
+        self.assertEqual([a["summary"]["fps"], b["summary"]["fps"]], [10, 20])
+        self.assertNotIn("windows", a)
+
+
+if __name__ == "__main__":
+    unittest.main()

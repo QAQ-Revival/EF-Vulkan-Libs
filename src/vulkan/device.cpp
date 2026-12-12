@@ -23,6 +23,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->device = *device;
     rt->clock={};rt->transitions={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
     rt->metrics.samples.clear();rt->metrics.sampleStart=0;
+    rt->metrics.currentPipelines={};rt->metrics.slowestPipelines={};
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     VkDescriptorSetLayoutBinding extras[]={
@@ -99,8 +100,6 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->commands.clear();
         rt->pools.clear();
         for(auto &[_,p]:rt->pipelines) p.release_variants(d);
-        for(auto &[_,shader]:rt->desc.fragments)
-            for (auto &[_,module]:shader.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
         rt->pipelines.clear();
         rt->layouts.clear();
         rt->desc={};

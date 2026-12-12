@@ -130,6 +130,8 @@ add_library(efruntime STATIC
   src/vulkan/draw/mesh_cache.h
   src/vulkan/draw/packet.cpp src/vulkan/draw/packet.h
   src/vulkan/draw/pipelines.cpp
+  src/vulkan/draw/pipeline_snapshot.cpp src/vulkan/draw/pipeline_snapshot.h
+  src/vulkan/draw/variants.cpp src/vulkan/draw/variants.h
   src/vulkan/draw/pose_sample.h
   src/vulkan/draw/render_targets.cpp
   src/vulkan/draw/sampling.cpp
@@ -185,6 +187,10 @@ endforeach()
 add_executable(uid_unity_tests tests/uid_unity.cpp)
 target_link_libraries(uid_unity_tests PRIVATE efruntime)
 add_test(NAME uid_unity COMMAND uid_unity_tests)
+add_executable(variant_tests tests/variants.cpp)
+target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(variant_tests PRIVATE efruntime user32)
+add_test(NAME variants COMMAND variant_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

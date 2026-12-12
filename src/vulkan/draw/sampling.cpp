@@ -25,7 +25,7 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
             if (i) row<<",";
             row<<(layout.dynamicStride?s.strides[i]:layout.stride[i])<<"/"<<(v.data?v.data->stride:0);
         }
-        row<<" wide="<<slots.wideBlend<<"/"<<bool(layout.wide)
+        row<<" wide="<<slots.wideBlend<<"/"<<(layout.blendOffset!=UINT32_MAX)
            <<" t0="<<in.vertex.stride[0]<<"/"<<bool(slots.get(ef::DrawSlots::VertexViews,0).data)
            <<" cb=";
         for (u32 i=0;i<5;++i) {
@@ -45,7 +45,7 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
         }
         const bool rain=bool(packet.rainSample.data);
         row<<" fx="<<bool(packet.params || packet.glow || packet.cutout.data || rain)<<"/"
-           <<bool(layout.effect(bool(packet.glow),bool(packet.cutout.data),rain).get(slots.wideBlend && layout.wide,rain));
+           <<bool(layout.effect(bool(packet.glow),bool(packet.cutout.data),rain).get(slots.wideBlend && layout.blendOffset!=UINT32_MAX,rain));
         if (in.rainSlot>=0) row<<" rain="<<in.rainSlot<<(rain?"*":"");
         if (packet.glow) row<<" nativeGlow=1";
         if (packet.cutout.data) row<<" cutout=1";
@@ -98,7 +98,7 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
                         else if (same) ++shared;
                         else ++separate;
                     }
-                    pose.add(out.draws[i],index,layout.wide?layout.blendOffset:UINT32_MAX,caller,same);
+                    pose.add(out.draws[i],index,layout.blendOffset,caller,same);
                 }
                 if (layout.perVertex[3]) row<<" vb3="<<native<<"/"<<shared<<"/"<<separate;
                 if (pose.configs || pose.vertices) {

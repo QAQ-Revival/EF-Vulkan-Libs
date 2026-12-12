@@ -1,13 +1,14 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/resources/images.h"
 #include "packet.h"
+#include "variants.h"
 #include <cstring>
 
 namespace ef::vk {
 namespace {
-bool bind_effect(VkCommandBuffer cmd,const GraphicsPipeline::Variant &effect,const ef::Packet &packet,
+bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
                  BatchDraw &draw,bool rain) {
-    const auto pipeline=effect.get(bool(draw.pipeline),rain);
+    const auto pipeline=effect_pipeline(layout,effect,draw.wide,rain);
     if (!pipeline) return false;
     auto d=rt->device;
     auto &recording=rt->recordings[cmd];
@@ -81,22 +82,22 @@ bool bind_effect(VkCommandBuffer cmd,const GraphicsPipeline::Variant &effect,con
 }
 }
 
-void prepare_fx(VkCommandBuffer cmd,const GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw) {
+void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw) {
     const bool rain=bool(packet.rainSample.data);
-    const auto &effect=layout.effect(bool(packet.glow),bool(packet.cutout.data),rain);
-    bool bound=bind_effect(cmd,effect,packet,draw,rain);
+    auto &effect=layout.effect(bool(packet.glow),bool(packet.cutout.data),rain);
+    bool bound=bind_effect(cmd,layout,effect,packet,draw,rain);
     if (rain) {
         if (bound) ++rt->metrics.rainSamples;
         else {
             ++rt->metrics.unavailableRain;
-            if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,effect,packet,draw,false);
+            if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,layout,effect,packet,draw,false);
         }
     }
     if (packet.cutout.data) {
         if (bound) ++rt->metrics.cutouts;
         else {
             ++rt->metrics.unavailableCutouts;
-            if (packet.glow) bound=bind_effect(cmd,layout.glow,packet,draw,false);
+            if (packet.glow) bound=bind_effect(cmd,layout,layout.glow,packet,draw,false);
         }
     }
     if (packet.glow) {

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "efmi/rules.h"
 #include "vulkan/runtime.h"
+#include "vulkan/runtime_state.h"
 #include "glow_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
@@ -451,6 +452,18 @@ ${end} = OpLabel\n
     pi.pColorBlendState=&cb; pi.layout=layout; pi.renderPass=pass;
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
+    const auto &metrics=ef::vk::rt->metrics;
+    CHECK(metrics.deferred==1 && !metrics.builtVariants && !metrics.patched);
+    // Only the original pipeline survives. A later Mod draw must use
+    // private copies, even after the game releases its shader modules.
+    for (auto &stage:stages) {
+        DestroyShaderModule(d,stage.module,nullptr);
+        stage={};
+    }
+    viewport.width=0;
+    vb[0].stride=0;
+    attr[0].location=7;
+    blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries+1;
     VkQueryPool qp;
@@ -559,6 +572,9 @@ ${end} = OpLabel\n
     VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
+    CHECK(metrics.builtVariants && !metrics.failedVariants);
+    std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
+             <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);
     u32 samples[queries+1]{};
     VK(vkGetQueryPoolResults(d,qp,0,queries+1,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
@@ -579,7 +595,6 @@ ${end} = OpLabel\n
     DestroyPipelineLayout(d,layout,nullptr);
     DestroyDescriptorPool(d,descriptors,nullptr);
     DestroyDescriptorSetLayout(d,sl,nullptr);
-    for(auto &s:stages) DestroyShaderModule(d,s.module,nullptr);
     DestroyFramebuffer(d,fb,nullptr);
     for (u32 i=0;i<2;++i) {
         vkDestroyImageView(d,views[i],nullptr);

@@ -6,8 +6,14 @@
 namespace ef::vk {
 // Render targets are properties of a subpass or a dynamic rendering
 // instance. A fragment shader can declare outputs that are not attached.
-static void remember_pass(VkRenderPass pass,const auto &info) {
-    std::vector<PassTargets> subpasses(info.subpassCount);
+static void remember_pass(VkDevice device,VkRenderPass pass,const auto &info,auto create) {
+    auto saved=std::make_shared<RenderPass>();
+    saved->device=device;
+    // Replicate the pass once while the complete subpass graph is valid.
+    // All pipeline snapshots using this pass share the replica.
+    if (create(device,&info,nullptr,&saved->replica)!=VK_SUCCESS) saved->replica=nullptr;
+    auto &subpasses=saved->subpasses;
+    subpasses.resize(info.subpassCount);
     for (u32 i=0;i<info.subpassCount;++i) {
         const auto &sub=info.pSubpasses[i];
         auto &targets=subpasses[i];
@@ -22,17 +28,17 @@ static void remember_pass(VkRenderPass pass,const auto &info) {
         if (sub.pDepthStencilAttachment) attach(8,sub.pDepthStencilAttachment->attachment);
     }
     std::unique_lock lock(rt->guard);
-    rt->desc.passes[pass]=std::move(subpasses);
+    rt->desc.passes[pass]=std::move(saved);
 }
 VkResult VKAPI_CALL onCreateRenderPass(VkDevice d,const VkRenderPassCreateInfo *i,const VkAllocationCallbacks *a,VkRenderPass *pass) {
     auto result=api.CreateRenderPass(d,i,a,pass);
-    if (result==VK_SUCCESS && d==active.load()) remember_pass(*pass,*i);
+    if (result==VK_SUCCESS && d==active.load()) remember_pass(d,*pass,*i,api.CreateRenderPass);
     return result;
 }
 VkResult onCreateRenderPass2(PFN_vkCreateRenderPass2 next,VkDevice d,const VkRenderPassCreateInfo2 *i,
                               const VkAllocationCallbacks *a,VkRenderPass *pass) {
     auto result=next(d,i,a,pass);
-    if (result==VK_SUCCESS && d==active.load()) remember_pass(*pass,*i);
+    if (result==VK_SUCCESS && d==active.load()) remember_pass(d,*pass,*i,next);
     return result;
 }
 void VKAPI_CALL onDestroyRenderPass(VkDevice d,VkRenderPass pass,const VkAllocationCallbacks *a) {

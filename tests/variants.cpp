@@ -1,0 +1,116 @@
+#include "vulkan/runtime_state.h"
+#include "vulkan/draw/variants.h"
+#include "vulkan/draw/pipeline_snapshot.h"
+#include <iostream>
+
+using namespace ef::vk;
+using ef::u32;
+#define CHECK(expr) do { if (!(expr)) { std::cerr<<"Failed at "<<__LINE__<<": "<<#expr<<"\n";return 1;} } while(0)
+namespace {
+unsigned created{},destroyed{},modules{},released{};
+bool invalid{};
+template<class T> T handle(uintptr_t i) {return reinterpret_cast<T>(i);}
+
+VkResult VKAPI_CALL make_pipeline(VkDevice,VkPipelineCache cache,u32 count,const VkGraphicsPipelineCreateInfo *info,
+                                  const VkAllocationCallbacks *,VkPipeline *out) {
+    ++created;
+    const auto &stage=info->pStages[0];
+    const auto &input=*info->pVertexInputState;
+    if (cache || count!=1 || info->renderPass!=handle<VkRenderPass>(13) ||
+        info->layout!=handle<VkPipelineLayout>(12) || stage.module!=handle<VkShaderModule>(11) ||
+        std::string_view(stage.pName)!="main" || stage.pSpecializationInfo->pMapEntries[0].constantID!=7 ||
+        *static_cast<const uint8_t *>(stage.pSpecializationInfo->pData)!=42 ||
+        info->pViewportState->pViewports || info->pViewportState->pScissors ||
+        info->pMultisampleState->pSampleMask[1]!=17 || info->pNext ||
+        input.pVertexAttributeDescriptions[0].format!=VK_FORMAT_R16G16B16A16_UINT ||
+        input.pVertexBindingDescriptions[0].stride!=16) invalid=true;
+    *out=handle<VkPipeline>(14);
+    return VK_SUCCESS;
+}
+}
+
+int main() {
+    auto runtime=std::make_unique<Runtime>();
+    rt=runtime.get();
+    api.CreateGraphicsPipelines=make_pipeline;
+    api.CreateShaderModule=[](VkDevice,const VkShaderModuleCreateInfo *ci,const VkAllocationCallbacks *,VkShaderModule *m) {
+        if (ci->codeSize!=4 || ci->pCode[0]!=17) invalid=true;
+        ++modules;*m=handle<VkShaderModule>(11);return VK_SUCCESS;
+    };
+    api.DestroyShaderModule=[](VkDevice,VkShaderModule,const VkAllocationCallbacks *){++released;};
+    api.DestroyPipeline=[](VkDevice,VkPipeline,const VkAllocationCallbacks *){++destroyed;};
+    api.DestroyRenderPass=[](VkDevice,VkRenderPass,const VkAllocationCallbacks *){++released;};
+    api.DestroyPipelineLayout=[](VkDevice,VkPipelineLayout,const VkAllocationCallbacks *){++released;};
+
+    GraphicsPipeline layout;
+    layout.perVertex[2]=true;layout.stride[2]=12;
+    layout.layout=std::make_shared<PipelineLayout>();
+    layout.layout->layout=handle<VkPipelineLayout>(12);
+    {
+        auto pass=std::make_shared<RenderPass>();
+        pass->replica=handle<VkRenderPass>(13);
+        auto vs=std::make_shared<GraphicsShader>();
+        vs->original={17};vs->replayable=true;
+        auto original=handle<VkShaderModule>(1);
+        rt->desc.graphicsShaders.emplace(original,vs);
+        char name[]="main";
+        uint8_t data=42;
+        VkSpecializationMapEntry key{7,0,1};
+        VkSpecializationInfo constants{1,&key,1,&data};
+        VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        stage.module=original;stage.pName=name;stage.stage=VK_SHADER_STAGE_VERTEX_BIT;stage.pSpecializationInfo=&constants;
+        VkVertexInputBindingDescription binding{2,12,VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attr{1,2,VK_FORMAT_R8G8B8A8_UINT,4};
+        VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;
+        vertex.vertexAttributeDescriptionCount=1;vertex.pVertexAttributeDescriptions=&attr;
+        VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount=2;dynamic.pDynamicStates=states;
+        VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        viewport.viewportCount=viewport.scissorCount=1;
+        viewport.pViewports=handle<const VkViewport *>(1);viewport.pScissors=handle<const VkRect2D *>(1);
+        VkSampleMask mask[]{3,17};
+        VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        samples.rasterizationSamples=VK_SAMPLE_COUNT_64_BIT;samples.pSampleMask=mask;
+        VkPipelineCreationFeedbackCreateInfo feedback{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.stageCount=1;info.pStages=&stage;info.pVertexInputState=&vertex;
+        info.pRasterizationState=&raster;info.pDynamicState=&dynamic;info.pViewportState=&viewport;
+        info.pMultisampleState=&samples;info.renderPass=handle<VkRenderPass>(2);info.pNext=&feedback;
+        plan_variants(info,handle<VkPipelineCache>(4),layout,pass);
+        CHECK(!created && !modules && layout.recipe && !layout.wide);
+        CHECK(rt->metrics.deferred==1 && rt->metrics.possibleVariants==1);
+        CHECK(attr.format==VK_FORMAT_R8G8B8A8_UINT && binding.stride==12);
+        // Unknown extensions cannot survive the call. Dynamic rendering
+        // formats are independent of any application-owned pass.
+        VkBaseInStructure extra{VK_STRUCTURE_TYPE_MAX_ENUM};
+        info.pNext=&extra;
+        CHECK(!PipelineSnapshot().capture(info,pass->replica,false,false));
+        VkFormat format=VK_FORMAT_R8G8B8A8_UNORM;
+        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+        rendering.colorAttachmentCount=1;rendering.pColorAttachmentFormats=&format;
+        info.renderPass=nullptr;info.pNext=&rendering;
+        PipelineSnapshot snapshot;
+        CHECK(snapshot.capture(info,nullptr,false,false));
+        format=VK_FORMAT_UNDEFINED;
+        CHECK(static_cast<const VkPipelineRenderingCreateInfo *>(snapshot.info.pNext)->pColorAttachmentFormats[0]==VK_FORMAT_R8G8B8A8_UNORM);
+        name[0]='X';data=0;key.constantID=0;mask[1]=0;attr={};binding={};stage={};
+        rt->desc.graphicsShaders.clear();
+    }
+    CHECK(!released);
+    CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
+    CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
+    CHECK(!invalid && created==1 && modules==1 && rt->metrics.builtVariants==1);
+    rt->metrics.currentPipelines.original=450;
+    rt->metrics.finish_pipelines(2,640);
+    rt->metrics.finish_pipelines(3,90);
+    CHECK(rt->metrics.slowestPipelines.frame==2 && rt->metrics.slowestPipelines.original==450);
+    rt->metrics.finish_pipelines(4,670);
+    CHECK(rt->metrics.slowestPipelines.frame==4 && !rt->metrics.slowestPipelines.original);
+    layout.release_variants(nullptr);
+    layout={};
+    CHECK(destroyed==1 && released==3);
+    return 0;
+}

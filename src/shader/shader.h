@@ -24,6 +24,7 @@ struct Interface {
     std::vector<Register> cb, t;
     std::vector<u32> sampled;
     std::vector<Register> bindings;
+    VkShaderStageFlags stage{};
 };
 Interface reflect(std::span<const u32> words);
 std::vector<u32> compile_hlsl(std::string_view src, VkShaderStageFlagBits stage, std::string &error);

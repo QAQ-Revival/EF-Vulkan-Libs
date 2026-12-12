@@ -27,6 +27,7 @@ struct CommandState {
     PFN_vkCmdBindIndexBuffer2 bindIndex2{};
     PFN_vkCmdBindVertexBuffers2 bindVertices2{};
 };
+struct PipelineRecipe;
 struct GraphicsPipeline {
     PassTargets targets;
     bool depthTest{},depthWrite{},stencil{};
@@ -35,11 +36,14 @@ struct GraphicsPipeline {
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
+    std::shared_ptr<PipelineRecipe> recipe;
     VkPipeline wide{};
+    bool wideTried{};
     u32 blendOffset=UINT32_MAX;
     struct Variant {
         FragmentMode mode{};
         VkPipeline pipeline[2][2]{}; // wide bone indices, redirected rain sample
+        bool enabled[2]{},tried[2][2]{};
         VkPipeline get(bool wide,bool rain) const {return pipeline[wide][rain];}
     };
     Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
@@ -48,6 +52,10 @@ struct GraphicsPipeline {
         if (cutout) return masked;
         if (emission) return glow;
         return singleSample?rain:script;
+    }
+    Variant &effect(bool emission,bool cutout,bool singleSample) {
+        const auto &self=*this;
+        return const_cast<Variant &>(self.effect(emission,cutout,singleSample));
     }
     void release_variants(VkDevice device) const {
         if (wide) api.DestroyPipeline(device,wide,nullptr);

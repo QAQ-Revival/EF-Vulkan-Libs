@@ -1,0 +1,345 @@
+"""Compare EF-Vulkan-Libs performance windows using only the Python standard library.
+
+    python -B tools/frame_report.py before.log after.log --start 50 --end 170
+    python -B tools/frame_report.py run.log --last 6 --format json
+
+Times are elapsed seconds within each launch. Include whole intervals overlapping
+[start, end). Percentiles belong to a single interval and cannot be pooled.
+"""
+import argparse
+import csv
+from dataclasses import dataclass, field
+import json
+import math
+from pathlib import Path
+import re
+import sys
+
+
+NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?"
+PAIR = re.compile(rf"(?:^|\s)([\w./()-]+)=({NUMBER})(?=\s|;|$)")
+READY = "EF-Vulkan-Libs ready "
+SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures")
+PATCH_COUNTERS = ("patched", "patchFailures")
+
+
+def numbers(line):
+    return {k: int(v) if v.isdigit() else float(v) for k, v in PAIR.findall(line)
+            if math.isfinite(float(v))}
+
+
+def copy_values(row, values, fields):
+    for key, column in fields.items():
+        if key in values:
+            row[column] = values[key]
+
+
+def add_line(row, line):
+    if line.startswith("game fps="):
+        copy_values(row, numbers(line), {"fps": "fps", "presents/s": "presents_s",
+                    "p50": "p50_ms", "p95": "p95_ms", "p99": "p99_ms"})
+    elif line.startswith("game frames="):
+        clock = re.search(r"\bclock=(\S+)", line)
+        row["clock"] = clock[1] if clock else "?"
+        copy_values(row, numbers(line), {
+            "frames": "frames", "seconds": "seconds", "hash": "hash_ms_f", "script": "script_ms_f",
+            "binding": "binding_ms_f", "shader(included)": "shader_included_ms_f", "UI": "ui_ms_f",
+            "uploadKB": "upload_kb_f", "constantKB": "constant_kb_f", "storageKB": "storage_kb_f",
+        })
+    elif line.startswith("scripts=") and "fallback=" in line:
+        values = numbers(line)
+        copy_values(row, values, {k: k for k in (
+            "scripts", "fallback", "presents", "indexed", "hashed", "skipped", "replaced", "unavailable", "unmapped")})
+        copy_values(row, values, {k: k + "_total" for k in SCRIPT_COUNTERS})
+    elif line.startswith("setup interval "):
+        values = numbers(line)
+        row["_setup"] = True
+        fields = {"graphicsSetup": "graphics_setup_ms", "patch(included)": "patch_ms",
+                  "textureDecode": "decode_ms", "HLSL": "hlsl_ms", "computePipelines": "compute_pipelines_ms",
+                  "firstUse": "first_use_ms", "background": "background_ms"}
+        # Preserve newly introduced counters without guessing whether they add up.
+        row.update((fields.get(k, "setup_" + k), v) for k, v in values.items())
+    elif line.startswith("variants "):
+        row.update(("variants_" + k, v) for k, v in numbers(line).items())
+    elif line.startswith("slowest frame="):
+        row.update(("slowest_" + k, v) for k, v in numbers(line).items())
+    elif line.startswith("draw lock "):
+        copy_values(row, numbers(line), {"waits": "lock_waits", "ms/frame": "lock_ms_f", "longestMs": "lock_max_ms"})
+    elif line.startswith("compute CPU ms/frame "):
+        copy_values(row, numbers(line), {
+            "submit": "submit_ms_f", "fence": "fence_ms_f", "imageFence": "image_fence_ms_f",
+            "core": "core_ms_f", "readback": "readback_ms_f", "readbackKB": "readback_kb_f",
+            "inputKB/frame": "compute_input_kb_f", "GPU": "gpu_dispatches", "images": "compute_images",
+            "small": "small", "cpuHead": "cpu_head", "gpuHead": "gpu_head",
+        })
+    elif line.startswith("compute samples="):
+        values = numbers(line.replace("GPU us/sample=", "gpu_us=").replace("CPU fence us/sample=", "wait_us="))
+        copy_values(row, values, {"samples": "compute_samples", "gpu_us": "gpu_us_sample", "wait_us": "fence_us_sample"})
+    elif line.startswith("mesh hits="):
+        copy_values(row, numbers(line), {"residentUploadKB/frame": "resident_upload_kb_f",
+                                         "streamedKB/frame": "streamed_kb_f", "residentKB": "resident_kb"})
+    elif line.startswith("texture uploads "):
+        copy_values(row, numbers(line), {"KB": "texture_hash_kb", "ms": "texture_hash_ms", "views": "restored_views"})
+    elif line.startswith("snapshot hits="):
+        values = numbers(line.partition(";")[0].replace("patch failures=", "patchFailures="))
+        copy_values(row, values, {k: k + "_total" for k in PATCH_COUNTERS})
+    elif line.startswith("fallback "):
+        if reason := re.fullmatch(r"fallback (\d+) x (.+)", line):
+            row.setdefault("fallback_reasons", {})[reason[2]] = int(reason[1])
+    elif reason := re.fullmatch(r"(\d+) x (.+)", line):
+        # diagnostics() prints the current VM's cumulative top five, not
+        # necessarily the reasons for this window's individual failures.
+        row.setdefault("script_diagnostics_total", {})[reason[2]] = int(reason[1])
+
+
+@dataclass
+class Session:
+    version: str = "?"
+    build: str = ""
+    windows: list = field(default_factory=list)
+    partial_lines: int = 0
+    skipped: int = 0
+    elapsed: float = 0
+    previous: dict = field(default_factory=dict)
+    reloads: int = 0
+    fallback_packs: int | None = None
+
+    @property
+    def revision(self):
+        return int(self.version.split(".")[-1]) if re.fullmatch(r"0\.1\.0\.\d+", self.version) else 0
+
+    def finish(self, row, complete=False):
+        if row is None:
+            return
+        start = self.elapsed
+        self.elapsed = round(self.elapsed + max(row.get("seconds", 0), 0), 9)
+        required = ("fps", "presents_s", "p50_ms", "p95_ms", "p99_ms", "frames", "fallback")
+        # Since .63 the submissions line terminates every report. The live
+        # stream is flushed several times before that line is written.
+        if (self.elapsed <= start or not all(k in row for k in required)
+                or (self.revision >= 63 and not complete)):
+            self.skipped += 1
+            return
+        row.update(window=len(self.windows) + self.skipped + 1, start_s=start, end_s=self.elapsed)
+        row["reloads"] = self.reloads
+        if self.fallback_packs is not None:
+            row["fallback_packs"] = self.fallback_packs
+        resets = ["F10"] if self.reloads else []
+        # VM statistics are cumulative. Draw fallback and GPU dispatches
+        # already cover just this interval. F10 replaces only the VM.
+        for group, label in ((SCRIPT_COUNTERS, "script"), (PATCH_COUNTERS, "patch")):
+            current = {k: row[k + "_total"] for k in group if k + "_total" in row}
+            dropped = any(v < self.previous.get(k, 0) for k, v in current.items())
+            if dropped:
+                resets.append(label)
+            for k, v in current.items():
+                row[k] = v - (0 if dropped else self.previous.get(k, 0))
+                self.previous[k] = v
+        row["reset"] = "+".join(resets)
+        self.reloads = 0
+        if not row.pop("_setup", False) and self.revision >= 52:
+            # The runtime omits the entire setup line on idle intervals.
+            row.update(graphics_setup_ms=0, patch_ms=0, decode_ms=0, hlsl_ms=0,
+                       first_use_ms=0, compute_pipelines_ms=0, background_ms=0)
+        if "graphics_setup_ms" in row:
+            row["graphics_ms_s"] = row["graphics_setup_ms"] / row["seconds"]
+        self.windows.append(row)
+
+
+def parse(stream):
+    """Read a binary log stream without retaining individual draw observations."""
+    session = Session()
+    partial = None
+    for raw in stream:
+        if not raw.endswith(b"\n"):
+            session.partial_lines += 1
+            continue
+        if raw.startswith((b"passes ", b"transition ")):
+            continue
+        line = raw.decode("utf-8-sig", errors="replace").strip()
+        if line.startswith(READY):
+            session.finish(partial)
+            if session.version != "?" or session.windows or session.skipped:
+                yield session
+            name, _, build = line[len(READY):].partition(" ")
+            session, partial = Session(name, build), None
+        elif line.startswith("scripts=") and "instructions=" in line:
+            session.fallback_packs = numbers(line).get("fallbackPacks")
+        elif line.startswith("F10 reloaded "):
+            session.finish(partial)
+            partial = None
+            session.reloads += 1
+            session.fallback_packs = numbers(line).get("fallbackPacks")
+            for key in SCRIPT_COUNTERS:
+                session.previous.pop(key, None)
+        elif line.startswith("game fps="):
+            session.finish(partial)
+            partial = {}
+            add_line(partial, line)
+        elif partial is not None:
+            if line.startswith("frame submissions "):
+                session.finish(partial, complete=True)
+                partial = None
+            else:
+                add_line(partial, line)
+    session.finish(partial)
+    yield session
+
+
+def summarize(rows):
+    """Aggregate counts and times, never average FPS or per-interval percentiles."""
+    seconds = sum(r["seconds"] for r in rows)
+    frames = sum(r["frames"] for r in rows)
+    worst = max(rows, key=lambda r: r["p99_ms"])
+    out = dict(windows=len(rows), start_s=rows[0]["start_s"], end_s=rows[-1]["end_s"],
+               seconds=seconds, frames=frames, fps=frames / seconds,
+               presents_s=sum(r.get("presents", r["presents_s"] * r["seconds"]) for r in rows) / seconds,
+               worst_window=worst["window"], worst_p99_ms=worst["p99_ms"],
+               counter_resets=sum(bool(r["reset"]) for r in rows))
+    common = set(rows[0]).intersection(*rows[1:])
+    totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
+              "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
+              "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb")
+    for key in totals:
+        if key in common:
+            out[key] = sum(r[key] for r in rows)
+    for key in sorted(common):
+        if key.endswith("_f") and frames:
+            out[key] = sum(r[key] * r["frames"] for r in rows) / frames
+    if "graphics_setup_ms" in out:
+        out["graphics_ms_s"] = out["graphics_setup_ms"] / seconds
+    if "errors" in out:
+        out["zero_new_errors"] = out["errors"] == 0
+    if "lock_max_ms" in common:
+        out["lock_max_ms"] = max(r["lock_max_ms"] for r in rows)
+    if "fallback_packs" in common:
+        out["max_fallback_packs"] = max(r["fallback_packs"] for r in rows)
+    samples = sum(r.get("compute_samples", 0) for r in rows)
+    if samples:
+        out["compute_samples"] = samples
+        for key in ("gpu_us_sample", "fence_us_sample"):
+            sampled = [r for r in rows if r.get("compute_samples")]
+            if all(key in r for r in sampled):
+                out[key] = sum(r[key] * r["compute_samples"] for r in sampled) / samples
+    slowest = max(rows, key=lambda r: r.get("slowest_intervalMs", 0))
+    out.update((k, v) for k, v in slowest.items() if k.startswith("slowest_"))
+    for key in ("deferred", "immediate", "candidates", "built", "failed", "createMs", "longestMs", "firstDrawMs", "firstPatchMs"):
+        column = "variants_" + key
+        if any(column in r for r in rows):
+            out[column] = (max if key == "longestMs" else sum)(r.get(column, 0) for r in rows)
+    return out
+
+
+def select(session, start=0, end=math.inf, last=None, windows=(1, math.inf)):
+    kept = [r for r in session.windows if r["end_s"] > start and r["start_s"] < end
+            and windows[0] <= r["window"] <= windows[1]]
+    return kept[-last:] if last else kept
+
+
+def fmt(value):
+    if value is None or value == "":
+        return "-"
+    return f"{value:.5g}" if isinstance(value, float) else str(value)
+
+
+def table(report, summary_only):
+    s = report["summary"]
+    print(f'[{report["log"]}] {report["version"]} {report["build"]}  '
+          f'incomplete={report["skipped"]} partial-lines={report["partial_lines"]}')
+    if not s:
+        print("No complete windows selected.")
+        return
+    if not summary_only:
+        columns = ("window", "start_s", "end_s", "clock", "frames", "fps", "presents_s",
+                   "p50_ms", "p95_ms", "p99_ms", "graphics_setup_ms", "patch_ms",
+                   "core_ms_f", "submit_ms_f", "fence_ms_f", "image_fence_ms_f",
+                   "lock_ms_f", "lock_max_ms", "upload_kb_f", "compute_input_kb_f", "readback_kb_f",
+                   "readback_ms_f", "fallback", "errors", "patchFailures", "reset")
+        if "variants_createMs" in s:
+            columns += ("variants_built", "variants_failed", "variants_createMs", "variants_longestMs")
+        if "slowest_intervalMs" in s:
+            columns += ("slowest_intervalMs", "slowest_gamePipelineMs", "slowest_setupMs", "slowest_firstDrawMs")
+        print(" ".join(columns))
+        for r in report["windows"]:
+            print(" ".join(fmt(r.get(k)) for k in columns))
+            if r.get("errors") and r.get("script_diagnostics_total"):
+                print("  VM diagnostics (cumulative)", r["script_diagnostics_total"])
+            if r.get("fallback_reasons"):
+                print("  Draw fallback", r["fallback_reasons"])
+    for label, keys in (
+        ("Summary", "windows start_s end_s seconds frames fps presents_s worst_window worst_p99_ms"),
+        ("Setup", "graphics_setup_ms patch_ms graphics_ms_s hlsl_ms compute_pipelines_ms decode_ms"),
+        ("Compute", "gpu_dispatches submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
+        ("Transfers", "upload_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
+        ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
+        ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
+        ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
+    ):
+        if label == "Variants" and "variants_built" not in s:
+            continue
+        if label == "Slowest" and "slowest_intervalMs" not in s:
+            continue
+        print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("logs", type=Path, nargs="+")
+    parser.add_argument("--start", type=float, default=0, help="elapsed seconds, start of overlap range")
+    parser.add_argument("--end", type=float, default=math.inf, help="elapsed seconds, exclusive end")
+    parser.add_argument("--windows", metavar="FIRST:LAST", help="inclusive, 1-based interval numbers")
+    parser.add_argument("--last", type=int, help="last N selected intervals per launch")
+    parser.add_argument("--summary-only", action="store_true")
+    parser.add_argument("--format", choices=("text", "csv", "json"), default="text")
+    args = parser.parse_args(argv)
+    if not (0 <= args.start < args.end) or (args.last is not None and args.last <= 0):
+        parser.error("expected 0 <= start < end and a positive --last")
+    bounds = (1, math.inf)
+    if args.windows:
+        if not re.fullmatch(r"\d+:\d+", args.windows):
+            parser.error("use --windows FIRST:LAST")
+        bounds = tuple(map(int, args.windows.split(":")))
+        if not 1 <= bounds[0] <= bounds[1]:
+            parser.error("invalid window range")
+    reports = []
+    for index, path in enumerate(args.logs, 1):
+        try:
+            with path.open("rb") as stream:
+                for run, session in enumerate(parse(stream), 1):
+                    rows = select(session, args.start, args.end, args.last, bounds)
+                    report = dict(log=f"{index}:{path.name}#{run}", version=session.version, build=session.build,
+                                  partial_lines=session.partial_lines, skipped=session.skipped,
+                                  summary=summarize(rows) if rows else {})
+                    if not args.summary_only:
+                        report["windows"] = rows
+                    reports.append(report)
+        except OSError as exc:
+            parser.error(str(exc))
+    if args.format == "json":
+        print(json.dumps(reports, ensure_ascii=False, indent=2, allow_nan=False))
+    elif args.format == "csv":
+        flat = []
+        for report in reports:
+            meta = {k: v for k, v in report.items() if k not in ("summary", "windows")}
+            flat.extend(meta | row for row in report.get("windows", [report["summary"]]))
+        if flat:
+            writer = csv.DictWriter(sys.stdout, fieldnames=list(dict.fromkeys(k for row in flat for k in row)),
+                                    lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(flat)
+    else:
+        print("Full intervals; _f = per game frame; patch included in graphics_setup_ms; "
+              "errors = counter deltas; '-' = unavailable. Percentiles are per window.")
+        for report in reports:
+            table(report, args.summary_only)
+        if len(reports) > 1:
+            columns = ("seconds", "fps", "presents_s", "worst_p99_ms", "graphics_ms_s",
+                       "core_ms_f", "fence_ms_f", "lock_ms_f", "fallback", "errors")
+            print("\nlog", *columns)
+            for report in reports:
+                print(report["log"], *(fmt(report["summary"].get(k)) for k in columns))
+    return 0 if any(r["summary"] for r in reports) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

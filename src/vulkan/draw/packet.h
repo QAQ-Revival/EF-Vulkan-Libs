@@ -10,6 +10,7 @@ struct BatchDraw {
     std::array<Bound,16> vb{};
     std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
+    bool wide{};
     VkDescriptorSet extra{};
     ef::Draw draw{};
     u32 instances{},start{};
@@ -20,8 +21,8 @@ struct BatchDraw {
 ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::string_view name);
 void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::Input &input);
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,BatchDraw &draw);
-void prepare_fx(VkCommandBuffer cmd,const GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw);
-bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,
+void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw);
+bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &layout,
     const ef::Input &in,const ef::Packet &packet,BatchDraw &draw);
 void record_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const BatchDraw &draw);
 void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input &in,const ef::Output &out,

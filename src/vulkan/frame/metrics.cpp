@@ -59,6 +59,18 @@ void log_frame() {
                <<" graphicsSetup="<<rt->metrics.graphicsSetup.per(1)<<" patch(included)="<<rt->metrics.patchCost.per(1)
                <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
     }
+    auto &m=rt->metrics;
+    if (m.deferred || m.immediate || m.builtVariants || m.failedVariants || m.variantFirstUse.ns)
+        rt->log<<"variants deferred="<<std::exchange(m.deferred,0ull)<<" immediate="<<std::exchange(m.immediate,0ull)
+               <<" candidates="<<std::exchange(m.possibleVariants,0ull)<<" built="<<std::exchange(m.builtVariants,0ull)
+               <<" failed="<<std::exchange(m.failedVariants,0ull)<<" createMs="<<m.variantCost.per(1)
+               <<" longestMs="<<std::exchange(m.longestVariantNs,0ull)/1e6
+               <<" firstDrawMs="<<m.variantFirstUse.per(1)<<" firstPatchMs="<<m.variantPatch.per(1)<<std::endl;
+    // Driver calls on game threads can overlap. These are costs observed
+    // during the longest game frame, not a partition of its wall time.
+    const auto slow=std::exchange(m.slowestPipelines,{});
+    if (slow.interval) rt->log<<"slowest frame="<<slow.frame<<" intervalMs="<<slow.interval/1e6
+        <<" gamePipelineMs="<<slow.original/1e6<<" setupMs="<<slow.setup/1e6<<" firstDrawMs="<<slow.firstUse/1e6<<'\n';
     rt->log<<"draw lock waits="<<std::exchange(rt->metrics.lockStalls,0ull)<<" ms/frame="<<rt->metrics.lockWait.per(frames)
            <<" longestMs="<<std::exchange(rt->metrics.longestLockNs,0ull)/1e6<<std::endl;
     if (compute.samples) rt->log<<"compute samples="<<compute.samples

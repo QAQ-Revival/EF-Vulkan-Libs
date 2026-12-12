@@ -12,8 +12,13 @@ struct Timing {
     uint64_t ns{};
     struct Measure {
         Timing &t;
+        uint64_t *frameCost{};
         std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
-        ~Measure(){ t.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(); }
+        ~Measure(){
+            const auto cost=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+            t.ns+=cost;
+            if (frameCost) *frameCost+=cost;
+        }
     };
     double per(u32 n) {return double(std::exchange(ns,0ull))/(std::max(1u,n)*1e6);}
 };
@@ -36,6 +41,19 @@ struct Metrics {
     uint64_t nativeDraws{},emissions{},unavailableGlow{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
+    Timing variantCost,variantFirstUse,variantPatch;
+    struct PipelineFrame {
+        uint64_t frame{},interval{},original{},setup{},firstUse{};
+    } currentPipelines,slowestPipelines;
+    void finish_pipelines(u32 frame,uint64_t interval) {
+        if (interval>slowestPipelines.interval) {
+            slowestPipelines=currentPipelines;
+            slowestPipelines.frame=frame;
+            slowestPipelines.interval=interval;
+        }
+        currentPipelines={};
+    }
+    uint64_t deferred{},immediate{},possibleVariants{},builtVariants{},failedVariants{},longestVariantNs{};
     uint64_t textureHashBytes{},gameImagesRead{};
     uint64_t lockStalls{},longestLockNs{};
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};

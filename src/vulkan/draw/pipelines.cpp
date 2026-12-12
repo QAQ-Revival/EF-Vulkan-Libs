@@ -1,6 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
-#include "shader/patch.h"
+#include "variants.h"
 #include "shader/discard.h"
 #include <algorithm>
 
@@ -23,10 +23,17 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                 reflected.rainSlot=rain?rain->texture:rain_texture(words,reflected);
                 reflected.singleRainSample=rain.has_value();
             }
-            if ((legacy || native || rain) && rt->fxLayout) {
-                auto &fragment=rt->desc.fragments[*out];
-                fragment.original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
-                fragment.rain=rain;
+            const bool effects=(legacy || native || rain) && rt->fxLayout;
+            const bool replayable=!ci->flags && !ci->pNext &&
+                (reflected.stage==VK_SHADER_STAGE_VERTEX_BIT || reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT);
+            if (effects || replayable) {
+                auto source=std::make_shared<GraphicsShader>();
+                source->device=d;
+                source->effects=effects;
+                source->replayable=replayable;
+                source->original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
+                source->rain=rain;
+                rt->desc.graphicsShaders[*out]=std::move(source);
             }
             rt->desc.shaders[*out]=std::move(reflected);
         } catch (...) { ++rt->metrics.unavailable; }
@@ -36,11 +43,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
 void VKAPI_CALL onDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks *a) {
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
-        auto it=rt->desc.fragments.find(m);
-        if (it!=rt->desc.fragments.end()) {
-            for (auto &[_,module]:it->second.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
-            rt->desc.fragments.erase(it);
-        }
+        rt->desc.graphicsShaders.erase(m);
         rt->desc.shaders.erase(m);
     }
     api.DestroyShaderModule(d,m,a);
@@ -70,85 +73,26 @@ void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const
     api.DestroyPipelineLayout(d,layout,a);
 }
 
-static void make_fx_pipeline(const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
-                      const GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,bool wide,bool rain=false) {
-    auto &out=effect.pipeline[wide][rain];
-    const auto mode=effect.mode;
-    for(u32 i=0;i<original.stageCount;++i) {
-        if (original.pStages[i].stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
-        auto entry=rt->desc.fragments.find(original.pStages[i].module);
-        if(entry==rt->desc.fragments.end()) return;
-        auto &fragment=entry->second;
-        if (rain && !fragment.rain) return;
-        auto [it,created]=fragment.variants.try_emplace(std::tuple{layout.layout->extras,mode,rain});
-        if (created) {
-            std::string error;
-            auto patch=[&] {
-                Timing::Measure timer{rt->metrics.patchCost};
-                if (mode!=FragmentMode::Script)
-                    return ef::material_fragment(fragment.original,layout.layout->extras,mode,error,
-                                                 rain?&*fragment.rain:nullptr);
-                return ef::patch_fragment(fragment.original,layout.ps,layout.layout->extras,
-                                          rt->scripts.shader_rules(),error);
-            }();
-            if (patch.words.empty()) {
-                if (!error.empty() && ++rt->metrics.patchFailed<=10)
-                    rt->log<<(mode==FragmentMode::Script?"ShaderRegex: ":"Native material: ")<<error.substr(0,220)<<std::endl;
-                return;
-            }
-            VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            shader.codeSize=patch.words.size()*4;shader.pCode=patch.words.data();
-            if (api.CreateShaderModule(rt->device,&shader,nullptr,&it->second)!=VK_SUCCESS) {
-                it->second=nullptr;return;
-            }
-            ++rt->metrics.patched;
-        }
-        if (!it->second) return;
-        auto variant=original;
-        auto stages=std::vector(original.pStages,original.pStages+original.stageCount);
-        stages[i].module=it->second;
-        variant.pStages=stages.data();
-        variant.layout=layout.layout->extended;
-        if (api.CreateGraphicsPipelines(rt->device,cache,1,&variant,nullptr,&out)!=VK_SUCCESS) out=nullptr;
-        return;
-    }
-}
-
-static void make_effects(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,
-                         GraphicsPipeline &layout,bool wide) {
-    if (!layout.layout || !layout.layout->extended || !layout.perVertex[0] || !layout.perVertex[2] ||
-        (info.flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) return;
-    const auto &ps=layout.ps;
-    if ((ps.outputs==3 || ps.outputs==31) && !rt->scripts.shader_rules().empty())
-        make_fx_pipeline(info,cache,layout,layout.script,wide);
-    if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.rain,wide,true);
-    if (!ps.uv0) return;
-    const auto &features=rt->scripts.stats().features;
-    const bool emission=features.glow && ps.outputs==3 && ps.color0;
-    if (emission) {
-        make_fx_pipeline(info,cache,layout,layout.glow,wide);
-        if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.glow,wide,true);
-    }
-    if (features.cutout) {
-        layout.masked.mode=emission?FragmentMode::MaskedGlow:FragmentMode::Cutout;
-        make_fx_pipeline(info,cache,layout,layout.masked,wide);
-        if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.masked,wide,true);
-    }
-}
-
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
+    const auto start=std::chrono::steady_clock::now();
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
     if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;
+    const auto driver=std::chrono::steady_clock::now()-start;
     std::unique_lock lock(rt->guard);
-    Timing::Measure setup{rt->metrics.graphicsSetup};
+    auto &frame=rt->metrics.currentPipelines;
+    frame.original+=std::chrono::duration_cast<std::chrono::nanoseconds>(driver).count();
+    Timing::Measure setup{rt->metrics.graphicsSetup,&frame.setup};
     for (u32 i = 0; i < count; ++i) {
         if (!out[i] || !info[i].pVertexInputState) continue;
         auto &input = *info[i].pVertexInputState;
         GraphicsPipeline layout{};
-        const auto pass=rt->desc.passes.find(info[i].renderPass);
-        if (pass!=rt->desc.passes.end() && info[i].subpass<pass->second.size())
-            layout.targets=pass->second[info[i].subpass];
+        std::shared_ptr<RenderPass> pass;
+        auto found=rt->desc.passes.find(info[i].renderPass);
+        if (found!=rt->desc.passes.end() && info[i].subpass<found->second->subpasses.size()) {
+            pass=found->second;
+            layout.targets=pass->subpasses[info[i].subpass];
+        }
         if (const auto *depth=info[i].pDepthStencilState;depth && (!layout.targets.known || layout.targets.depth)) {
             layout.depthTest=depth->depthTestEnable;
             layout.depthWrite=depth->depthWriteEnable;
@@ -193,29 +137,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.perVertex[b.binding]=true;
             layout.stride[b.binding]=b.stride;
         }
-        make_effects(info[i],cache,layout,false);
-        // Build the wider bone-index variant while the game still owns the
-        // shader modules, render pass and the full pipeline create chain.
-        if (layout.fixed && layout.perVertex[2] && input.vertexAttributeDescriptionCount) {
-            auto attrs=std::vector(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
-            bool change=false;
-            for(auto &attr:attrs) if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) {
-                layout.blendOffset=attr.offset;
-                attr.format=VK_FORMAT_R16G16B16A16_UINT;
-                change=true;
-            }
-            if (change && !(info[i].flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) {
-                auto bindings=std::vector(input.pVertexBindingDescriptions,input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount);
-                for (auto &b:bindings) if (b.binding==2) b.stride=layout.stride[2]==4?8:16;
-                auto vertex=input;
-                vertex.pVertexBindingDescriptions=bindings.data();
-                vertex.pVertexAttributeDescriptions=attrs.data();
-                auto variant=info[i];
-                variant.pVertexInputState=&vertex;
-                api.CreateGraphicsPipelines(d,cache,1,&variant,nullptr,&layout.wide);
-                if (layout.wide) make_effects(variant,cache,layout,true);
-            }
-        }
+        if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         rt->pipelines[out[i]] = std::move(layout);
     }
     return r;

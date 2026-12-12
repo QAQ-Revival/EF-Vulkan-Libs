@@ -52,16 +52,30 @@ struct Framebuffer {
     VkExtent2D extent{};
     std::vector<VkImageView> views;
 };
+// Pipelines can outlive the game's shader modules and render pass. Only
+// private replicas are used for variants created after the original call.
+struct RenderPass {
+    VkDevice device{};
+    VkRenderPass replica{};
+    std::vector<PassTargets> subpasses;
+    ~RenderPass() {if (replica) api.DestroyRenderPass(device,replica,nullptr);}
+};
+struct GraphicsShader {
+    VkDevice device{};
+    VkShaderModule replica{};
+    std::vector<u32> original;
+    std::optional<RainSample> rain;
+    std::map<std::tuple<u32,FragmentMode,bool>,VkShaderModule> variants;
+    bool replayable{},effects{};
+    ~GraphicsShader() {
+        if (replica) api.DestroyShaderModule(device,replica,nullptr);
+        for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);
+    }
+};
 struct DescriptorState {
     uint64_t nextVersion{};
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
-    struct Fragment {
-        std::vector<u32> original;
-        // The same fragment can be used by legacy and native characters.
-        std::optional<RainSample> rain;
-        std::map<std::tuple<u32,FragmentMode,bool>,VkShaderModule> variants;
-    };
-    std::unordered_map<VkShaderModule,Fragment> fragments;
+    std::unordered_map<VkShaderModule,std::shared_ptr<GraphicsShader>> graphicsShaders;
     struct ImageInfo {
         u32 width,height,mips,format,hash{};
         uint64_t serial{};
@@ -88,7 +102,7 @@ struct DescriptorState {
         VkComponentMapping components;
     };
     std::unordered_map<VkImageView,ViewInfo> imageViews;
-    std::unordered_map<VkRenderPass,std::vector<PassTargets>> passes;
+    std::unordered_map<VkRenderPass,std::shared_ptr<RenderPass>> passes;
     std::unordered_map<VkFramebuffer,std::shared_ptr<Framebuffer>> frames;
     std::unordered_map<VkShaderModule,ef::Interface> shaders;
     std::unordered_map<VkDescriptorSetLayout,std::shared_ptr<SetShape>> shapes;
