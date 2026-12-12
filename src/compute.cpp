@@ -1,9 +1,11 @@
 #include "shader.h"
+#include "images.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <set>
 
 namespace ef {
 // Ask the game device for one unused queue so render passes never have to
@@ -31,6 +33,7 @@ bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkG
         it->pQueuePriorities=priorities.data();
         ci.queueCreateInfoCount=u32(infos.size());
         ci.pQueueCreateInfos=infos.data();
+        for (auto &q:infos) families.push_back(q.queueFamilyIndex);
         return true;
     }
     return false;
@@ -44,7 +47,9 @@ namespace {
     X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreateBuffer) X(GetBufferMemoryRequirements) \
     X(AllocateMemory) X(BindBufferMemory) X(MapMemory) X(UnmapMemory) X(FreeMemory) X(DestroyBuffer) \
     X(CreateBufferView) X(DestroyBufferView) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdDispatch) \
-    X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(WaitForFences) X(ResetFences) X(DestroyFence)
+    X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(WaitForFences) X(ResetFences) X(DestroyFence) \
+    X(CreateImage) X(GetImageMemoryRequirements) X(BindImageMemory) X(CreateImageView) X(DestroyImage) \
+    X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdClearColorImage) X(CmdCopyImage) X(CreateSampler) X(DestroySampler)
 struct Kernel {
     VkPipeline pipeline{};
     VkPipelineLayout layout{};
@@ -86,6 +91,10 @@ struct Kernels::Impl {
     std::vector<VkBufferView> views;
     std::map<std::filesystem::path,Kernel> cache;
     std::ostream *log{};
+    std::vector<u32> families;
+    View blank,blankUint,discard;
+    std::set<std::pair<std::filesystem::path,u32>> reported;
+    VkSampler sampler{};
     bool lost{};
 
     void clear_views() {
@@ -110,6 +119,8 @@ struct Kernels::Impl {
     }
     ~Impl() {
         if (!d) return;
+        if (sampler) DestroySampler(d,sampler,nullptr);
+        blank={};blankUint={};discard={};
         if (pool) DestroyCommandPool(d,pool,nullptr);
         if (fence) DestroyFence(d,fence,nullptr);
         clear_cache();clear_buffer();
@@ -120,7 +131,7 @@ struct Kernels::Impl {
         clear_buffer();
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size=std::max<size_t>((size+65535)&~size_t(65535),1<<20);
-        bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|
+        bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|
             VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
         if (CreateBuffer(d,&bi,nullptr,&scratch)!=VK_SUCCESS) return false;
         VkMemoryRequirements r{};
@@ -140,11 +151,10 @@ struct Kernels::Impl {
         }
         return false;
     }
+#include "image_upload.inl"
     bool create(Kernel &k,const std::filesystem::path &path) {
-        std::ifstream in(path,std::ios::binary);
-        if (!in) return false;
-        std::string source{std::istreambuf_iterator<char>(in),{}};
-        if (source.starts_with("\xef\xbb\xbf")) source.erase(0,3);
+        std::string source;
+        if (!include_file(path,source,0)) return false;
         std::string error;
         auto words=compile_hlsl(source,VK_SHADER_STAGE_COMPUTE_BIT,error);
         if (words.empty()) {
@@ -155,9 +165,10 @@ struct Kernels::Impl {
         std::vector<VkDescriptorSetLayoutBinding> entries;
         std::map<VkDescriptorType,u32> counts;
         for (auto &r:k.slots.bindings) {
-            if (r.set!=0 || r.binding>=208 || std::any_of(entries.begin(),entries.end(),[&](auto &e){return e.binding==r.binding;})) return false;
+            if (r.set!=0 || r.binding>=240 || std::any_of(entries.begin(),entries.end(),[&](auto &e){return e.binding==r.binding;})) return false;
             switch(r.type) {
             case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_SAMPLER:
             case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: break;
             default:return false;
             }
@@ -194,16 +205,27 @@ struct Kernels::Impl {
         for (auto n:cs.groups) if (n>65535) return false;
         auto [it,created]=cache.try_emplace(path);
         auto &k=it->second;
-        if (created && !create(k,path)) return false;
+        if (created && !create(k,path)) {
+            *log<<"Could not make compute pipeline "<<path.filename().string()<<std::endl;
+            return false;
+        }
         if (!k.pipeline) return false;
         const auto &bindings=k.slots.bindings;
+        std::vector<VkDescriptorImageInfo> images(bindings.size());
+        for (size_t i=0;i<bindings.size();++i)
+            if (texture_type(bindings[i].type) && !image_binding(bindings[i],cs,images[i])) {
+                if (reported.emplace(path,bindings[i].binding).second)
+                    *log<<"Image binding failed: "<<path.filename().string()<<" "<<bindings[i].binding<<std::endl;
+                return false;
+            }
         std::vector<VkDescriptorBufferInfo> infos;
         std::vector<std::span<const unsigned char>> inputs;
         std::vector<OutputRange> outputs;
         size_t cursor=0;
         for (auto &r:bindings) {
+            if (texture_type(r.type)) {infos.emplace_back();inputs.emplace_back();continue;}
             View v;
-            if (r.binding>=192) v=cs.uav[r.binding-192];
+            if (r.binding>=192 && r.binding<208) v=cs.uav[r.binding-192];
             else if (r.binding>=32 && r.binding<160) v=cs.inputs[r.binding-32];
             else if (r.binding<16) v=cs.cb[r.binding];
             else return false;
@@ -217,19 +239,22 @@ struct Kernels::Impl {
             if (r.binding>=192) outputs.push_back({v,cursor,data.size()});
             cursor+=(length+255)&~size_t(255);
         }
-        if (!cursor || !allocate(cursor)) return false;
+        if (cursor && !allocate(cursor)) return false;
         clear_views();
         views.resize(bindings.size());
         std::vector<VkWriteDescriptorSet> writes;
         for (size_t i=0;i<bindings.size();++i) {
             auto &r=bindings[i];
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet=k.set;w.dstBinding=r.binding;w.descriptorCount=1;w.descriptorType=r.type;
+            if (texture_type(r.type)) {
+                w.pImageInfo=&images[i];writes.push_back(w);continue;
+            }
             auto &info=infos[i];
             info.buffer=scratch;
             auto *dst=mapped+info.offset;
             if (inputs[i].size()) memcpy(dst,inputs[i].data(),inputs[i].size());
             if (info.range>inputs[i].size()) memset(dst+inputs[i].size(),0,info.range-inputs[i].size());
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w.dstSet=k.set;w.dstBinding=r.binding;w.descriptorCount=1;w.descriptorType=r.type;
             if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
                 if (r.binding<32 || (r.binding>=160 && r.binding<192)) return false;
                 const auto &v=r.binding>=192?cs.uav[r.binding-192]:cs.inputs[r.binding-32];
@@ -243,22 +268,15 @@ struct Kernels::Impl {
             writes.push_back(w);
         }
         UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
-        if (ResetCommandPool(d,pool,0)!=VK_SUCCESS) return false;
-        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS) return false;
+        if (!begin()) return false;
         CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
         CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
         CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
-        CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&barrier,0,nullptr,0,nullptr);
-        if (EndCommandBuffer(cmd)!=VK_SUCCESS || ResetFences(d,1,&fence)!=VK_SUCCESS) return false;
-        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
-        if (QueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS || WaitForFences(d,1,&fence,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) {
-            lost=true; return false;
-        }
+        barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+        CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+        if (!finish()) return false;
         for (auto &o:outputs) {
             memcpy(o.target.data->bytes.data()+o.target.offset,mapped+o.offset,o.size);
             ++o.target.data->revision;
@@ -278,7 +296,7 @@ void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memo
 #define GET(fn) p->fn=reinterpret_cast<PFN_vk##fn>(get(device,"vk" #fn)); if (!p->fn) return;
     COMPUTE_API(GET)
 #undef GET
-    p->d=device;p->properties=memory;p->log=&log;
+    p->d=device;p->properties=memory;p->log=&log;p->families=queue.families;
     p->GetDeviceQueue(device,queue.family,queue.index,&p->queue);
     VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     ci.queueFamilyIndex=queue.family;
@@ -292,5 +310,8 @@ void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memo
 }
 bool Kernels::execute(const std::filesystem::path &path,Compute &cs) {
     return context && context->dispatch(path,cs);
+}
+std::shared_ptr<Texture> Kernels::image(const View &source) {
+    return context && source.data?context->ensure_image(source.data,false):nullptr;
 }
 }

@@ -47,6 +47,6 @@ struct Program {
     const Candidate *pending_match(u32 hash, u32 count, u32 first) const;
 };
 
-u32 crc32c(const void *data, size_t length);
+u32 crc32c(const void *data, size_t length, u32 seed=0);
 Program load(const std::filesystem::path &mods);
 }

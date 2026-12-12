@@ -6,6 +6,7 @@
 #include <MinHook.h>
 #include "rules.h"
 #include "shader.h"
+#include "images.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -27,7 +28,8 @@ namespace fs = std::filesystem;
     X(CreateShaderModule) X(DestroyShaderModule) X(CreatePipelineLayout) X(DestroyPipelineLayout) \
     X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(ResetDescriptorPool) \
     X(AllocateDescriptorSets) X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) \
-    X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) X(DestroyDescriptorUpdateTemplate)
+    X(CreateDescriptorUpdateTemplate) X(UpdateDescriptorSetWithTemplate) X(DestroyDescriptorUpdateTemplate) \
+    X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
     PFN_vkGetDeviceProcAddr device;
@@ -36,7 +38,7 @@ struct Loader {
 #undef FIELD
 } api{};
 
-struct Region { VkDeviceMemory memory; VkDeviceSize offset, size; };
+struct Region { VkDeviceMemory memory; VkDeviceSize offset, size; bool index{}; ef::Bytes uploaded; };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "recording.inl"
@@ -156,7 +158,10 @@ std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes=VK_WHOLE_
     if (it==rt->buffers.end() || b.offset>=it->second.size) return {};
     const auto &buffer=it->second;
     auto memory=rt->mapped.find(buffer.memory);
-    if (memory==rt->mapped.end()) return {};
+    if (memory==rt->mapped.end()) {
+        if (b.offset>=buffer.uploaded.size()) return {};
+        return {buffer.uploaded.data()+b.offset,size_t(std::min<VkDeviceSize>(bytes,buffer.uploaded.size()-b.offset))};
+    }
     auto &m=memory->second;
     if (buffer.offset+b.offset<m.offset) return {};
     auto pos=buffer.offset+b.offset-m.offset;
@@ -268,8 +273,8 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         active.store(nullptr);
         track_meshes.store(false);
         rt->scripts=ef::Scripts{};
-        rt->kernels.stop();
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        rt->kernels.stop();
         rt->uploads.clear();
         rt->buffers.clear();
         rt->mapped.clear();
@@ -290,7 +295,7 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
         std::unique_lock lock(rt->guard);
-        rt->buffers[*b] = {nullptr, 0, i->size};
+        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0};
     }
     return r;
 }
@@ -360,6 +365,7 @@ void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCal
 }
 
 #include "descriptors.inl"
+#include "texture_tracking.inl"
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
@@ -538,15 +544,11 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
     auto ib = rt->buffers.find(s.ib.buffer);
     if (!width || ib == rt->buffers.end()) return false;
-    auto mapping = rt->mapped.find(ib->second.memory);
-    if (mapping == rt->mapped.end()) { ++rt->unmapped; return false; }
-    const auto &m = mapping->second;
-    const auto offset = s.ib.offset + uint64_t(first) * width, bytes = uint64_t(count) * width;
-    if (offset > ib->second.size || bytes > ib->second.size - offset || ib->second.offset + offset < m.offset) return false;
-    const auto pos = ib->second.offset + offset - m.offset;
-    if (pos > m.size || bytes > m.size - pos) return false;
+    const auto offset=s.ib.offset+uint64_t(first)*width, bytes=uint64_t(count)*width;
+    const auto data=mapped_bytes({s.ib.buffer,offset},bytes);
+    if (data.size()!=bytes) { ++rt->unmapped;return false; }
     ++rt->tested;
-    const auto hash = ef::crc32c(m.data + pos, bytes);
+    const auto hash=ef::crc32c(data.data(),data.size());
     if (rt->scripts.interested(hash,count,first)) {
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }
         catch (...) { ++rt->fallback;return false; }
@@ -594,6 +596,12 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(ResetCommandPool)
     ENTRY(CreateGraphicsPipelines)
     ENTRY(CreateShaderModule)
+    ENTRY(CreateImage)
+    ENTRY(CreateImageView)
+    ENTRY(DestroyImage)
+    ENTRY(DestroyImageView)
+    ENTRY(CmdCopyBufferToImage)
+    ENTRY(CmdCopyBuffer)
     ENTRY(DestroyShaderModule)
     ENTRY(CreatePipelineLayout)
     ENTRY(DestroyPipelineLayout)

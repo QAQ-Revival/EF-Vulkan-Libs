@@ -20,6 +20,11 @@ struct UseSet {
     std::vector<u32> offsets;
 };
 struct DescriptorState {
+    struct ImageInfo {
+        u32 width,height,mips,format,hash{};
+    };
+    std::unordered_map<VkImage,ImageInfo> images;
+    std::unordered_map<VkImageView,VkImage> imageViews;
     std::unordered_map<VkShaderModule,ef::Interface> shaders;
     std::unordered_map<VkDescriptorSetLayout,std::shared_ptr<SetShape>> shapes;
     std::unordered_map<VkDescriptorSet,GameSet> sets;

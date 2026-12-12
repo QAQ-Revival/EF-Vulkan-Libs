@@ -28,12 +28,14 @@ std::span<const unsigned char> View::read() const {
     return {data->bytes.data()+offset,size()};
 }
 View View::copy() const {
+    if (data && data->image) return {std::make_shared<Data>(*data)};
     auto src = read();
     if (src.empty()) return {};
     View result{std::make_shared<Data>()};
     result.data->bytes.assign(src.begin(),src.end());
     result.data->format = data->format;
     result.data->stride = data->stride;
+    result.data->sourceStride = data->sourceStride ? data->sourceStride : data->stride;
     return result;
 }
 

@@ -26,7 +26,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 0};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 0};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -47,7 +47,14 @@ int main() {
         << "[TextureOverrideConfig]\nhash="<<std::setw(8)<<ef::crc32c(indices+15,6)
         << "\nmatch_index_count=3\nif vs->cb_size(0)==1 && vs-cb0->Size==16\n"
         << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
-        << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n";
+        << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n"
+        << "[TextureOverrideTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+21,6)
+        << "\nmatch_index_count=3\nhandling=skip\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
+        << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
+        << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
+    std::ofstream("gpu-case/Mods/mask.hlsl") <<
+        "RWTexture2D<float4> outputMask : register(u0);\n"
+        "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { outputMask[id.xy] = float4(0,1,0,1); }\n";
     std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
         Texture1D<float4> IniParams : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);
@@ -132,14 +139,33 @@ int main() {
     memcpy(dst,indices,sizeof(indices));
     memcpy(static_cast<char*>(dst)+sizeof(indices),vertices,sizeof(vertices));
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
-    VkDescriptorSetLayoutBinding ub{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT};
+    VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imageInfo.imageType=VK_IMAGE_TYPE_2D;imageInfo.extent={1,1,1};imageInfo.arrayLayers=imageInfo.mipLevels=1;
+    imageInfo.format=VK_FORMAT_R8G8B8A8_UNORM;imageInfo.samples=VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImage original;
+    VK(vkCreateImage(d,&imageInfo,nullptr,&original));
+    vkGetImageMemoryRequirements(d,original,&requirements);
+    ma.allocationSize=requirements.size;
+    for(ma.memoryTypeIndex=0;ma.memoryTypeIndex<mem.memoryTypeCount;++ma.memoryTypeIndex)
+        if(requirements.memoryTypeBits&(1u<<ma.memoryTypeIndex)) break;
+    VkDeviceMemory pixels;
+    VK(vkAllocateMemory(d,&ma,nullptr,&pixels));
+    VK(vkBindImageMemory(d,original,pixels,0));
+    VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.image=original;viewInfo.viewType=VK_IMAGE_VIEW_TYPE_2D;viewInfo.format=imageInfo.format;
+    viewInfo.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    VkImageView originalView;
+    VK(vkCreateImageView(d,&viewInfo,nullptr,&originalView));
+    VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT},
+        {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount=1; dl.pBindings=&ub;
+    dl.bindingCount=2; dl.pBindings=ub;
     VkDescriptorSetLayout sl;
     VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
-    VkDescriptorPoolSize poolSize{ub.descriptorType,1};
+    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,1},{ub[1].descriptorType,1}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=1; dp.poolSizeCount=1; dp.pPoolSizes=&poolSize;
+    dp.maxSets=1; dp.poolSizeCount=2; dp.pPoolSizes=poolSize;
     VkDescriptorPool descriptors;
     VK(vkCreateDescriptorPool(d,&dp,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -148,7 +174,10 @@ int main() {
     VK(AllocateDescriptorSets(d,&alloc,&set));
     VkDescriptorBufferInfo cbInfo{b,0,16};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet=set;write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub.descriptorType;write.pBufferInfo=&cbInfo;
+    write.dstSet=set;write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
+    UpdateDescriptorSets(d,1,&write,0,nullptr);
+    VkDescriptorImageInfo image{nullptr,originalView,VK_IMAGE_LAYOUT_GENERAL};
+    write.dstBinding=6;write.descriptorType=ub[1].descriptorType;write.pImageInfo=&image;
     UpdateDescriptorSets(d,1,&write,0,nullptr);
 
     VkSubpassDescription subpass{};
@@ -192,12 +221,21 @@ int main() {
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=7;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=9;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,7);
+    vkCmdResetQueryPool(cmd,qp,0,9);
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    VkClearColorValue white{{1,1,1,1}};
+    vkCmdClearColorImage(cmd,original,barrier.newLayout,&white,1,&barrier.subresourceRange);
+    barrier.oldLayout=barrier.newLayout;barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass; rbi.framebuffer=fb; rbi.renderArea=scissor;
     vkCmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
@@ -207,7 +245,7 @@ int main() {
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<7;++i) {
+    for (u32 i=0;i<9;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -218,12 +256,12 @@ int main() {
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    u32 samples[7]{};
-    VK(vkGetQueryPoolResults(d,qp,0,7,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore:";
+    u32 samples[9]{};
+    VK(vkGetQueryPoolResults(d,qp,0,9,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
-    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6]);
+    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4] && !samples[5] && samples[6] && !samples[7] && samples[8]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
@@ -233,6 +271,9 @@ int main() {
     for(auto &s:stages) DestroyShaderModule(d,s.module,nullptr);
     vkDestroyFramebuffer(d,fb,nullptr);
     vkDestroyRenderPass(d,pass,nullptr);
+    vkDestroyImageView(d,originalView,nullptr);
+    vkDestroyImage(d,original,nullptr);
+    vkFreeMemory(d,pixels,nullptr);
     UnmapMemory(d,memory);
     DestroyBuffer(d,b,nullptr);
     vkFreeMemory(d,memory,nullptr);

@@ -9,6 +9,16 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
     u32 dynamicOffset=0;
     auto *entry=descriptor(s,r,dynamicOffset);
     if (!entry) return {};
+    if (entry->image.imageView) {
+        auto vi=rt->desc.imageViews.find(entry->image.imageView);
+        if (vi==rt->desc.imageViews.end()) return {};
+        auto meta=rt->desc.images.find(vi->second);
+        if (meta==rt->desc.images.end()) return {};
+        auto image=std::make_shared<ef::Data>();
+        image->width=meta->second.width;image->height=meta->second.height;image->image=true;
+        image->format="dxgi"+std::to_string(meta->second.format);
+        return {image,0,0,256+i};
+    }
     auto &b=entry->buffer;
     if (!b.buffer) return {};
     auto length=cb && r.size?std::min<VkDeviceSize>(r.size,b.range):b.range;
@@ -28,7 +38,8 @@ static bool change_buffers(const std::vector<ef::Register> &regs, const auto &vi
         const auto &v=views[i];
         if (!v.data || (v.original>=0 && !v.offset)) continue;
         auto &r=regs[i];
-        if (!buffer_type(r.type)) continue;
+        if (!buffer_type(r.type) && !(v.data->image &&
+            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
         changes[r.set][r.binding]={&r,&v};
     }
     return true;
@@ -68,6 +79,8 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
     std::vector<VkCopyDescriptorSet> copies;
     std::vector<VkWriteDescriptorSet> writes;
     std::vector<VkDescriptorBufferInfo> buffers;
+    std::vector<VkDescriptorImageInfo> images;
+    images.reserve(changes.size());
     buffers.reserve(changes.size());
     size_t dyn=0;
     for(auto &b:set.shape->bindings) {
@@ -79,8 +92,22 @@ static bool make_set(VkCommandBuffer cmd,const State &s,u32 index,const std::map
             copy.descriptorCount=b.descriptorCount;
             if (copy.descriptorCount) copies.push_back(copy);
         } else {
-            if (b.descriptorCount!=1 || !buffer_type(b.descriptorType)) return false;
+            if (b.descriptorCount!=1) return false;
             auto &v=*change->second.view;
+            if (b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+                auto texture=rt->kernels.image(v);
+                if (!texture) return false;
+                auto donor=set.values.find({b.binding,0});
+                if (donor==set.values.end()) return false;
+                recording.pins.push_back(texture);
+                images.push_back({donor->second.image.sampler,texture->view,VK_IMAGE_LAYOUT_GENERAL});
+                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
+                write.descriptorType=b.descriptorType;write.pImageInfo=&images.back();
+                writes.push_back(write);
+                continue;
+            }
+            if (!buffer_type(b.descriptorType)) return false;
             auto data=v.read();
             if (data.empty()) return false;
             const auto minimum=change->second.slot->size;

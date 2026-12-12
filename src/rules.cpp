@@ -11,9 +11,9 @@ namespace fs = std::filesystem;
 using std::string;
 using std::string_view;
 
-u32 crc32c(const void *data, size_t length) {
+u32 crc32c(const void *data, size_t length, u32 seed) {
     const auto *src = static_cast<const unsigned char *>(data);
-    u32 crc = ~0u;
+    u32 crc = ~seed;
     while (length >= 8) {
         uint64_t value;
         std::memcpy(&value, src, sizeof(value));

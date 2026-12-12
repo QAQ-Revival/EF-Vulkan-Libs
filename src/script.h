@@ -9,15 +9,17 @@
 
 namespace ef {
 using Bytes = std::vector<unsigned char>;
+struct Texture;
 
 // Views of game data live only for the current draw. A reference retained
 // by a script owns its bytes, including snapshots used by a later draw.
 struct Data {
+    std::shared_ptr<Texture> texture;
     std::filesystem::path file;
     Bytes bytes;
     std::string format;
     std::function<Bytes()> fetch;
-    u32 stride{}, width{}, height{};
+    u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};
     bool image{};
     bool load();
@@ -52,6 +54,7 @@ struct Input {
     u32 width = 1, height = 1;
     std::array<u32, 16> vsSize{}, psSize{};
     std::array<u32, 128> imageHashes{};
+    std::array<int,3> materials{-1,-1,-1};
     float vertexFilter=-1, pixelFilter=-1;
     std::function<View(std::string_view)> resolve;
 };

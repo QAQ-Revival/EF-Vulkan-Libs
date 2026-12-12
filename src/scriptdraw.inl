@@ -115,6 +115,7 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
+    material_bindings(s,layout,in);
     for (size_t i=0;i<layout.vs.cb.size() && i<16;++i) in.vsSize[i]=layout.vs.cb[i].size/16;
     for (size_t i=0;i<layout.ps.cb.size() && i<16;++i) in.psSize[i]=layout.ps.cb[i].size/16;
     in.resolve=[&](std::string_view name)->ef::View {

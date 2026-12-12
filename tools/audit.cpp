@@ -1,6 +1,54 @@
 #include "rules.h"
 #include "script.h"
 #include <iostream>
+#ifdef EF_GPU_TEST
+#include "shader.h"
+struct Probe {
+    VkInstance instance{};
+    VkDevice d{};
+    ef::Kernels kernels;
+    bool start() {
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.apiVersion=VK_API_VERSION_1_2;
+        VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ci.pApplicationInfo=&app;
+        if (vkCreateInstance(&ci,nullptr,&instance)!=VK_SUCCESS) return false;
+        uint32_t n=0;
+        vkEnumeratePhysicalDevices(instance,&n,nullptr);
+        std::vector<VkPhysicalDevice> devices(n);
+        vkEnumeratePhysicalDevices(instance,&n,devices.data());
+        for (auto gpu:devices) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(gpu,&p);
+            if (p.vendorID!=0x10de) continue;
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,nullptr);
+            std::vector<VkQueueFamilyProperties> props(n);
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,props.data());
+            unsigned family=0;
+            while (family<n && !(props[family].queueFlags&VK_QUEUE_COMPUTE_BIT)) ++family;
+            if (family==n) continue;
+            float priority=1;
+            VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            queue.queueCount=1;queue.queueFamilyIndex=family;queue.pQueuePriorities=&priority;
+            VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+            di.queueCreateInfoCount=1;di.pQueueCreateInfos=&queue;
+            VkPhysicalDeviceFeatures features{};
+            vkGetPhysicalDeviceFeatures(gpu,&features);
+            di.pEnabledFeatures=&features;
+            if (vkCreateDevice(gpu,&di,nullptr,&d)!=VK_SUCCESS) return false;
+            VkPhysicalDeviceMemoryProperties memory{};
+            vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
+            kernels.start(d,memory,ef::ComputeQueue{family,0},vkGetDeviceProcAddr,std::cerr);
+            return true;
+        }
+        return false;
+    }
+    ~Probe(){
+        if(d) { kernels.stop(); vkDestroyDevice(d,nullptr); }
+        if(instance) vkDestroyInstance(instance,nullptr);
+    }
+};
+#endif
 
 int wmain(int argc, wchar_t **argv) {
     if ((argc != 2 && argc != 3) || !std::filesystem::is_directory(argv[1])) {
@@ -8,10 +56,19 @@ int wmain(int argc, wchar_t **argv) {
         return 2;
     }
     auto p = ef::load(argv[1]);
+#ifdef EF_GPU_TEST
+    Probe probe;
+#endif
     ef::Scripts vm;
+#ifdef EF_GPU_TEST
+    if (argc==3 && std::wstring_view(argv[2])==L"--gpu-probe") {
+        if (!probe.start()) return 3;
+        vm.set_dispatch([&](auto &file,auto &cs){return probe.kernels.execute(file,cs);});
+    }
+#endif
     vm.load(argv[1]);
     vm.present();
-    if (argc==3 && std::wstring_view(argv[2])==L"--probe") {
+    if (argc==3 && (std::wstring_view(argv[2])==L"--probe" || std::wstring_view(argv[2])==L"--gpu-probe")) {
         auto make=[](int bytes,ef::u32 stride) {
             ef::View v{std::make_shared<ef::Data>()};
             v.data->bytes.resize(bytes);
@@ -47,7 +104,7 @@ int wmain(int argc, wchar_t **argv) {
     auto &s=vm.stats();
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "
-              << s.errors << " execution failures\n" << vm.diagnostics(22);
+              << s.dispatches<<" dispatches, "<< s.errors << " execution failures\n" << vm.diagnostics(32);
     size_t hide = 0, mesh = 0;
     for (const auto &[_, rules] : p.by_hash) {
         for (auto &rule : rules) {

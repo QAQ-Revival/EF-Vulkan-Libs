@@ -7,6 +7,7 @@ struct Register {
     u32 set, binding;
     VkDescriptorType type;
     u32 size, stride;
+    bool uintImage{};
 };
 struct Interface {
     std::vector<Register> cb, t;
@@ -19,6 +20,7 @@ struct ComputeQueue {
     u32 family=UINT32_MAX, index=0;
     std::vector<VkDeviceQueueCreateInfo> infos;
     std::vector<float> priorities;
+    std::vector<u32> families;
     bool reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &create, PFN_vkGetPhysicalDeviceQueueFamilyProperties properties);
 };
 class Kernels {
@@ -32,5 +34,6 @@ public:
     void stop();
     void reload();
     bool execute(const std::filesystem::path &file, Compute &cs);
+    std::shared_ptr<Texture> image(const View &source);
 };
 }

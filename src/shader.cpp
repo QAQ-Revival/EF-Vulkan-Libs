@@ -15,10 +15,18 @@ Interface reflect(std::span<const u32> words) {
     // Descriptor binding numbers need not follow the order of the shader's
     // declarations. EFMI addresses CBs and views by declaration order.
     std::unordered_map<u32,size_t> order;
+    std::unordered_map<u32,bool> unsignedType;
     for (size_t pos=5;pos<words.size();) {
         auto n=words[pos]>>16;
         if (!n || n>words.size()-pos) break;
         if ((words[pos]&65535)==SpvOpVariable && n>=4) order.emplace(words[pos+2],pos);
+        switch(words[pos]&65535) {
+        case SpvOpTypeInt: if(n>=4) unsignedType[words[pos+1]]=words[pos+3]==0; break;
+        case SpvOpTypeImage: if(n>=3) unsignedType[words[pos+1]]=unsignedType[words[pos+2]]; break;
+        case SpvOpTypePointer: if(n>=4) unsignedType[words[pos+1]]=unsignedType[words[pos+3]];break;
+        case SpvOpVariable: if(n>=3) unsignedType[words[pos+2]]=unsignedType[words[pos+1]];break;
+        default: break;
+        }
         pos+=n;
     }
     std::vector<const SpvReflectDescriptorBinding *> bindings;
@@ -26,6 +34,7 @@ Interface reflect(std::span<const u32> words) {
     std::sort(bindings.begin(),bindings.end(),[&](auto a,auto b){return order.at(a->spirv_id)<order.at(b->spirv_id);});
     for (auto *b:bindings) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
+        r.uintImage=unsignedType[b->spirv_id];
         if (b->block.member_count) {
             const auto &member=b->block.members[b->block.member_count-1];
             r.stride=member.array.stride;
@@ -84,6 +93,15 @@ std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits sta
     std::vector<u32> words;
     spv::SpvBuildLogger logger;
     glslang::GlslangToSpv(*ir,words,&logger,&options);
+    // HLSL RWTexture2D<float4> describes the shader value, not the
+    // storage format. EFMI's writable colour targets are RGBA8 UNORM.
+    for (size_t pos=5;pos<words.size();) {
+        unsigned n=words[pos]>>16;
+        if (!n || pos+n>words.size()) return {};
+        if ((words[pos]&65535)==SpvOpTypeImage && n>=9 && words[pos+3]==SpvDim2D &&
+            words[pos+7]==2 && words[pos+8]==SpvImageFormatRgba32f) words[pos+8]=SpvImageFormatRgba8;
+        pos+=n;
+    }
     error=logger.getAllMessages();
     if (error.find("error:")!=std::string::npos) return {};
     return words;

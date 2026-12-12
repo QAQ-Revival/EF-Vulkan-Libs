@@ -481,7 +481,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 code.push_back({dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
-                       key.starts_with("cs-") || key=="o0") {
+                       key.starts_with("cs-") || key.starts_with("gs-t") || key=="o0" || key=="o1" || key=="od") {
                 bool copy=take(value,"copy ");
                 take(value,"ref ");
                 if (take(value,"unless_null ")) take(value,"ref ");
@@ -492,7 +492,8 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
                 key=="max_executions_per_frame" || key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
                 key=="stencil_enable" || key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" ||
-                key=="front" || key=="back" || key=="mask[0]" || key=="od"))
+                key=="front" || key=="back" || key=="mask[0]" || key=="alpha_to_coverage" ||
+                key.starts_with("blend_factor[") || key=="stencil_write_mask" || key=="depth_stencil_state_merge"))
                 continue;
             else if (!key.empty()) bad("unsupported "+key.substr(0,50));
         } catch (const Fault &e) {
@@ -530,12 +531,15 @@ void Scripts::Impl::load_file(const File &f) {
             continue;
         }
         if (s.name.starts_with("pool")) {
-            auto &p=pools[resolve(s.name)];
+            const auto id=resolve(s.name);
+            auto &p=pools[id];
             for (auto &line:s.lines) {
                 auto [k,v]=pair_of(lower(line));
                 if (k=="pool_index_type") p.spatial=v=="spatial";
                 else if (k=="pool_size") p.capacity=number(v,0);
                 else if (k=="pool_variable_default_value") p.initial=static_cast<float>(number(v,0));
+                else if (k=="format") {take(v,"dxgi_format_");declarations[id].fmt=v;}
+                else if (k=="array") declarations[id].array=expression(v);
             }
             continue;
         }
@@ -679,7 +683,7 @@ void Scripts::Impl::init_view(Id id) {
     data->width=positive(eval(d.width)); data->height=positive(eval(d.height));
     auto ext=lower(utf(d.path.extension()));
     data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
-    if (data->file.empty() && d.array) {
+    if (!data->image && data->file.empty() && d.array) {
         auto bytes=uint64_t(positive(eval(d.array)))*data->stride;
         if (bytes>256ull*1024*1024) throw Fault{"allocation too large"};
         data->bytes.resize(bytes);
@@ -718,7 +722,12 @@ View &Scripts::Impl::view(Id id,Id index) {
     if (!id) return symbols[0].resource;
     if (index) {
         auto n=pool_index(id,integer(eval(index)));
-        return pools[id].resources[n];
+        auto &items=pools[id].resources;
+        if (!items.contains(n) && declarations.contains(id) && declarations[id].array) {
+            init_view(id);
+            items[n]=std::move(symbols[id].resource);
+        }
+        return items[n];
     }
     if (name.starts_with("resource")) {
         if (!symbols[id].assigned) init_view(id);
@@ -821,10 +830,11 @@ float Scripts::Impl::query(const Expr &e) {
         u32 index=positive(arg(0));
         if (method=="cb_size") return index<16?float((n=="vs"?input->vsSize:input->psSize)[index]):0;
         if (method=="cb_type") return index<16 && (n=="vs"?input->vsSize:input->psSize)[index]?1:0;
-        if (method=="srv_stride" || method=="srv_type") {
+        if (method=="srv_stride" || method=="srv_type" || method=="srv_dimension") {
             if (index>=128) return 0;
             auto &v=view(intern(n+"-t"+std::to_string(index)));
             if (method=="srv_stride") return v.data?float(v.data->stride):0;
+            if (method=="srv_dimension") return v.data?(v.data->image?4.f:1.f):0.f;
             return v ? 1.f : 0.f;
         }
         if (method=="srv_first_slot" || method=="srv_last_slot") {
@@ -839,11 +849,14 @@ float Scripts::Impl::query(const Expr &e) {
     auto &v=view(e.a,Id(e.value));
     if (method=="size") return float(v.size());
     if (method=="stride") return v.data?float(v.data->stride):0;
+    if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
+    if (method=="mips") return v.data?float(v.data->mips):0;
     if (method=="offset") return float(v.offset);
     if (method=="width") return v.data?float(v.data->width):0;
     if (method=="height") return v.data?float(v.data->height):0;
     if (method=="format") {
         if (!v.data) return 0;
+        if (v.data->format.starts_with("dxgi")) return float(number(SV(v.data->format).substr(4),0));
         static const std::unordered_map<string,int> formats={{"r32_float",41},{"r32_uint",42},{"r16_uint",57},{"r16_float",54},
             {"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},{"r32g32b32a32_float",2},{"r8g8b8a8_unorm",28},
             {"bc7_unorm",98},{"bc7_unorm_srgb",99},{"bc5_unorm",83}};
@@ -921,7 +934,13 @@ void Scripts::Impl::emit(const Instruction &cmd) {
     Draw d{positive(eval(a[0])), positive(eval(a[instanced?2:1])), integer(eval(a[instanced?3:2]))};
     const u32 instances=instanced?positive(eval(a[1])):1;
     const u32 start=instanced?positive(eval(a[4])):0;
-    if (instances && d.count) out->draws.push_back({slots,d,instances,start});
+    if (instances && d.count) {
+        auto &packet=out->draws.emplace_back(Packet{slots,d,instances,start});
+        for (size_t i=0;i<input->materials.size();++i) {
+            auto n=input->materials[i];
+            if (n>=0 && n<128 && slots.ps[70+i].data) packet.slots.ps[n]=slots.ps[70+i];
+        }
+    }
 }
 
 void Scripts::Impl::check_texture(int i,unsigned depth) {
@@ -964,7 +983,8 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         case Op::Call: {
             const auto &name=symbols[i.a].name;
-            if (name=="snapshotinitialtextures" || name=="restoreinitialtextures") break;
+            if (name=="snapshotinitialtextures" || name=="restoreinitialtextures" ||
+                name=="builtincommandlistunbindallrendertargets") break;
             run(i.a,depth+1);
             break;
         }
@@ -983,6 +1003,10 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 if (previous) {
                     if (!previous->format.empty()) value.data->format=previous->format;
                     if (previous->stride) value.data->stride=previous->stride;
+                }
+                if (to.index) {
+                    auto it=declarations.find(target(to.name));
+                    if (it!=declarations.end() && !it->second.fmt.empty()) value.data->format=it->second.fmt;
                 }
             }
             if (to.offset) {
@@ -1123,6 +1147,8 @@ Output Scripts::execute(const Input &draw) {
     m.slots={};
     m.cs.inputs={};m.cs.uav={};m.cs.cb={};
     m.input=&draw;
+    auto enabled=m.names.find("$\\efmiv1\\enable_mods");
+    if (enabled!=m.names.end() && !m.symbols[enabled->second].val) { m.input=nullptr; return result; }
     m.textureSlot=-1;
     m.out=&result;
     m.budget=500000;
