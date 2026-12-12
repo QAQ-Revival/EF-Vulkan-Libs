@@ -7,7 +7,7 @@
 #include <vulkan/vulkan.h>
 
 namespace ef {
-enum class FragmentMode { Script, Glow, Cutout, MaskedGlow, Rain };
+enum class FragmentMode { Script, Glow, Cutout, MaskedGlow, Rain, NoFade };
 struct Register {
     u32 set, binding;
     VkDescriptorType type;

@@ -7,4 +7,5 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
 VkPipeline wide_pipeline(GraphicsPipeline &layout);
 std::shared_ptr<CustomPipeline> custom_pipeline(GraphicsPipeline &layout,const std::shared_ptr<const GraphicsPass> &pass,bool wide);
 VkPipeline effect_pipeline(GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,bool wide,bool rain);
+VkPipeline no_fade_pipeline(GraphicsPipeline &layout,const GraphicsPipeline::Variant *effect,bool wide,bool rain);
 } // namespace ef::vk

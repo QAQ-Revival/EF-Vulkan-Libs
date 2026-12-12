@@ -9,8 +9,10 @@ namespace {
 bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
                  BatchDraw &draw,bool rain,u32 customMask=0) {
     const bool custom=bool(packet.graphics);
-    const auto pipeline=custom?draw.pipeline:effect_pipeline(layout,effect,draw.wide,rain);
+    auto visible=packet.noFade && !custom?no_fade_pipeline(layout,&effect,draw.wide,rain):nullptr;
+    const auto pipeline=custom?draw.pipeline:visible?visible:effect_pipeline(layout,effect,draw.wide,rain);
     if (!pipeline) return false;
+    draw.noFade=visible!=nullptr;
     auto d=rt->device;
     auto &recording=rt->recordings[cmd];
     std::array<std::shared_ptr<ef::Texture>,3> textures;

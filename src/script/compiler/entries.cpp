@@ -43,6 +43,7 @@ struct Manifest {
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;
                     else if (feature=="menu" && !features.menu) features.menu=true;
+                    else if (feature=="camera-fade" && !features.cameraFade) features.cameraFade=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {

@@ -16,6 +16,11 @@ Instruction Compiler::material_command(SV key,string value) {
         throw Fault{"unknown material operation"};
     }
     key.remove_prefix(materialPrefix.size());
+    if (key=="no_fade") {
+        if (value.empty()) throw Fault{"missing fade control"};
+        program.stats.features.cameraFade=true;
+        return {Op::NoFade,expression(value)};
+    }
     const bool active=key.starts_with(activePrefix);
     if (active) {
         program.stats.features.active=true;

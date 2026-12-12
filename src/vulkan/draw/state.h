@@ -59,6 +59,7 @@ struct GraphicsPipeline {
     };
     Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
     Variant rain{FragmentMode::Rain};
+    std::map<std::tuple<FragmentMode,bool,bool>,VkPipeline> noFade;
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
         if (cutout) return masked;
         if (emission) return glow;
@@ -70,6 +71,7 @@ struct GraphicsPipeline {
     }
     void release_variants(VkDevice device) const {
         if (wide) api.DestroyPipeline(device,wide,nullptr);
+        for (auto &[_,handle]:noFade) if (handle) api.DestroyPipeline(device,handle,nullptr);
         for (auto *variant:{&script,&glow,&masked,&rain})
             for (const auto &width:variant->pipeline) for (auto handle:width)
                 if (handle) api.DestroyPipeline(device,handle,nullptr);

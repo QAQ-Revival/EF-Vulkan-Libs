@@ -189,7 +189,7 @@ std::vector<u32> merge(Words words,Words patch,const Layout &layout,const Fragme
 }
 
 Patched material_fragment(Words words,u32 set,FragmentMode mode,string &error,const RainSample *rain) {
-    if (mode==FragmentMode::Script || (mode==FragmentMode::Rain && !rain) ||
+    if (mode==FragmentMode::Script || mode==FragmentMode::NoFade || (mode==FragmentMode::Rain && !rain) ||
         !fragment_header(words) || words[3]>kDefaultMaxIdBound) return {};
     const bool cutout=mode==FragmentMode::Cutout || mode==FragmentMode::MaskedGlow;
     const bool glow=mode==FragmentMode::Glow || mode==FragmentMode::MaskedGlow;

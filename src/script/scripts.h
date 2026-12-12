@@ -44,7 +44,7 @@ struct Packet {
     std::shared_ptr<const Glow> glow;
     std::shared_ptr<const GraphicsPass> graphics;
     View cutout,rainSample;
-    bool namedMaterial{};
+    bool namedMaterial{},noFade{};
 };
 struct Output {
     std::vector<Packet> draws;
@@ -54,7 +54,7 @@ struct Output {
     bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{};
+    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

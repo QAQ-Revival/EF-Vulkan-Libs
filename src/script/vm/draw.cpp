@@ -77,6 +77,7 @@ void Machine::capture(Packet &packet) {
     }
     if (native && native->applied) {
         native->capture(*input,packet);
+        packet.noFade=native->noFade.value_or(material && material->fadeSwitch && read(material->fadeSwitch)!=0);
         return;
     }
     if (out->nativeOnly) return;
@@ -167,9 +168,9 @@ Output Machine::execute(const Input &draw) {
         result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.count,draw.first,draw.base);});
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
-        if (!result.nativeOnly) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
+        for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
-            run(rule.before);
+            if (!result.nativeOnly) run(rule.before);
             break;
         }
         for (const auto &t:it->second) {
@@ -188,7 +189,7 @@ Output Machine::execute(const Input &draw) {
             }
         }
         for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) run(t.post);
-        if (material) run(material->after);
+        if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
     } catch (const KeepOriginal &) {

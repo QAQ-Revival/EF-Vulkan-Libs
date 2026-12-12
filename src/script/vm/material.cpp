@@ -32,6 +32,13 @@ void Machine::set_material(const Instruction &i) {
     if (!input) throw Fault{"material outside a draw"};
     if (!native) native.emplace();
     switch (i.op) {
+    case Op::NoFade: {
+        const auto value=eval(i.a);
+        if (!std::isfinite(value)) throw Fault{"non-finite fade control"};
+        native->noFade=value!=0;
+        native->applied=true;
+        break;
+    }
     case Op::SaveMaterial: {
         if (materialStack.size()>=128) throw Fault{"material scope depth"};
         auto &saved=materialStack.emplace_back();
@@ -100,7 +107,7 @@ void Machine::set_material(const Instruction &i) {
 }
 
 bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
-    bool changed=controls[EffectsEnabled] && (cutout.data || (emission.data && input.outputs==3));
+    bool changed=noFade.value_or(false) || (controls[EffectsEnabled] && (cutout.data || (emission.data && input.outputs==3)));
     if (!controls[TexturesEnabled]) return changed;
     if (discard.data && input.discardSlot>=0 && u32(input.discardSlot)<input.pixelViews && input.discardSlot<128) {
         if (slots) slots->bind(DrawSlots::PixelViews,input.discardSlot,discard);

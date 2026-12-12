@@ -123,6 +123,20 @@ This example also needs `material-state` for the save and restore pair. The `act
 
 The applied numeric fields have already been mixed. `hue_turns` is measured in full rotations and `saturation_offset` and `value_offset` are in units of one, so an offset of 0.1 adds ten percentage points. `intensity` remains a linear multiplier. The `glow`, `rain`, `cutout` and `discard` capability checks still apply to active texture assignments.
 
+## Camera fade
+
+Declare `camera-fade` in `requires` to control the near-camera fade in a native draw. The value can come from a key, a preference or a menu variable.
+
+```ini
+material.no_fade = $keep_visible
+drawindexed = 300, 0, 0
+material = clear
+```
+
+Zero keeps the game's fade. A nonzero value suppresses the recognised instance-based dither test on compatible main and shadow passes. Both material save modes preserve this override. Clearing the material restores the default. An existing RabbitFX switch bound directly to the pass's `w172` is the default when available. Standalone packages default to the game's fade.
+
+The renderer checks the noise calculation, the three instance parameters and all consumers of the discard condition. Mixed alpha tests and ambiguous shaders keep their original behaviour. Texture cutouts remain independent. The interval counter `nativeNoFade` counts draws recorded with a matching pipeline.
+
 ## Face shadow discard
 
 The `discard` capability in 0.1.0.88 enables nonempty `material.discard` bindings. Apply them with `material = textures`. The runtime looks for an exclusive red-channel sample used by the game's five-target face shadow pass and keeps its sampler, bias and threshold. Unsupported passes, including ambiguous screen-space fades, keep the original image. Inspect `discardMaps` in the runtime log. An explicit null in a pending discard field is also supported under the older `material-state` contract.

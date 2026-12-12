@@ -112,7 +112,7 @@ void Machine::run(Id id,unsigned depth) {
         case Op::GlowTexture: case Op::GlowParameter: case Op::ApplyEffects:
         case Op::CutoutTexture: case Op::RainTexture: case Op::ClearTextures: case Op::ClearEffects:
         case Op::SaveMaterial: case Op::RestoreMaterial: case Op::DiscardTexture:
-        case Op::ActiveTexture: case Op::ActiveParameter:
+        case Op::ActiveTexture: case Op::ActiveParameter: case Op::NoFade:
             set_material(i);break;
         case Op::Store: {
             auto &src=view(i.b);

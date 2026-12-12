@@ -9,10 +9,20 @@
 #include "vulkan/runtime_state.h"
 #include "glow_fixture.h"
 #include "custom_graphics_fixture.h"
+#include "camera_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
 using ef::u32;
+
+VkShaderModule shader(VkDevice device, std::span<const u32> words) {
+    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    info.codeSize = words.size()*4;
+    info.pCode = words.data();
+    VkShaderModule m{};
+    auto create = reinterpret_cast<PFN_vkCreateShaderModule>(vkGetDeviceProcAddr(device,"vkCreateShaderModule"));
+    return create(device, &info, nullptr, &m) == VK_SUCCESS ? m : nullptr;
+}
 
 VkShaderModule shader(VkDevice device, const char *file) {
     std::ifstream f(file, std::ios::binary | std::ios::ate);
@@ -20,12 +30,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
     std::vector<u32> words(size_t(f.tellg())/4);
     f.seekg(0);
     f.read(reinterpret_cast<char*>(words.data()), words.size()*4);
-    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    info.codeSize = words.size()*4;
-    info.pCode = words.data();
-    VkShaderModule m{};
-    auto create = reinterpret_cast<PFN_vkCreateShaderModule>(vkGetDeviceProcAddr(device,"vkCreateShaderModule"));
-    return create(device, &info, nullptr, &m) == VK_SUCCESS ? m : nullptr;
+    return shader(device,words);
 }
 
 int main(int argc,char **argv) {
@@ -309,6 +314,8 @@ ${end} = OpLabel\n
     *reinterpret_cast<float*>(static_cast<char*>(dst)+256)=0;
     *reinterpret_cast<u32*>(static_cast<char*>(dst)+320)=0xff8040ff;
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
+    *reinterpret_cast<float*>(static_cast<char*>(dst)+516)=2;
+    *reinterpret_cast<float*>(static_cast<char*>(dst)+520)=2;
     VkBuffer deviceIB;
     VkDeviceMemory indexMemory;
     bi.size=64;
@@ -457,6 +464,12 @@ ${end} = OpLabel\n
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     const auto &metrics=ef::vk::rt->metrics;
     CHECK(metrics.deferred==1 && !metrics.builtVariants && !metrics.patched);
+    DestroyShaderModule(d,stages[1].module,nullptr);
+    stages[1].module=shader(d,camera_fixture::assemble());
+    CHECK(stages[1].module);
+    VkPipeline camera;
+    VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&camera));
+    CHECK(metrics.deferred==2 && !metrics.builtVariants && !metrics.patched);
     // Only the original pipeline survives. A later Mod draw must use
     // private copies, even after the game releases its shader modules.
     for (auto &stage:stages) {
@@ -468,12 +481,13 @@ ${end} = OpLabel\n
     attr[0].location=7;
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries+5;
+    constexpr u32 queries=25,fadeQuery=queries+5,totalQueries=fadeQuery+4;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,queries+5);
+    vkCmdResetQueryPool(cmd,qp,0,totalQueries);
     // Both first-frame triangles straddle an upload boundary. Neither
     // can match by reading the device allocation on the host.
     CmdFillBuffer(cmd,deviceIB,0,4,0);
@@ -566,6 +580,14 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,i);
     }
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,camera);
+    for (u32 i=0;i<4;++i) {
+        vkCmdBeginQuery(cmd,qp,fadeQuery+i,0);
+        CmdDrawIndexed(cmd,3,1,9,0,20+i);
+        vkCmdEndQuery(cmd,qp,fadeQuery+i);
+    }
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
         CmdDrawIndexed(cmd,3,1,30,0,10+i);
@@ -589,9 +611,9 @@ ${end} = OpLabel\n
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
              <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);
-    u32 samples[queries+5]{};
-    VK(vkGetQueryPoolResults(d,qp,0,queries+5,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout:";
+    u32 samples[totalQueries]{};
+    VK(vkGetQueryPoolResults(d,qp,0,totalQueries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout, custom graphics, camera fade:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
@@ -604,6 +626,9 @@ ${end} = OpLabel\n
     CHECK(samples[queries]*2==samples[0]);
     CHECK(samples[queries+1]*2==samples[0] && samples[queries+2]==samples[0]);
     CHECK(samples[queries+3]*4==samples[0] && samples[queries+4]==samples[0]);
+    CHECK(!samples[fadeQuery] && samples[fadeQuery+1]==samples[0]);
+    CHECK(samples[fadeQuery+2]*2==samples[0] && !samples[fadeQuery+3]);
+    CHECK(metrics.noFade==2 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==3);
     CHECK(metrics.customBuilt==2 && metrics.customRejected==1 && metrics.customDraws==2);
     vkDestroyQueryPool(d,qp,nullptr);
@@ -627,6 +652,7 @@ ${end} = OpLabel\n
         CHECK(!one.data->uploaded() && !two.data->uploaded());
         CHECK(k.image(two) && two.data->width==2 && two.data->height==1);
     }
+    DestroyPipeline(d,camera,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
     DestroyPipelineLayout(d,layout,nullptr);
     DestroyDescriptorPool(d,descriptors,nullptr);

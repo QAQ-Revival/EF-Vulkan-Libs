@@ -67,7 +67,8 @@ struct GraphicsShader {
     std::vector<u32> original;
     std::optional<RainSample> rain;
     std::optional<std::vector<TextureSample>> samples;
-    std::map<std::tuple<u32,FragmentMode,bool>,VkShaderModule> variants;
+    std::optional<u32> fadeOperand;
+    std::map<std::tuple<u32,FragmentMode,bool,bool>,VkShaderModule> variants;
     bool replayable{},effects{};
     ~GraphicsShader() {
         if (replica) api.DestroyShaderModule(device,replica,nullptr);

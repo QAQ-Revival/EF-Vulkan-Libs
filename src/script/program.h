@@ -25,7 +25,7 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions
+    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade
 };
 struct Instruction {
     Op op;
@@ -101,7 +101,7 @@ struct MaterialRule {
     float filter{};
     std::array<int,3> sources{-1,-1,-1};
     int when=-1;
-    Id before{},after{};
+    Id before{},after{},fadeSwitch{};
     bool shadow{};
 };
 struct Key {

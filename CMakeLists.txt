@@ -110,6 +110,7 @@ add_library(efruntime STATIC
   src/shader/sample_usage.cpp
   src/shader/regex.cpp src/shader/regex.h
   src/shader/rain.cpp src/shader/rain.h
+  src/shader/camera_fade.cpp src/shader/camera_fade.h
   src/shader/sample_graph.h
   src/shader/reflection.cpp
   src/shader/shader.h
@@ -278,6 +279,9 @@ add_executable(discard_tests tests/discard.cpp)
 target_link_libraries(discard_tests PRIVATE efruntime SPIRV-Tools-static)
 target_include_directories(discard_tests PRIVATE vendor/SPIRV-Headers/include)
 add_test(NAME discard COMMAND discard_tests)
+add_executable(camera_fade_tests tests/camera_fade.cpp tests/camera_fixture.h)
+target_link_libraries(camera_fade_tests PRIVATE efruntime SPIRV-Tools-static)
+add_test(NAME camera_fade COMMAND camera_fade_tests)
 add_executable(ui_tests tests/ui.cpp)
 target_link_libraries(ui_tests PRIVATE efruntime)
 add_test(NAME ui COMMAND ui_tests)
@@ -288,7 +292,7 @@ if(EF_GPU_TEST)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
   add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h)
-  target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan)
+  target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD
       COMMAND Vulkan::glslangValidator -V "${CMAKE_CURRENT_SOURCE_DIR}/tests/triangle.${stage}"

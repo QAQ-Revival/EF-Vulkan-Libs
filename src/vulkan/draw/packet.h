@@ -10,7 +10,7 @@ struct BatchDraw {
     std::array<Bound,16> vb{};
     std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
-    bool wide{};
+    bool wide{},noFade{};
     VkDescriptorSet extra{};
     ef::Draw draw{};
     u32 instances{},start{};

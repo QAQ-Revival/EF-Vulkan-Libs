@@ -84,6 +84,17 @@ void Compiler::load_shader_rules(const File &f) {
                 m.before=program.intern("#before"+space+group.name);
                 m.after=program.intern("#after"+space+group.name);
                 compile(m.before,actions,f.dir);compile(m.after,actions,f.dir,true);
+                // Reuse the legacy switch only for its direct, unconditional
+                // binding. Never replay the texture hooks on a native draw.
+                const auto &code=program.lists.at(m.before).code;
+                if (f.ns=="rabbitfx" && m.when==param_index("y172") && !code.empty()) {
+                    const auto &first=code.front();
+                    if (first.op==Op::Set && program.symbols[first.a].name=="w172") {
+                        const auto &source=program.exprs[first.b];
+                        if (source.op==Code::Value && program.symbols[source.a].name.starts_with('$'))
+                            m.fadeSwitch=source.a;
+                    }
+                }
                 program.materials.push_back(m);
             }
         }

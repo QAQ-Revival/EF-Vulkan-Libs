@@ -128,6 +128,10 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         rt->recordings[cmd].pins.push_back(std::move(variant));
     } else if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
         prepare_fx(cmd,layout,packet,draw);
+    if (!draw.pipeline && packet.noFade) {
+        draw.pipeline=no_fade_pipeline(layout,nullptr,draw.wide,false);
+        draw.noFade=draw.pipeline!=nullptr;
+    }
     // An effect variant already carries the right vertex format.
     if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;
     return prepare_sets(cmd,s,layout,slots,draw);

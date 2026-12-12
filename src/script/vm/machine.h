@@ -53,6 +53,7 @@ struct Machine {
         View cutout,rain,emission,discard;
         std::array<float,AppliedCount> controls{};
         std::shared_ptr<const Glow> effects;
+        std::optional<bool> noFade;
         bool applied{};
         bool bind(const Input &input,DrawSlots *slots) const;
         void capture(const Input &input,Packet &packet);
