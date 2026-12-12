@@ -6,6 +6,7 @@
 #include "pose_sample.h"
 #include "mesh_cache.h"
 #include "upload_ranges.h"
+#include "index_uploads.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -19,6 +20,21 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
+    {
+        ef::IndexUploads indices;
+        const size_t start=128ull<<20;
+        indices.fill(start+4,8,0x22114433);
+        CHECK(indices.read(start,6).empty());
+        indices.write(start,ef::Bytes{0,0,1,0});
+        CHECK(indices.read(start,12).size()==12 && indices.read(start+8,2)[1]==0x44);
+        auto other=indices;
+        other.invalidate(start+3,5);
+        CHECK(other.read(start,4).empty() && other.read(start+8,4).size()==4);
+        other.write(start+3,ef::Bytes{4,5,6,7,8});
+        CHECK(other.read(start,12)[4]==5 && indices.read(start,12)[4]==0x33);
+        other.fill(start+8,4,0);
+        CHECK(other.read(start,12)[10]==0 && indices.read(start,12)[10]==0x11);
+    }
     ef::SampledDepth depth;
     using D=ef::SampledDepth;
     const unsigned dynamic=(1u<<D::Write)|(1u<<D::Compare);

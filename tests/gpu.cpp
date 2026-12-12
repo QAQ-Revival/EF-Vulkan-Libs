@@ -254,6 +254,7 @@ ${end} = OpLabel\n
 #define API(name) const auto name = reinterpret_cast<PFN_vk##name>(get(d,"vk" #name)); CHECK(name)
     API(CreateImage); API(CreateImageView); API(DestroyImage); API(DestroyImageView);
     API(CmdCopyBufferToImage);
+    API(CmdCopyBuffer); API(CmdUpdateBuffer); API(CmdFillBuffer);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
@@ -301,6 +302,18 @@ ${end} = OpLabel\n
     *reinterpret_cast<float*>(static_cast<char*>(dst)+256)=0;
     *reinterpret_cast<u32*>(static_cast<char*>(dst)+320)=0xff8040ff;
     *reinterpret_cast<float*>(static_cast<char*>(dst)+512)=1;
+    VkBuffer deviceIB;
+    VkDeviceMemory indexMemory;
+    bi.size=20;
+    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VK(CreateBuffer(d,&bi,nullptr,&deviceIB));
+    vkGetBufferMemoryRequirements(d,deviceIB,&requirements);
+    ma.allocationSize=requirements.size;
+    for(ma.memoryTypeIndex=0;ma.memoryTypeIndex<mem.memoryTypeCount;++ma.memoryTypeIndex)
+        if (requirements.memoryTypeBits&(1u<<ma.memoryTypeIndex)) break;
+    VK(vkAllocateMemory(d,&ma,nullptr,&indexMemory));
+    binding.buffer=deviceIB;binding.memory=indexMemory;
+    VK(BindBufferMemory2KHR(d,1,&binding));
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     imageInfo.imageType=VK_IMAGE_TYPE_2D;imageInfo.extent={1,1,1};imageInfo.arrayLayers=imageInfo.mipLevels=1;
     imageInfo.format=VK_FORMAT_R8G8B8A8_UNORM;imageInfo.samples=VK_SAMPLE_COUNT_1_BIT;
@@ -442,6 +455,20 @@ ${end} = OpLabel\n
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
     vkCmdResetQueryPool(cmd,qp,0,queries);
+    // Both first-frame triangles straddle an upload boundary. Neither
+    // can match by reading the device allocation on the host.
+    CmdFillBuffer(cmd,deviceIB,0,4,0);
+    CmdUpdateBuffer(cmd,deviceIB,4,4,indices+2);
+    // The last range is for the following submission. Change it on
+    // the host *after* recording, while the staging memory is still idle.
+    memset(static_cast<char*>(dst)+288,1,8);
+    VkBufferCopy copies[]={{8,8,4},{288,12,8}};
+    CmdCopyBuffer(cmd,b,deviceIB,2,copies);
+    VkMemoryBarrier indexReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    indexReady.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    indexReady.dstAccessMask=VK_ACCESS_INDEX_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                         0,1,&indexReady,0,nullptr,0,nullptr);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
     barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
@@ -462,8 +489,9 @@ ${end} = OpLabel\n
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
-    CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    CmdBindIndexBuffer(cmd,deviceIB,0,VK_INDEX_TYPE_UINT16);
     for (u32 i=0;i<queries-2;++i) {
+        if (i==2) CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
         if (i==12) {
             VkDeviceSize empty=sizeof(indices)+sizeof(vertices);
             CmdBindVertexBuffers(cmd,2,1,&b,&empty);
@@ -484,6 +512,7 @@ ${end} = OpLabel\n
     }
     vkCmdEndRenderPass(cmd);
     VK(vkEndCommandBuffer(cmd));
+    memset(static_cast<char*>(dst)+288,0,8);
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VkSemaphoreCreateInfo semInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -491,6 +520,13 @@ ${end} = OpLabel\n
     VK(vkCreateSemaphore(d,&semInfo,nullptr,&ready));
     submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&ready;
     VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
+    // Recording another fill without submitting it must leave the
+    // previous upload visible to both draws in the next command buffer.
+    VkCommandBuffer discarded;
+    VK(AllocateCommandBuffers(d,&ca,&discarded));
+    VK(BeginCommandBuffer(discarded,&begin));
+    CmdFillBuffer(discarded,deviceIB,0,VK_WHOLE_SIZE,0x10001);
+    VK(vkEndCommandBuffer(discarded));
     // Record both passes of a second frame before the first presentation.
     // They must both see the incremented frame number exactly once.
     VK(AllocateCommandBuffers(d,&ca,&cmd));
@@ -500,7 +536,7 @@ ${end} = OpLabel\n
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
-    CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    CmdBindIndexBuffer(cmd,deviceIB,12,VK_INDEX_TYPE_UINT16);
     for (u32 i=queries-2;i<queries;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,0,0,i-(queries-2)+1);
@@ -545,6 +581,8 @@ ${end} = OpLabel\n
     DestroyImage(d,original,nullptr);
     vkFreeMemory(d,pixels,nullptr);
     UnmapMemory(d,memory);
+    DestroyBuffer(d,deviceIB,nullptr);
+    vkFreeMemory(d,indexMemory,nullptr);
     DestroyBuffer(d,b,nullptr);
     vkFreeMemory(d,memory,nullptr);
     DestroyDevice(d,nullptr);

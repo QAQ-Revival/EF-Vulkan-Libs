@@ -199,35 +199,6 @@ void onCmdResolveImage2(PFN_vkCmdResolveImage2 next,VkCommandBuffer cmd,const Vk
     discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
     next(cmd,i);
 }
-static void track_buffer_upload(VkBuffer src,VkBuffer dst,u32 count,const auto *copies) {
-    if (active.load()) {
-        std::unique_lock lock(rt->guard);
-        auto it=rt->buffers.find(dst);
-        if (it!=rt->buffers.end() && it->second.index && it->second.size<=64ull*1024*1024) {
-            auto &r=it->second;
-            r.regions.clear();
-            for(u32 i=0;i<count;++i) {
-                const auto &c=copies[i];
-                auto data=mapped_bytes({src,c.srcOffset},c.size);
-                if (data.size()!=c.size || c.dstOffset>r.size || c.size>r.size-c.dstOffset) {
-                    r.uploaded.clear();
-                    continue;
-                }
-                if (r.uploaded.size()<r.size) r.uploaded.resize(r.size);
-                ef::copy_mapped(r.uploaded.data()+c.dstOffset,data.data(),data.size());
-            }
-        }
-    }
-}
-void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 count,const VkBufferCopy *copies) {
-    track_buffer_upload(src,dst,count,copies);
-    api.CmdCopyBuffer(cmd,src,dst,count,copies);
-}
-void onCmdCopyBuffer2(PFN_vkCmdCopyBuffer2 next,VkCommandBuffer cmd,const VkCopyBufferInfo2 *i) {
-    track_buffer_upload(i->srcBuffer,i->dstBuffer,i->regionCount,i->pRegions);
-    next(cmd,i);
-}
-
 void material_bindings(const State &state,Layout &layout,ef::Input &input) {
     auto &stage=layout.ps;
     input.pixelViews=u32(stage.t.size());

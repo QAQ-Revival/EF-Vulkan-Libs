@@ -261,7 +261,9 @@ static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const 
                     if (!draw.ib.buffer && !caller.width) {
                         const auto width=s.type==VK_INDEX_TYPE_UINT16?2u:4u;
                         const auto offset=s.ib.offset+uint64_t(in.first)*width;
-                        caller={mapped_bytes({s.ib.buffer,offset},uint64_t(in.count)*width),width,in.first};
+                        const auto local=local_indices(s);
+                        const auto bytes=uint64_t(in.count)*width;
+                        caller={local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes),width,in.first};
                     }
                     const auto a=draw.vb[0],b=draw.vb[3];
                     const bool same=b.buffer && b.buffer==a.buffer && b.offset==a.offset;
@@ -347,7 +349,11 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         }
         if (name=="ib") {
             auto v=game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
-            if (v.data) v.data->format=s.type==VK_INDEX_TYPE_UINT16?"r16_uint":"r32_uint";
+            if (v.data) {
+                v.data->format=s.type==VK_INDEX_TYPE_UINT16?"r16_uint":"r32_uint";
+                if (auto local=local_indices(s))
+                    v.data->mapped=[local,offset=s.ib.offset,size=v.length] {return local->read(offset,size);};
+            }
             v.filter=rt->scripts.filter(hash,count,first);
             return v;
         }

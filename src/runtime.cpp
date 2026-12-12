@@ -11,6 +11,7 @@
 #include "activity.h"
 #include "frame_clock.h"
 #include "frame_trace.h"
+#include "index_uploads.h"
 #include "depth_probe.h"
 #include "pose_sample.h"
 #include "mesh_cache.h"
@@ -64,7 +65,8 @@ struct Region {
     VkDeviceSize offset, size;
     bool index{};
     uint64_t serial{};
-    ef::Bytes uploaded;
+    std::shared_ptr<const ef::IndexUploads> uploaded;
+    bool gpuWritable{},transferDst{};
     std::map<std::pair<VkDeviceSize,size_t>,Signature> regions;
 };
 struct Timing {
@@ -78,11 +80,34 @@ struct Timing {
 };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };
+struct IndexWrite {
+    enum Kind { Copy,Update,Fill } kind;
+    VkBuffer dst;
+    uint64_t serial;
+    VkDeviceSize offset,length;
+    VkBuffer src{};
+    uint64_t sourceSerial{};
+    VkDeviceSize sourceOffset{};
+    std::shared_ptr<const ef::Bytes> data;
+    u32 pattern{};
+};
+struct PendingIndices {
+    uint64_t serial;
+    std::shared_ptr<const ef::IndexUploads> base;
+    std::shared_ptr<ef::IndexUploads> bytes;
+};
+using IndexBatch=std::unordered_map<VkBuffer,PendingIndices>;
+struct IndexCommands {
+    std::vector<IndexWrite> writes;
+    IndexBatch local;
+    size_t applied{};
+};
 #include "recording.inl"
 #include "present_types.inl"
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
+    std::unique_ptr<IndexCommands> indices;
     uint64_t lastScript{};
     ef::SampledDepth depth;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
@@ -275,10 +300,9 @@ std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes=VK_WHOLE_
     if (it==rt->buffers.end() || b.offset>=it->second.size) return {};
     const auto &buffer=it->second;
     auto memory=rt->mapped.find(buffer.memory);
-    if (memory==rt->mapped.end()) {
-        if (b.offset>=buffer.uploaded.size()) return {};
-        return {buffer.uploaded.data()+b.offset,size_t(std::min<VkDeviceSize>(bytes,buffer.uploaded.size()-b.offset))};
-    }
+    if (memory==rt->mapped.end())
+        return buffer.uploaded?buffer.uploaded->read(b.offset,std::min(bytes,buffer.size-b.offset)):
+            std::span<const unsigned char>{};
     auto &m=memory->second;
     if (buffer.offset+b.offset<m.offset) return {};
     auto pos=buffer.offset+b.offset-m.offset;
@@ -548,7 +572,11 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
         std::unique_lock lock(rt->guard);
-        rt->buffers[*b] = {nullptr, 0, i->size, (i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextResource};
+        auto &buffer=rt->buffers[*b];
+        buffer = {nullptr,0,i->size,(i->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)!=0,++rt->nextResource};
+        buffer.gpuWritable=(i->usage&(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|
+            VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT))!=0;
+        buffer.transferDst=(i->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)!=0;
     }
     return r;
 }
@@ -619,6 +647,7 @@ void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCal
 }
 
 #include "descriptors.inl"
+#include "index_tracking.inl"
 #include "texture_tracking.inl"
 #include "render_targets.inl"
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
@@ -854,10 +883,13 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     auto ib = rt->buffers.find(s.ib.buffer);
     if (!width || ib == rt->buffers.end()) return false;
     const auto offset=s.ib.offset+uint64_t(first)*width, bytes=uint64_t(count)*width;
-    const auto data=mapped_bytes({s.ib.buffer,offset},bytes);
+    if (s.indexSize && (uint64_t(first)+count)*width>s.indexSize) return false;
+    const auto local=local_indices(s);
+    const auto data=local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes);
     if (data.size()!=bytes) { ++rt->unmapped;return false; }
     ++rt->tested;
-    const auto hash=region_crc(ib->second,offset,data);
+    // Unsubmitted contents must never populate the shared per-frame memo.
+    const auto hash=local?ef::crc32c(data.data(),data.size()):region_crc(ib->second,offset,data);
     if (rt->scripts.interested(hash,count,first,base)) {
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
@@ -912,6 +944,10 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
             if (found==rt->commands.end() || children[i]==cmd) continue;
             parent.indexed+=found->second.indexed;
             parent.lastScript=std::max(parent.lastScript,found->second.lastScript);
+            if (const auto &child=found->second.indices) {
+                auto &writes=index_commands(parent).writes;
+                writes.insert(writes.end(),child->writes.begin(),child->writes.end());
+            }
             const auto &checks=found->second.instances;
             if (!checks.empty() && parent.instances.size()<512)
                 parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
@@ -919,7 +955,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
     }
     next(cmd,count,children);
 }
-template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *submits) {
+template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *submits,std::optional<IndexBatch> &batch) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
     u32 draws=0;
@@ -932,6 +968,12 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
         auto note=[&](VkCommandBuffer cmd) {
             auto it=rt->commands.find(cmd);
             if (it==rt->commands.end()) return;
+            if (auto &indices=it->second.indices) {
+                if (!batch) batch.emplace();
+                for (auto &write:indices->writes) apply_index_write(*batch,write);
+                indices->local.clear();
+                indices->applied=0;
+            }
             draws+=it->second.indexed;
             lastScript=std::max(lastScript,it->second.lastScript);
             for (const auto &check:it->second.instances) {
@@ -955,12 +997,14 @@ template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *su
     rt->clock.submission(GetCurrentThreadId(),draws,now,lastScript!=0,signals,reinterpret_cast<uintptr_t>(queue),lastScript);
 }
 VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
-    note_submission(q,n,submits);
-    return api.QueueSubmit(q,n,submits,fence);
+    std::optional<IndexBatch> batch;
+    note_submission(q,n,submits,batch);
+    return publish_indices(batch,api.QueueSubmit(q,n,submits,fence));
 }
 VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
-    note_submission(q,n,submits);
-    return next(q,n,submits,fence);
+    std::optional<IndexBatch> batch;
+    note_submission(q,n,submits,batch);
+    return publish_indices(batch,next(q,n,submits,fence));
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->presents;
@@ -1037,6 +1081,8 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ROUTE(CmdBlitImage,"",false)
     ROUTE(CmdResolveImage,"",false)
     PROMOTED(CmdCopyBuffer2,KHR)
+    ROUTE(CmdUpdateBuffer,"",false)
+    ROUTE(CmdFillBuffer,"",false)
     PROMOTED(QueueSubmit2,KHR)
     ROUTE(CmdExecuteCommands,"",false)
     ROUTE(SetLatencyMarkerNV,"",false)
