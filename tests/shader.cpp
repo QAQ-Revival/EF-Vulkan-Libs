@@ -1,6 +1,7 @@
 #include "shader.h"
 #include "images.h"
 #include "text_shader.h"
+#include "dispatch_cache.h"
 #include "patch.h"
 #include <fstream>
 #include <iostream>
@@ -47,6 +48,37 @@ int wmain(int argc,wchar_t **argv) {
     auto words=ef::compile_hlsl(shader,VK_SHADER_STAGE_COMPUTE_BIT,error);
     if(words.empty()){std::cerr<<error;return 1;}
     auto info=ef::reflect(words);
+    if (!info.replayable) return 9;
+    auto atomic=ef::compile_hlsl(R"(
+        RWStructuredBuffer<uint> data : register(u0);
+        [numthreads(1,1,1)] void main() { InterlockedAdd(data[0],1); }
+    )",VK_SHADER_STAGE_COMPUTE_BIT,error);
+    if (atomic.empty() || ef::reflect(atomic).replayable) return 10;
+    ef::DispatchCache reuse;
+    auto pipeline=reinterpret_cast<VkPipeline>(1);
+    auto scratch=reinterpret_cast<VkBuffer>(2);
+    auto file=reinterpret_cast<VkBuffer>(3);
+    std::vector<VkDescriptorBufferInfo> buffers{{scratch,0,16},{file,0,1024},{scratch,32,16}};
+    unsigned char mapped[48]{};
+    auto query=[&](unsigned groups=1){
+        return reuse.prepare(pipeline,{groups,1,1},buffers,scratch,mapped,sizeof(mapped),2);
+    };
+    if (query()) return 11;
+    mapped[36]=9;reuse.complete(pipeline,mapped);
+    if (query()) return 12; // Different initial UAV contents.
+    mapped[36]=0;
+    if (!query() || mapped[36]!=9) return 13;
+    mapped[36]=0;
+    if (query(2)) return 14;
+    mapped[0]=7;
+    if (query()) return 15;
+    mapped[0]=0;
+    buffers[1].buffer=reinterpret_cast<VkBuffer>(4);
+    if (query()) return 16;
+    buffers[1].buffer=file;
+    if (!query()) return 17;
+    mapped[36]=0;reuse.reset();
+    if (query()) return 18;
     std::set<unsigned> slots;
     for (auto &b:info.bindings) slots.insert(b.binding);
     if(slots!=std::set<unsigned>{0,15,32,192}) {test(shader);return 1;}

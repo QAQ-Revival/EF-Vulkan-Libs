@@ -1,6 +1,7 @@
 #include "shader.h"
 #include "images.h"
 #include "small_kernels.h"
+#include "dispatch_cache.h"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -123,6 +124,7 @@ struct Kernels::Impl {
     VkSampler sampler{};
     bool lost{};
     ComputeStats stats;
+    DispatchCache recent;
     using Clock=std::chrono::steady_clock;
     static uint64_t elapsed(Clock::time_point start) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
@@ -140,6 +142,7 @@ struct Kernels::Impl {
         mapped=nullptr;scratch=nullptr;memory=nullptr;capacity=0;
     }
     void clear_cache() {
+        recent.reset();
         for (auto &[path,k]:cache) {
             if (k.pipeline) DestroyPipeline(d,k.pipeline,nullptr);
             if (k.layout) DestroyPipelineLayout(d,k.layout,nullptr);
@@ -192,6 +195,7 @@ struct Kernels::Impl {
         return true;
     }
     void release_input(StaticInput &input) {
+        recent.reset();
         if (input.buffer) DestroyBuffer(d,input.buffer,nullptr);
         if (input.memory) FreeMemory(d,input.memory,nullptr);
         staticBytes-=input.bytes;
@@ -387,17 +391,18 @@ struct Kernels::Impl {
             } else w.pBufferInfo=&info;
             writes.push_back(w);
         }
-        UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
-        if (!begin()) return false;
-        CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
-        CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
-        CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
-        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
-        barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
-        CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
-        if (!finish(stats.waitNs)) return false;
-        ++stats.dispatches;
+        const bool remember=k.slots.replayable && outputs.size()==1 && cursor<=(1u<<20);
+        bool reused=false;
+        if (remember) {
+            const auto output=std::find_if(bindings.begin(),bindings.end(),[](const auto &b){return b.binding>=192;});
+            ++stats.comparisons;
+            reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,output-bindings.begin());
+        }
+        if (reused) ++stats.replays;
+        else {
+            if (!submit(k,cs,writes)) return false;
+            if (remember) recent.complete(k.pipeline,mapped);
+        }
         if (outputs.empty()) return true;
         const auto readback=Clock::now();
         for (auto &o:outputs) {
@@ -410,6 +415,20 @@ struct Kernels::Impl {
             stats.readbackBytes+=o.size;
         }
         stats.readbackNs+=elapsed(readback);
+        return true;
+    }
+    bool submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes) {
+        UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
+        if (!begin()) return false;
+        CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
+        CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
+        CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+        CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+        if (!finish(stats.waitNs)) return false;
+        ++stats.dispatches;
         return true;
     }
 };

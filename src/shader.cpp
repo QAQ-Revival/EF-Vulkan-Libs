@@ -76,6 +76,7 @@ Interface reflect(std::span<const u32> words) {
     Interface out;
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
+    bool deterministic=module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT;
     for (u32 i=0;i<module.output_variable_count;++i) {
         auto location=module.output_variables[i]->location;
         if (location<8) out.outputs|=1u<<location;
@@ -96,6 +97,10 @@ Interface reflect(std::span<const u32> words) {
         // back to its descriptor variable. Shader declarations alone
         // include resources never used by the current game pass.
         const u32 op=words[pos]&65535;
+        if (deterministic && ((op==SpvOpCapability && n>=2 && words[pos+1]!=SpvCapabilityShader) ||
+            (op>=SpvOpAtomicLoad && op<=SpvOpAtomicXor) || op==SpvOpControlBarrier ||
+            op==SpvOpMemoryBarrier || op==SpvOpAtomicFlagTestAndSet || op==SpvOpAtomicFlagClear ||
+            (op==SpvOpVariable && n>=4 && words[pos+3]==SpvStorageClassWorkgroup))) deterministic=false;
         if (n>=4) {
             auto origin=[&](u32 id){auto it=source.find(id);return it==source.end()?id:it->second;};
             if (op==SpvOpLoad || op==SpvOpSampledImage || op==SpvOpImage || op==SpvOpCopyObject ||
@@ -146,6 +151,14 @@ Interface reflect(std::span<const u32> words) {
         }
     }
     for(auto sample:samples) if (auto it=indices.find(sample);it!=indices.end()) out.sampled.push_back(it->second);
+    if (deterministic) {
+        unsigned writable=0;
+        for (const auto &b:out.bindings) {
+            if (b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && b.type!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) deterministic=false;
+            if (b.binding>=192) ++writable;
+        }
+        out.replayable=deterministic && writable==1;
+    }
     spvReflectDestroyShaderModule(&module);
     return out;
 }

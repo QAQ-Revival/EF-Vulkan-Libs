@@ -15,6 +15,7 @@ struct Register {
 };
 struct Interface {
     u32 outputs{};
+    bool replayable{};
     std::vector<Register> cb, t;
     std::vector<u32> sampled;
     std::vector<Register> bindings;
@@ -34,7 +35,7 @@ struct ComputeQueue {
 struct ComputeStats {
     uint64_t small{},dispatches{},images{},repacked{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
     uint64_t staticUploads{},staticHits{},staticBytesSaved{};
-    uint64_t inputBytes{},trimmedBytes{};
+    uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
 };
 class Kernels {
     struct Impl;
