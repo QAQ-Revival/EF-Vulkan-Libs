@@ -838,6 +838,7 @@ void Scripts::Impl::init_view(Id id) {
         auto bytes=uint64_t(positive(eval(d.array)))*data->stride;
         if (bytes>256ull*1024*1024) throw Fault{"allocation too large"};
         data->bytes=std::make_shared<Bytes>(bytes);
+        data->zeroFrom=0;
     }
     s.resource={std::move(data)};
 }
@@ -1270,6 +1271,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                     auto size=value.size();
                     if (!size || size>256ull*1024*1024) throw Fault{"copy_desc bounds"};
                     d->bytes=std::make_shared<Bytes>(size);
+                    d->zeroFrom=0;
                 }
                 value=View{std::move(d)};
             }
@@ -1317,9 +1319,11 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             break;
         }
         case Op::Clear: {
-            auto bytes=view(i.a).write();
+            auto &dest=view(i.a);
+            auto bytes=dest.write();
             if (bytes.empty()) throw Fault{"clear target"};
             std::memset(bytes.data(),0,bytes.size());
+            if (bytes.size()==dest.data->bytes->size()) dest.data->zeroFrom=0;
             break;
         }
         case Op::Skip: if (out) out->skip=true; break;

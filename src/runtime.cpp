@@ -11,6 +11,7 @@
 #include "activity.h"
 #include "frame_clock.h"
 #include "mesh_cache.h"
+#include "upload_ranges.h"
 #include "patch.h"
 #include <array>
 #include <atomic>
@@ -134,7 +135,7 @@ struct Runtime {
     std::atomic_bool reloadUI{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
-    uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{};
+    uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
     u32 sampleStart{};
     std::map<std::string,std::array<u32,2>> samples;
     struct KernelTime {uint64_t ns{};u32 calls{};};
@@ -173,20 +174,23 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
             api.UnmapMemory(rt->device,p.memory);
             api.DestroyBuffer(rt->device,p.buffer,nullptr);
             api.FreeMemory(rt->device,p.memory,nullptr);
-        } else p.used=0;
+        } else {
+            p.ranges.rewind();
+            p.used=0;
+        }
     }
     if (free) rt->recordings.erase(it);
 }
 
 Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum=0) {
-    if (data.empty()) return {};
-    rt->streamBytes+=data.size();
+    if (data.empty() && !minimum) return {};
     auto &pages=rt->recordings[cmd].pages;
     const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
     auto put=[&](Page &p) {
         Bound b{p.buffer,p.used};
-        memcpy(p.ptr+p.used,data.data(),data.size());
-        if (size>data.size()) memset(p.ptr+p.used+data.size(),0,size-data.size());
+        const auto written=p.ranges.put(p.ptr,p.used,size,data);
+        rt->streamBytes+=written;
+        rt->reusedZeros+=size-written;
         p.used+=size;
         return b;
     };
@@ -220,14 +224,17 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
 
 Bound snapshot(VkCommandBuffer cmd,const ef::View &v,size_t minimum=0) {
     const auto bytes=v.read();
-    if (!v.data || bytes.empty() || v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
+    if (!v.data || bytes.empty()) return {};
+    if (v.data->mapped || bytes.size()<4096) return stream(cmd,bytes,minimum);
     auto &record=rt->recordings[cmd];
     auto key=std::make_tuple(v.data.get(),v.data->revision,v.offset,bytes.size(),minimum);
     if (auto found=record.snapshots.find(key);found!=record.snapshots.end() && !found->second.source.expired()) {
         ++rt->cacheHits;
         return found->second.bound;
     }
-    auto bound=stream(cmd,bytes,minimum);
+    const auto end=v.data->zeroFrom;
+    const auto active=end>v.offset?std::min(bytes.size(),end-v.offset):0;
+    auto bound=stream(cmd,bytes.first(active),std::max(minimum,bytes.size()));
     if (bound.buffer) {
         record.snapshots[key]={v.data,bound};
     }
@@ -265,6 +272,7 @@ void log_frame() {
            <<" uploadKB="<<std::exchange(rt->streamBytes,0ull)/1024/std::max(1u,frames)
            <<" constantKB="<<std::exchange(rt->constantBytes,0ull)/1024/std::max(1u,frames)
            <<" storageKB="<<std::exchange(rt->storageBytes,0ull)/1024/std::max(1u,frames)
+           <<" reusedZeroKB="<<std::exchange(rt->reusedZeros,0ull)/1024/std::max(1u,frames)
            <<" menus="<<std::exchange(rt->painted,0ull)<<std::endl;
     rt->last = now;
     rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)

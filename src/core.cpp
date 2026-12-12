@@ -50,6 +50,7 @@ std::span<const unsigned char> View::read() const {
 }
 
 void Data::before_write() {
+    zeroFrom=SIZE_MAX;
     recorded.reset();
     converted.clear();
     ++revision;
@@ -131,7 +132,10 @@ View View::copy() const {
     if (data->mapped) {
         result.data->bytes=std::make_shared<Bytes>(src.size());
         copy_mapped(result.data->bytes->data(),src.data(),src.size());
-    } else if (src.size()==data->bytes->size()) result.data->bytes=data->bytes;
+    } else if (src.size()==data->bytes->size()) {
+        result.data->bytes=data->bytes;
+        result.data->zeroFrom=data->zeroFrom;
+    }
     else result.data->bytes=std::make_shared<Bytes>(src.begin(),src.end());
     result.data->format = data->format;
     result.data->stride = data->stride;
@@ -192,12 +196,15 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
     try {
         if (!c.groups[0] || !c.groups[1] || !c.groups[2]) return true;
         if (name == L"mergedskeleton_bonedatainitializer.hlsl") {
+            const auto prior=c.uav[0].data?c.uav[0].data->zeroFrom:SIZE_MAX;
             Buffer out(c.uav[0],true);
             const auto n = std::min<size_t>(size_t(c.groups[0])*64, out.bytes.size()/48);
             for (size_t i=0;i<n*12;++i) out.put<float>(i, (i%12)%5 == 0 ? 1.f : 0.f);
+            if (n) out.v.data->zeroFrom=std::max(prior,out.v.offset+n*48);
         } else if (name == L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
+            auto written=c.uav[0].data?c.uav[0].data->zeroFrom:SIZE_MAX;
             Buffer config(c.cb[0]), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
             const size_t configIndex = size_t(x(4))*4;
             const auto n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
@@ -209,6 +216,7 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
                 const size_t input=(size_t(from)+(rolling?3:4))*16;
                 const size_t output=(size_t(x(5))+side*x(6)+size_t(x(0))*3)*16;
                 if (output+n*48>dst.output.size()) throw Invalid{};
+                written=std::max(written,dst.v.offset+output+n*48);
                 auto *target=dst.output.data()+output;
                 // Fetch whole runs of adjacent matrices from device-mapped
                 // memory. Scaling each scalar directly there serializes reads.
@@ -228,6 +236,7 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
                     memcpy(target+i,row,16);
                 }
             }
+            if (!dst.output.empty()) dst.v.data->zeroFrom=written;
         } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;

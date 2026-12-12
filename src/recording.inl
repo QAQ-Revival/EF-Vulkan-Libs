@@ -5,6 +5,7 @@ struct Page {
     VkDeviceMemory memory{};
     unsigned char *ptr{};
     size_t capacity{}, used{};
+    ef::UploadRanges ranges;
 };
 struct Recording {
     struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};

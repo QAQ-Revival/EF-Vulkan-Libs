@@ -2,6 +2,7 @@
 #include "small_kernels.h"
 #include "frame_clock.h"
 #include "mesh_cache.h"
+#include "upload_ranges.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -15,6 +16,22 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes->data())[i];
 }
 int main() {
+    ef::UploadRanges ranges;
+    std::array<unsigned char,1024> page;
+    page.fill(255);
+    ef::Bytes seed(800,42);
+    CHECK(ranges.put(page.data(),0,1024,seed)==1024 && page.back()==0);
+    ranges.rewind();
+    seed.resize(64);
+    CHECK(ranges.put(page.data(),0,1024,seed)==800 && page[799]==0 && page[63]==42);
+    ranges.rewind();
+    CHECK(ranges.put(page.data(),0,1024,seed)==64);
+    ranges.rewind();
+    // A different reservation order must not expose a preceding upload.
+    CHECK(ranges.put(page.data(),0,256,seed)==256);
+    CHECK(ranges.put(page.data(),256,768,seed)==768);
+    ranges.rewind();
+    CHECK(ranges.put(page.data(),0,1024,{})==1024 && page[256]==0 && page[0]==0);
     ef::MenuKey shortcut;
     shortcut.sample(true);shortcut.sample(false);
     CHECK(shortcut.consume() && !shortcut.consume());
@@ -63,7 +80,9 @@ int main() {
     ef::Compute cs;
     cs.groups = {8,1,1};
     cs.uav[0] = allocate(1600*16);
+    cs.uav[0].data->zeroFrom=0;
     CHECK(ef::core_dispatch("MergedSkeleton_BoneDataInitializer.hlsl",cs));
+    CHECK(cs.uav[0].data->zeroFrom==512*48);
     CHECK(word<float>(cs.uav[0],511*12+10)==1 && word<float>(cs.uav[0],511*12+11)==0);
     cs.cb[0] = allocate(256);
     cs.inputs[0] = allocate(1600*16);
@@ -76,6 +95,7 @@ int main() {
     word<float>(cs.inputs[0],1554*4)=7;
     cs.params={1,1,1,2,5,1536,12};
     CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl",cs));
+    CHECK(cs.uav[0].data->zeroFrom==1554*16);
     CHECK(word<float>(cs.uav[0],1539*4)==10 && word<float>(cs.uav[0],1551*4)==14);
     cs.inputs[1]=allocate(6);
     cs.inputs[1].data->stride=2;
@@ -86,6 +106,10 @@ int main() {
     CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl",cs));
     CHECK(word<float>(cs.uav[0],1536*4)==2.5f && word<float>(cs.uav[0],1539*4+11)==6.5f && word<float>(cs.uav[0],1542*4)==8.5f);
     CHECK(word<float>(cs.uav[0],1548*4)==3.5f && word<float>(cs.uav[0],1551*4+11)==9.5f && word<float>(cs.uav[0],1554*4)==11.5f);
+    CHECK(cs.uav[0].data->zeroFrom==1557*16);
+    auto palette=cs.uav[0].record();
+    cs.uav[0].write().back()=19;
+    CHECK(cs.uav[0].data->zeroFrom==SIZE_MAX && palette.data->zeroFrom==1557*16 && palette.read().back()==0);
     cs.uav[0]=allocate(256);
     cs.params={1650,0,0,12};
     word<unsigned>(cs.cb[0],21)=255;

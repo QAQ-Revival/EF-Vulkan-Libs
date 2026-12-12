@@ -19,6 +19,9 @@ struct Data {
     // Script aliases follow this object. Draws pin one snapshot per version,
     // sharing its backing storage until the next write through any alias.
     std::shared_ptr<Bytes> bytes;
+    // Bytes from this point to the end are known to be zero. Arbitrary
+    // writes and file loads have no such guarantee.
+    size_t zeroFrom=SIZE_MAX;
     std::shared_ptr<Data> recorded;
     std::string format;
     // Borrow mapped bytes under the recording registry lock. No pointer
