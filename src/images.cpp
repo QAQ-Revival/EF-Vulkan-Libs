@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <fstream>
 #include <algorithm>
+#include <bit>
 
 namespace ef {
 using Microsoft::WRL::ComPtr;
@@ -40,6 +41,7 @@ size_t image_bytes(VkFormat format,u32 w,u32 h) {
     return 0;
 }
 Texture::~Texture() {
+    if (base) destroyView(device,base,nullptr);
     if (alternate) destroyView(device,alternate,nullptr);
     if (view) destroyView(device,view,nullptr);
     if (image) destroy(device,image,nullptr);
@@ -69,11 +71,40 @@ VkImageView Texture::sampled(uint16_t requested) {
     VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     info.pNext=&usage;
     info.image=image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;info.format=other;
-    info.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    info.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,mips,0,1};
     VkImageView result{};
     if (createView(device,&info,nullptr,&result)!=VK_SUCCESS) return {};
     alternate=result;
     return result;
+}
+VkImageView Texture::storage() {
+    if (mips==1) return view;
+    if (base) return base;
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    info.image=image;info.viewType=VK_IMAGE_VIEW_TYPE_2D;info.format=format;
+    info.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    VkImageView result{};
+    if (createView(device,&info,nullptr,&result)!=VK_SUCCESS) return {};
+    base=result;
+    return result;
+}
+
+static bool plan_levels(ImagePixels &out,u32 count) {
+    if (!count || count>u32(std::bit_width(std::max(out.width,out.height)))) return false;
+    size_t bytes=0;
+    out.levels.resize(count);
+    for (u32 i=0;i<count;++i) {
+        auto &level=out.levels[i];
+        level.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
+        level.imageExtent={std::max(1u,out.width>>i),std::max(1u,out.height>>i),1};
+        auto n=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
+        if (!n) return false;
+        level.bufferOffset=(bytes+3)&~size_t(3);
+        bytes=size_t(level.bufferOffset)+n;
+    }
+    if (bytes>512ull*1024*1024) return false;
+    out.bytes.resize(bytes);
+    return true;
 }
 
 static bool read_dds(std::ifstream &f,ImagePixels &out) {
@@ -95,10 +126,12 @@ static bool read_dds(std::ifstream &f,ImagePixels &out) {
     case 0: if (h[22]!=32) return false; out.format=image_format(h[23]==255?28:87);break;
     default: return false;
     }
-    auto n=image_bytes(out.format,out.width,out.height);
-    if (!n || n>512ull*1024*1024) return false;
-    out.bytes.resize(n);
-    return !!f.read(reinterpret_cast<char *>(out.bytes.data()),n);
+    if (!plan_levels(out,std::max(1u,h[7]))) return false;
+    for (const auto &level:out.levels) {
+        const auto size=image_bytes(out.format,level.imageExtent.width,level.imageExtent.height);
+        if (!f.read(reinterpret_cast<char *>(out.bytes.data()+level.bufferOffset),size)) return false;
+    }
+    return true;
 }
 
 static bool srgb_png(IWICBitmapFrameDecode *frame) {
@@ -137,7 +170,7 @@ bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
     // Preserve the file's encoded bytes. Sampling an sRGB view performs
     // the conversion exactly once, including when a compute shader merges layers.
     out.format=magic==0x474e5089 && srgb_png(frame.Get())?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM;
-    out.bytes.resize(size_t(out.width)*out.height*4);
+    if (!plan_levels(out,1)) return false;
     return SUCCEEDED(converter->CopyPixels(nullptr,out.width*4,static_cast<UINT>(out.bytes.size()),out.bytes.data()));
 }
 }

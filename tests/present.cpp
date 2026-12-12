@@ -38,11 +38,17 @@ void main(out V o,uint i:SV_VertexID) {
 #endif
 #ifdef PIXEL_SHADER
 Texture2D<float4> tex : register(t100);
-void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;}
+void main(V v,out float4 c:SV_Target0){
+    uint w,h,levels;
+    tex.GetDimensions(0,w,h,levels);
+    c=tex.Load(int3(v.uv,levels-1))*IniParams[87].x;
+}
 #endif
 )";
-    u32 dds[33]{};
-    dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=1;dds[19]=32;dds[22]=32;dds[23]=255;dds[32]=0xff11dd22;
+    u32 dds[37]{};
+    dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=2;dds[7]=2;dds[19]=32;dds[22]=32;dds[23]=255;
+    for (int i=32;i<36;++i) dds[i]=0xff0000ff;
+    dds[36]=0xff11dd22;
     std::ofstream(root/"Mods/icon.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
     HINSTANCE appHandle=GetModuleHandleW(nullptr);
     HWND window=CreateWindowExW(0,L"STATIC",L"EF Vulkan presentation test",WS_POPUP,0,0,128,128,nullptr,nullptr,appHandle,nullptr);

@@ -57,6 +57,7 @@
         if (fromFile) {
             data->image=true;
             data->width=pixels.width;data->height=pixels.height;
+            data->mips=u32(pixels.levels.size());
             if (pixels.format==VK_FORMAT_R8G8B8A8_UNORM || pixels.format==VK_FORMAT_R8G8B8A8_SRGB) {
                 if (data->format=="r8g8b8a8_unorm_srgb") pixels.format=VK_FORMAT_R8G8B8A8_SRGB;
                 if (data->format=="r8g8b8a8_unorm") pixels.format=VK_FORMAT_R8G8B8A8_UNORM;
@@ -67,6 +68,8 @@
         t->createView=CreateImageView;
         t->device=d;t->destroy=DestroyImage;t->destroyView=DestroyImageView;t->freeMemory=FreeMemory;
         t->width=data->width;t->height=data->height;
+        const auto maxLevels=u32(std::bit_width(std::max(t->width,t->height)));
+        t->mips=old?old->mips:data->mips?std::min(data->mips,maxLevels):maxLevels;
         t->format=old?old->format:fromFile?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
         if (write && t->format==VK_FORMAT_R8G8B8A8_SRGB) t->format=VK_FORMAT_R8G8B8A8_UNORM;
         const bool writable=t->format==VK_FORMAT_R8G8B8A8_UNORM;
@@ -74,7 +77,7 @@
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         if (paired_format(t->format)!=VK_FORMAT_UNDEFINED) ci.flags|=VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         ci.imageType=VK_IMAGE_TYPE_2D;ci.extent={t->width,t->height,1};
-        ci.format=t->format;ci.arrayLayers=1;ci.mipLevels=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
+        ci.format=t->format;ci.arrayLayers=1;ci.mipLevels=t->mips;ci.samples=VK_SAMPLE_COUNT_1_BIT;
         ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (writable) ci.usage|=VK_IMAGE_USAGE_STORAGE_BIT;
         if (families.size()>1) {
@@ -95,7 +98,7 @@
         if (!t->memory || BindImageMemory(d,t->image,t->memory,0)!=VK_SUCCESS) return {};
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=t->image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=t->format;
-        vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,t->mips,0,1};
         if (CreateImageView(d,&vi,nullptr,&t->view)!=VK_SUCCESS) return {};
         if (fromFile) {
             if (!allocate(pixels.bytes.size())) return {};
@@ -110,15 +113,15 @@
         barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         if (fromFile) {
-            VkBufferImageCopy region{};
-            region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-            region.imageExtent=ci.extent;
-            CmdCopyBufferToImage(cmd,scratch,t->image,barrier.newLayout,1,&region);
+            CmdCopyBufferToImage(cmd,scratch,t->image,barrier.newLayout,t->mips,pixels.levels.data());
         } else if (old) {
-            VkImageCopy copy{};
-            copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-            copy.extent=ci.extent;
-            CmdCopyImage(cmd,old->image,VK_IMAGE_LAYOUT_GENERAL,t->image,barrier.newLayout,1,&copy);
+            std::vector<VkImageCopy> copies(t->mips);
+            for (u32 i=0;i<t->mips;++i) {
+                auto &copy=copies[i];
+                copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
+                copy.extent={std::max(1u,t->width>>i),std::max(1u,t->height>>i),1};
+            }
+            CmdCopyImage(cmd,old->image,VK_IMAGE_LAYOUT_GENERAL,t->image,barrier.newLayout,t->mips,copies.data());
         } else {
             VkClearColorValue zero{};
             if (data->opaqueBlank) zero.float32[3]=1;
@@ -139,6 +142,7 @@
             if (!sampler) {
                 VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
                 si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+                si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;si.maxLod=VK_LOD_CLAMP_NONE;
                 si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
                 if (CreateSampler(d,&si,nullptr,&sampler)!=VK_SUCCESS) return false;
             }
@@ -158,7 +162,7 @@
         if (!t) return false;
         if (r.uintImage!=(t->format==VK_FORMAT_R32_UINT || t->format==VK_FORMAT_R16_UINT ||
             t->format==VK_FORMAT_R8_UINT)) return false;
-        image.imageView=write?t->view:t->sampled(v.viewFormat);
+        image.imageView=write?t->storage():t->sampled(v.viewFormat);
         image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
         return image.imageView!=VK_NULL_HANDLE;
     }

@@ -6,21 +6,24 @@ struct ImagePixels {
     VkFormat format{};
     u32 width{}, height{};
     Bytes bytes;
+    std::vector<VkBufferImageCopy> levels;
 };
 struct Texture {
     VkDevice device{};
     VkImage image{};
     VkImageView view{};
     VkImageView alternate{};
+    VkImageView base{};
     VkDeviceMemory memory{};
     VkFormat format{};
-    u32 width{},height{};
+    u32 width{},height{},mips=1;
     PFN_vkDestroyImage destroy{};
     PFN_vkCreateImageView createView{};
     PFN_vkDestroyImageView destroyView{};
     PFN_vkFreeMemory freeMemory{};
     ~Texture();
     VkImageView sampled(uint16_t requested);
+    VkImageView storage();
 };
 VkFormat paired_format(VkFormat format);
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out);

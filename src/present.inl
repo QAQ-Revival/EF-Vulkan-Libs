@@ -93,6 +93,7 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     if (api.CreatePipelineLayout(d,&pi,nullptr,&sc.layout)!=VK_SUCCESS) return false;
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sampler.magFilter=sampler.minFilter=VK_FILTER_LINEAR;
+    sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sampler.maxLod=VK_LOD_CLAMP_NONE;
     sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     if (api.CreateSampler(d,&sampler,nullptr,&sc.sampler)!=VK_SUCCESS) return false;
     sc.slots.resize(n);

@@ -2,6 +2,7 @@
 #include "images.h"
 #include "small_kernels.h"
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <fstream>
