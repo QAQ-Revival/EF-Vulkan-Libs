@@ -1,0 +1,60 @@
+#pragma once
+#include "efmi/resources.h"
+#include <optional>
+#include <string_view>
+
+namespace ef::rig {
+struct Component {
+    u32 offset{}, count{}; // In bones, relative to one pose.
+    // One entry per supported LOD. An empty View explicitly means identity.
+    std::vector<View> remaps;
+};
+
+struct Layout {
+    u32 bones{}, slots{};
+    std::vector<Component> components;
+};
+
+enum class Source { Unknown, Rolling, Constant };
+
+struct Input {
+    uint64_t frame{};
+    u32 component{}, lod{};
+    std::optional<u32> slot; // Resolved spatial identity. Unknown draws stay original.
+    u32 drawIndex{};         // Zero-based record in the bound rolling config.
+    Source source{};
+    View config;             // Rolling config array, or the complete CB3/CB4 view.
+    View matrices;           // VS t0 for Rolling. Constant reads matrices from config.
+    float scale=1;
+};
+
+enum class Status { Fallback, Imported, Reused };
+
+struct Selection {
+    Status status=Status::Fallback;
+    std::string_view reason;
+    // Instance pose bases in float4 rows, before the component's bone offset.
+    // Static rolling offsets and duplicate constant history stay untouched.
+    u32 currentRow{}, historyRow{}, lod{};
+};
+
+// One owner per merged skeleton. Serialize updates with draw recording.
+class Skeleton {
+public:
+    Skeleton();
+    ~Skeleton();
+    Skeleton(Skeleton &&) noexcept;
+    Skeleton &operator=(Skeleton &&) noexcept;
+
+    // Components must be nonempty and disjoint. A failed reset leaves the
+    // previous layout intact; don't submit the rejected layout against it.
+    bool reset(Layout layout);
+    Selection update(const Input &input);
+    // Pin the current version at draw emission, after the required imports.
+    View record() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state;
+};
+}

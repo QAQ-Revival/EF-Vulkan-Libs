@@ -12,6 +12,13 @@ float Machine::read(Id id) {
     if (n.empty() || n=="null") return -0.0f;
     if (n=="false" || n=="iniparams") return 0;
     if (n.front()=='$' || n.front()=='#') return s.val;
+    if (n.starts_with("skeleton.")) {
+        if (!input || !palette) throw Fault{"missing native pose"};
+        if (n=="skeleton.current") return float(pose.currentRow);
+        if (n=="skeleton.history") return float(pose.historyRow);
+        if (n=="skeleton.lod") return float(pose.lod);
+        throw Fault{"expected native pose value"};
+    }
     if (n.starts_with(materialPrefix)) {
         const auto field=SV(n).substr(materialPrefix.size());
         if (field=="main" || field=="shadow")

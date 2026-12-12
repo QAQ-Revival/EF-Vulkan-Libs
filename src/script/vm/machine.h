@@ -1,6 +1,7 @@
 #pragma once
 #include "script/program.h"
 #include "script/material_fields.h"
+#include "rig/skeleton.h"
 
 namespace ef::script {
 struct Machine {
@@ -8,6 +9,12 @@ struct Machine {
     Frame frame;
     u32 frameNo=1,serial{},nextResource{};
     unsigned hiddenUidThisFrame{};
+    std::unordered_map<Id,rig::Skeleton> rigs;
+    rig::Selection pose;
+    View palette,poseConfig,poseSource;
+    bool rollingPose{};
+    void import_skeleton(Id command);
+    View &skeleton_config();
     size_t budget{};
     const Input *input{};
     Output *out{};

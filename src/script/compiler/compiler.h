@@ -26,6 +26,9 @@ private:
     Instruction material_command(SV key,string value);
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void graphics_pass(List &list,const Section &section,const fs::path &dir);
+    void load_skeleton(const Section &section);
+    Instruction import_skeleton(SV value);
+    void check_skeletons() const;
     void load_file(const File &file);
     void load_shader_rules(const File &file);
     void load_resource(const Section &section,const fs::path &dir);

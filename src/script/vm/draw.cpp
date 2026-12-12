@@ -57,6 +57,10 @@ void Machine::finish_draw(bool failed) {
     paramsSaved=false;
     imageCopies.clear();
     native.reset();
+    palette={};
+    poseConfig={};
+    poseSource={};
+    pose={};
     materialStack.clear();
     savedValues.clear();
     savedBindings.clear();

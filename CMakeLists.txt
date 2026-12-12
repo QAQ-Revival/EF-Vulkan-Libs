@@ -37,6 +37,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
+  src/rig/skeleton.cpp src/rig/skeleton.h
   src/uid/controller.cpp src/uid/controller.h
   src/uid/settings.cpp src/uid/settings.h
   src/uid/visibility.cpp src/uid/visibility.h
@@ -58,6 +59,7 @@ add_library(efrules STATIC
 
   src/script/compiler/compile_commands.cpp
   src/script/compiler/graphics_pass.cpp
+  src/script/compiler/skeleton.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -73,6 +75,7 @@ add_library(efrules STATIC
   src/script/vm/machine.h
   src/script/vm/material.cpp
   src/script/vm/overlay.cpp
+  src/script/vm/skeleton.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
@@ -191,7 +194,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_script)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

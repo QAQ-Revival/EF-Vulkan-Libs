@@ -22,6 +22,14 @@ View &Machine::view(Id id,Id index,bool assign) {
     id=target(id);
     const auto &name=program.symbols[id].name;
     if (!id) return program.symbols[0].resource;
+    if (name=="skeleton.palette") {
+        if (assign || !input || !palette) throw Fault{"missing native palette"};
+        return palette;
+    }
+    if (name=="skeleton.config") {
+        if (assign || !input || !palette) throw Fault{"missing native instance"};
+        return skeleton_config();
+    }
     if (name.starts_with(materialPrefix)) {
         if (assign || !input) throw Fault{"invalid material read"};
         if (!native) native.emplace();

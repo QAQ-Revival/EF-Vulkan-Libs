@@ -2,7 +2,7 @@
 #include "script/material_fields.h"
 
 namespace ef::script {
-static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter"};
+static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter","nativeskeleton"};
 static string qualify(SV space, SV name) {
     if (name.empty()) return {};
     SV kind;
@@ -122,6 +122,12 @@ struct Compiler::Parser {
 
 Id Compiler::resolve(const string &n) {
     if (n.empty() || n=="null") return none;
+    if (n.starts_with("skeleton.")) {
+        if (!native || (n!="skeleton.palette" && n!="skeleton.config" &&
+                        n!="skeleton.current" && n!="skeleton.history" && n!="skeleton.lod"))
+            throw Fault{"invalid native skeleton field"};
+        program.stats.features.skeleton=true;
+    }
     if (n.starts_with(materialPrefix)) {
         const auto field=SV(n).substr(materialPrefix.size());
         if (!native) throw Fault{"native material field in legacy script"};

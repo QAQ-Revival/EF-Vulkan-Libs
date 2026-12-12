@@ -1,0 +1,181 @@
+#include "rig/skeleton.h"
+#include <cstring>
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace ef::rig;
+using ef::Bytes;
+using ef::View;
+using ef::u32;
+#define CHECK(x) do { if (!(x)) { std::cerr<<__func__<<":"<<__LINE__<<" " #x "\n";return false; } } while (0)
+
+View buffer(size_t size) {
+    View v{std::make_shared<ef::Data>()};
+    v.data->bytes=std::make_shared<Bytes>(size);
+    return v;
+}
+template<class T>
+void put(const View &v,size_t offset,T value) {
+    std::memcpy(v.write().data()+offset,&value,sizeof(value));
+}
+template<class T>
+View indices(std::initializer_list<T> map) {
+    auto v=buffer(map.size()*sizeof(T));
+    v.data->format=sizeof(T)==1?"r8_uint":sizeof(T)==2?"r16_uint":"r32_uint";
+    v.data->stride=sizeof(T);
+    std::memcpy(v.write().data(),map.begin(),map.size()*sizeof(T));
+    return v;
+}
+void matrix(const View &v,u32 row,float value) {
+    for (u32 i=0;i<12;++i) put(v,16*row+i*4,value+float(i));
+}
+bool matches(const View &v,u32 row,float value,float scale=1) {
+    const auto b=v.read();
+    if (b.size()<(size_t(row)+3)*16) return false;
+    for (u32 i=0;i<12;++i) {
+        float x;
+        std::memcpy(&x,b.data()+16*row+4*i,4);
+        if (x!=(value+float(i))*scale) return false;
+    }
+    return true;
+}
+
+Input rolling_input() {
+    Input in{};
+    in.source=Source::Rolling;
+    in.slot=0;
+    // The bound view starts partway through its buffer. The selected instance
+    // is the second record even though its resolved palette slot is zero.
+    in.config=buffer(16+2*256);
+    in.config.offset=16;
+    in.drawIndex=1;
+    put(in.config,256+80,1536u);
+    put(in.config,256+84,1552u);
+    in.matrices=buffer(1561*16);
+    matrix(in.matrices,1539,1);
+    matrix(in.matrices,1542,21);
+    matrix(in.matrices,1555,41);
+    matrix(in.matrices,1558,61);
+    return in;
+}
+
+bool merging() {
+    Skeleton rig;
+    auto fine=indices<uint8_t>({1,0});
+    View direct;
+    direct.original=-2;
+    CHECK(rig.reset({4,2,{{1,2,{fine,indices<uint16_t>({0,0}),direct}},{3,1,{indices<u32>({1})}}}}));
+    put(fine,0,uint8_t(0)); // A later caller edit cannot change the installed remap.
+    auto in=rolling_input();
+    const auto config=*in.config.data->bytes,source=*in.matrices.data->bytes;
+    in.lod=2;
+    in.scale=.5f;
+    const auto coarse=rig.update(in);
+    CHECK(coarse.status==Status::Imported && coarse.currentRow==1536 && coarse.historyRow==1548);
+    const auto first=rig.record();
+    CHECK(first.size()==(1536+2*2*12)*16);
+    CHECK(matches(first,1539,1,.5f) && matches(first,1542,21,.5f));
+    CHECK(matches(first,1551,41,.5f) && matches(first,1554,61,.5f));
+    CHECK(matches(first,1536,0,0) && matches(first,1545,0,0));
+    CHECK(rig.update(in).status==Status::Reused && rig.record().data==first.data);
+    in.lod=1;
+    CHECK(rig.update(in).status==Status::Imported);
+    CHECK(matches(rig.record(),1542,1,.5f));
+    in.lod=0;
+    CHECK(rig.update(in).status==Status::Imported);
+    const auto best=rig.record();
+    CHECK(matches(best,1539,21,.5f) && matches(best,1551,61,.5f));
+    CHECK(matches(first,1539,1,.5f)); // Already emitted packets retain their bytes.
+    in.lod=2;
+    auto reuse=rig.update(in);
+    CHECK(reuse.status==Status::Reused && reuse.lod==0 && rig.record().data==best.data);
+    in.slot=1;
+    in.scale=2;
+    auto second=rig.update(in);
+    CHECK(second.status==Status::Imported && second.currentRow==1560 && second.historyRow==1572);
+    CHECK(matches(rig.record(),1563,1,2) && matches(rig.record(),1575,41,2));
+    in.slot=0;
+    in.component=1;
+    in.lod=0;
+    CHECK(rig.update(in).status==Status::Imported);
+    CHECK(matches(rig.record(),1545,21,2) && matches(rig.record(),1557,61,2));
+    CHECK(matches(rig.record(),1539,21,.5f) && matches(rig.record(),1563,1,2));
+    in.frame=1;
+    in.component=0;
+    in.lod=2;
+    CHECK(rig.update(in).status==Status::Imported && matches(rig.record(),1539,1,2));
+    CHECK(*in.config.data->bytes==config && *in.matrices.data->bytes==source);
+    return true;
+}
+
+bool failure_and_retry() {
+    Skeleton rig;
+    auto in=rolling_input();
+    CHECK(rig.update(in).status==Status::Fallback && !rig.record());
+    CHECK(rig.reset({2,1,{{0,2,{indices<uint16_t>({1,0}),{}}}}}));
+    in.lod=1;
+    CHECK(rig.update(in).status==Status::Imported);
+    auto saved=rig.record();
+    const auto unchanged=[&](Input bad) {
+        auto result=rig.update(bad);
+        return result.status==Status::Fallback && !result.reason.empty() && rig.record().data==saved.data;
+    };
+    auto bad=in;bad.slot.reset();CHECK(unchanged(bad));
+    bad=in;bad.slot=1;CHECK(unchanged(bad));
+    bad=in;bad.component=1;CHECK(unchanged(bad));
+    bad=in;bad.lod=2;CHECK(unchanged(bad));
+    bad=in;bad.source=Source::Unknown;CHECK(unchanged(bad));
+    bad=in;bad.drawIndex=2;CHECK(unchanged(bad));
+    bad=in;bad.config.length=256+84;CHECK(unchanged(bad));
+    bad=in;bad.matrices=buffer(48);bad.matrices.data->stride=12;CHECK(unchanged(bad));
+    bad=in;bad.scale=std::numeric_limits<float>::quiet_NaN();CHECK(unchanged(bad));
+    in.lod=0;
+    bad=in;bad.matrices.length=1558*16;
+    CHECK(rig.update(bad).reason=="history-remap-range" && rig.record().data==saved.data);
+    bad=in;bad.config.length=256+84;CHECK(unchanged(bad));
+    bad=in;bad.drawIndex=0;CHECK(unchanged(bad)); // Both offsets are implicit.
+    CHECK(rig.update(in).status==Status::Imported && matches(rig.record(),1536,21));
+    std::weak_ptr<ef::Data> config=in.config.data,source=in.matrices.data;
+    bad={};in={};
+    CHECK(config.expired() && source.expired());
+    saved=rig.record();
+    CHECK(!rig.reset({UINT32_MAX,UINT32_MAX,{{0,1,{{}}}}}));
+    CHECK(!rig.reset({2,1,{{1,2,{{}}}}}));
+    CHECK(!rig.reset({2,1,{{0,2,{{}}},{1,1,{{}}}}}));
+    CHECK(!rig.reset({2,1,{{0,2,{indices<uint8_t>({0})}}}}));
+    CHECK(rig.record().data==saved.data);
+    return true;
+}
+
+bool constant_and_history() {
+    Skeleton rig;
+    CHECK(rig.reset({1,1,{{0,1,{{}}}}}));
+    Input in{};
+    in.source=Source::Constant;
+    in.slot=0;
+    in.config=buffer(24*16);
+    // The constant-buffer importer uses floats and a four-row header.
+    put(in.config,4,10.f);put(in.config,8,2.f);
+    matrix(in.config,14,11);matrix(in.config,6,31);
+    auto r=rig.update(in);
+    CHECK(r.status==Status::Imported);
+    CHECK(matches(rig.record(),r.currentRow,11) && matches(rig.record(),r.historyRow,31));
+    ++in.frame;
+    put(in.config,8,10.f);
+    matrix(in.config,14,51);
+    CHECK(rig.update(in).status==Status::Imported);
+    CHECK(matches(rig.record(),r.currentRow,51) && matches(rig.record(),r.historyRow,31));
+    // Static current pose, valid history. Only the history may be imported.
+    in=rolling_input();
+    in.frame=2;
+    put(in.config,256+80,0u);
+    CHECK(rig.update(in).status==Status::Imported);
+    CHECK(matches(rig.record(),r.currentRow,51) && matches(rig.record(),r.historyRow,41));
+    return true;
+}
+}
+
+int main() {
+    return merging() && failure_and_retry() && constant_and_history()?0:1;
+}

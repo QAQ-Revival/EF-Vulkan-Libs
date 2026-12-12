@@ -37,6 +37,9 @@ void log_frame() {
         << " replaced=" << rt->metrics.replaced.exchange(0) << " unavailable=" << rt->metrics.unavailable.exchange(0)
         << " unmapped=" << rt->metrics.unmapped.exchange(0) << std::endl;
     rt->log<<rt->scripts.diagnostics(5);
+    const auto &script=rt->scripts.stats();
+    if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
+        <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks<<'\n';
     if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow)
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)

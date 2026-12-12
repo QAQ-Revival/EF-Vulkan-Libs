@@ -38,6 +38,7 @@ struct Manifest {
                     else if (feature=="material-state" && !features.state) features.state=true;
                     else if (feature=="active-material" && !features.active) features.active=true;
                     else if (feature=="discard" && !features.discard) features.discard=true;
+                    else if (feature=="skeleton" && !features.skeleton) features.skeleton=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {
