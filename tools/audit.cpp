@@ -103,6 +103,7 @@ int wmain(int argc, wchar_t **argv) {
             // reflect here, so these counts only verify the VM's packets.
             input.outputs=3;
             input.materials={4,6,1};
+            input.rainSlot=7;
             input.pixelViews=8;
             input.pixelFilter=vm.material_filter(false);
         }
@@ -122,7 +123,7 @@ int wmain(int argc, wchar_t **argv) {
         for (unsigned pass=0;pass<4;++pass) {
             size_t errors=0, changed=0, emitted=0, skips=0;
             std::array<size_t,3> maps{};
-            size_t nativeGlow=0,legacyGlow=0;
+            size_t nativeGlow=0,legacyGlow=0,cutouts=0,legacyMasks=0,rain=0;
             for(auto &[hash,selectors]:p.pending) for(auto &t:selectors) {
                 input.hash=hash; input.count=t.count; input.first=t.first.value_or(0);
                 auto plan=vm.execute(input);
@@ -132,6 +133,9 @@ int wmain(int argc, wchar_t **argv) {
                 if (mode==L"--material-probe") for (const auto &packet:plan.draws) {
                     nativeGlow+=bool(packet.glow);
                     legacyGlow+=packet.params && packet.slots.get(ef::DrawSlots::PixelViews,60).data;
+                    cutouts+=bool(packet.cutout.data);
+                    legacyMasks+=packet.params && packet.slots.get(ef::DrawSlots::PixelViews,61).data;
+                    rain+=bool(packet.slots.get(ef::DrawSlots::PixelViews,input.rainSlot).data);
                     for (size_t j=0;j<maps.size();++j) {
                         const auto &view=packet.slots.get(ef::DrawSlots::PixelViews,input.materials[j]);
                         maps[j]+=view.data && view.data->image;
@@ -144,7 +148,7 @@ int wmain(int argc, wchar_t **argv) {
                       << skips << " skips, " << errors << " failed\n";
             if (mode==L"--material-probe") std::cout<<"Packet textures diffuse="<<maps[0]
                 <<" lightmap="<<maps[1]<<" normal="<<maps[2]<<" nativeGlow="<<nativeGlow
-                <<" legacyGlow="<<legacyGlow<<"\n";
+                <<" legacyGlow="<<legacyGlow<<" cutout="<<cutouts<<" legacyMask="<<legacyMasks<<" rain="<<rain<<"\n";
         }
     }
     auto &s=vm.stats();

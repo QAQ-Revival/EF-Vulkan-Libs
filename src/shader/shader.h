@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 
 namespace ef {
+enum class FragmentMode { Script, Glow, Cutout, MaskedGlow, Rain };
 struct Register {
     u32 set, binding;
     VkDescriptorType type;
@@ -17,7 +18,9 @@ struct Register {
 };
 struct Interface {
     u32 outputs{};
-    bool replayable{};
+    bool replayable{},uv0{},color0{};
+    int rainSlot=-1;
+    bool singleRainSample{};
     std::vector<Register> cb, t;
     std::vector<u32> sampled;
     std::vector<Register> bindings;

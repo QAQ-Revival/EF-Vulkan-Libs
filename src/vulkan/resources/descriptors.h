@@ -2,6 +2,7 @@
 #include "vulkan/api.h"
 #include "efmi/resources.h"
 #include "shader/shader.h"
+#include "shader/rain.h"
 #include <map>
 #include <deque>
 
@@ -57,7 +58,8 @@ struct DescriptorState {
     struct Fragment {
         std::vector<u32> original;
         // The same fragment can be used by legacy and native characters.
-        std::map<std::pair<u32,bool>,VkShaderModule> variants;
+        std::optional<RainSample> rain;
+        std::map<std::tuple<u32,FragmentMode,bool>,VkShaderModule> variants;
     };
     std::unordered_map<VkShaderModule,Fragment> fragments;
     struct ImageInfo {

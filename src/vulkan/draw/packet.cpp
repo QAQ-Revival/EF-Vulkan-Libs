@@ -119,7 +119,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipe
         if (s.sized[j]) available=std::min(available,s.sizes[j]);
         if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
     }
-    if ((packet.params || packet.glow) && layout.effect(bool(packet.glow),bool(draw.pipeline)))
+    if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
         prepare_fx(cmd,layout,packet,draw);
     return prepare_sets(cmd,s,layout,slots,draw);
 }

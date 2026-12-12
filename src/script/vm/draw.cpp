@@ -65,6 +65,9 @@ void Machine::finish_draw(bool failed) {
 void Machine::capture(Packet &packet) {
     if (native && native->applied) {
         native->bind(*input,&packet.slots);
+        packet.cutout=native->cutout;
+        if (input->singleRainSample && input->rainSlot>=0 && u32(input->rainSlot)<input->pixelViews)
+            packet.rainSample=native->rain.record();
         if (input->outputs==3) packet.glow=native->effects;
         return;
     }

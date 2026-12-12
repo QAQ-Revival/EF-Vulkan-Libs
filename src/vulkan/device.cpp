@@ -27,10 +27,11 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     VkDescriptorSetLayoutBinding extras[]={
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
         {1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
-        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}
+        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}
     };
     VkDescriptorSetLayoutCreateInfo fx{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    fx.bindingCount=3;fx.pBindings=extras;
+    fx.bindingCount=u32(std::size(extras));fx.pBindings=extras;
     if (api.CreateDescriptorSetLayout(*device,&fx,nullptr,&rt->fxLayout)!=VK_SUCCESS) rt->fxLayout=nullptr;
     rt->transparent.data=std::make_shared<ef::Data>();
     rt->transparent.data->image=true;

@@ -125,7 +125,7 @@ filename=glow.dds
     CHECK(fallback());
     std::ofstream(manifest)<<"version=1\nrequires=base-textures, glow\nentry=body.ini\nentry=misc/face.ini\n";
     vm.load(mods);
-    CHECK(vm.stats().nativeGlow && vm.shader_rules().empty());
+    CHECK(vm.stats().features.glow && vm.shader_rules().empty());
     in.hash=0xbb112233;in.outputs=3;in.start=3;
     auto lit=vm.execute(in);
     CHECK(!lit.failed && lit.draws.size()==3 && lit.draws[0].glow && lit.draws[1].glow && !lit.draws[2].glow);
@@ -135,4 +135,55 @@ filename=glow.dds
     in.outputs=31;
     auto shadow=vm.execute(in);
     CHECK(shadow.draws.size()==3 && !shadow.draws[0].glow && !shadow.draws[1].glow);
+    std::ofstream(dir/"misc/face.efvk")<<R"([TextureOverrideCoverage]
+hash=bb112233
+match_index_count=3
+handling=skip
+material.cutout=ResourceMask
+material=clear-effects
+material=effects
+material.diffuse=ResourceColor
+material=clear-textures
+material=textures
+drawindexed=3,0,0
+material=clear-effects
+drawindexed=3,3,0
+material=clear-textures
+drawindexed=3,6,0
+[ResourceMask]
+filename=mask.dds
+[ResourceColor]
+filename=color.dds
+)";
+    CHECK(fallback());
+    std::ofstream(manifest)<<"version=1\nrequires=base-textures, cutout\nentry=body.ini\nentry=misc/face.ini\n";
+    vm.load(mods);
+    CHECK(vm.stats().features.cutout && !vm.stats().features.glow);
+    for (unsigned outputs:{0,1,3,31}) {
+        in.outputs=outputs;
+        auto coverage=vm.execute(in);
+        CHECK(coverage.draws.size()==3 && coverage.draws[0].cutout.data);
+        CHECK(!coverage.draws[1].cutout.data && texture(coverage.draws[1],4)=="color.dds");
+        CHECK(!coverage.draws[2].cutout.data && texture(coverage.draws[2],4).empty());
+    }
+    std::ofstream(dir/"misc/face.efvk")<<R"([TextureOverrideRain]
+hash=bb112233
+match_index_count=3
+material.rain=ResourceWater
+material=textures
+[ResourceWater]
+filename=water.dds
+)";
+    CHECK(fallback());
+    std::ofstream(manifest)<<"version=1\nrequires=base-textures, rain\nentry=body.ini\nentry=misc/face.ini\n";
+    vm.load(mods);
+    in.outputs=3;
+    CHECK(vm.stats().features.rain && vm.execute(in).draws.empty());
+    in.rainSlot=7;
+    auto wet=vm.execute(in);
+    CHECK(wet.draws.size()==1 && texture(wet.draws[0],7)=="water.dds" && !wet.draws[0].rainSample.data);
+    in.singleRainSample=true;
+    auto drops=vm.execute(in);
+    CHECK(drops.draws.size()==1 && texture(drops.draws[0],7).empty() && drops.draws[0].rainSample.data);
+    CHECK(drops.draws[0].rainSample.data->file.filename()=="water.dds");
 }

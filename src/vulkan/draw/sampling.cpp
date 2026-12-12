@@ -43,9 +43,12 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
             }
             row<<",";
         }
-        row<<" fx="<<bool(packet.params || packet.glow)<<"/"
-           <<bool(layout.effect(bool(packet.glow),slots.wideBlend && layout.wide));
+        const bool rain=bool(packet.rainSample.data);
+        row<<" fx="<<bool(packet.params || packet.glow || packet.cutout.data || rain)<<"/"
+           <<bool(layout.effect(bool(packet.glow),bool(packet.cutout.data),rain).get(slots.wideBlend && layout.wide,rain));
+        if (in.rainSlot>=0) row<<" rain="<<in.rainSlot<<(rain?"*":"");
         if (packet.glow) row<<" nativeGlow=1";
+        if (packet.cutout.data) row<<" cutout=1";
         const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
         const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
         row<<" extent="<<extent.width<<"x"<<extent.height<<" depth="<<in.depth;

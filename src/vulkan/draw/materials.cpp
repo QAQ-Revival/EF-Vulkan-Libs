@@ -24,11 +24,15 @@ void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::In
     }
     if (stage.outputs!=3 && stage.outputs!=31) return;
     const bool shadow=stage.outputs==31;
+    if (!shadow && stage.rainSlot>=0 && stage.rainSlot<128) {
+        input.rainSlot=stage.rainSlot;
+        input.singleRainSample=stage.singleRainSample;
+    }
     int first=-1,linear=-1;
     auto &roles=input.materials;
     for(size_t j=0;j<stage.sampled.size() && j<8;++j) {
         auto i=stage.sampled[j];
-        if (i>=formats.size() || stage.t[i].set!=1 || !formats[i]) continue;
+        if (i>=formats.size() || stage.t[i].set!=1 || !formats[i] || int(i)==stage.rainSlot) continue;
         auto format=formats[i];
         if (format==83) {if (roles[2]<0) roles[2]=int(i);continue;}
         if (first<0) first=int(i);

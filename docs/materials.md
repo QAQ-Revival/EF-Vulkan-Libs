@@ -1,6 +1,6 @@
 # Native material entries
 
-Version 1 supports diffuse, light and normal textures with optional emission. The runtime reads `ef-vulkan.mod` in an enabled Mod directory. Keep the existing scripts beside their native counterparts when distributing a Mod for multiple backends.
+Version 1 supports diffuse, light and normal textures with optional emission, cutout and rain maps. The runtime reads `ef-vulkan.mod` in an enabled Mod directory. Keep the existing scripts beside their native counterparts when distributing a Mod for multiple backends.
 
 ```ini
 version = 1
@@ -63,4 +63,24 @@ The main two-target pass needs a two- or four-component floating-point UV at loc
 
 Run `ef_audit.exe <Mods> --material-probe` on a trusted fixture built with GPU tests enabled. The probe runs compute shaders and counts texture bindings in emitted packets using synthetic main-pass slots. Compare the same fixture with and without its manifest. The probe cannot verify the game's slot assignment or final pixels.
 
-Rain and cutout maps still require separate support. Keep packages that need those effects on their complete legacy entry until the native equivalents are available.
+## Cutout and rain
+
+From 0.1.0.85, add `cutout` or `rain` to `requires` when using the corresponding maps. A package using all four capabilities declares `requires = base-textures, glow, cutout, rain`.
+
+```ini
+material.diffuse = ResourceCoat
+material.rain = ResourceCoatWater
+material = textures
+material.cutout = ResourceCoatMask
+material.glow = ResourceCoatLight
+material = effects
+drawindexed = 300, 0, 0
+material = clear-effects
+material = clear-textures
+```
+
+`material.cutout` follows the FXMap coverage rule. A texel with alpha below 1 discards the fragment before the game's shading, using repeating UV0 and the first mip. A shadow, depth or motion pass can use the same mask without emission. The pass needs a fragment stage with a recognised UV input. Forced early fragment tests cannot reliably discard earlier depth writes and keep the original pipeline. The log counts unsupported cutout draws as `unavailableCutouts`. DiscardMap has separate game-specific sampling semantics and remains unsupported.
+
+`material.rain` applies with the base textures. On a recognised three-plane projection, the runtime replaces the image used exclusively by the three samples. For animated drops, the shader reads the same image twice with different offsets. The native variant redirects the first load only, retaining the game's second lookup and sampler. Unrecognised patterns keep the game texture. The log separates `rainMaps`, `rainSamples` and `unavailableRain`. Check the result in wet weather before migrating a package.
+
+`clear-effects` and `clear-textures` clear the active group while preserving any newly staged values. To clear both groups and their pending values use `material = clear`. Restart after first enabling a capability that changes shader variants. F10 reloads scripts and textures on existing pipelines.

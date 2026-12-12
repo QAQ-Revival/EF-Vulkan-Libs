@@ -214,7 +214,7 @@ ${end} = OpLabel\n
 @zz_entry
 )";
     GlowFixture glow;
-    glow.write(ef::crc32c(indices+9,6));
+    glow.write(ef::crc32c(indices+9,6),retain);
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -452,12 +452,12 @@ ${end} = OpLabel\n
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries+1;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,queries);
+    vkCmdResetQueryPool(cmd,qp,0,queries+1);
     // Both first-frame triangles straddle an upload boundary. Neither
     // can match by reading the device allocation on the host.
     CmdFillBuffer(cmd,deviceIB,0,4,0);
@@ -546,6 +546,9 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,i);
     }
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    vkCmdBeginQuery(cmd,qp,queries,0);
+    CmdDrawIndexed(cmd,3,1,9,0,4);
+    vkCmdEndQuery(cmd,qp,queries);
     CmdDrawIndexed(cmd,3,1,9,0,3);
     vkCmdEndRenderPass(cmd);
     CHECK(glow.record(d,mem,cmd,targets[0]));
@@ -557,9 +560,9 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
     vkDestroySemaphore(d,ready,nullptr);
-    u32 samples[queries]{};
-    VK(vkGetQueryPoolResults(d,qp,0,queries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes):";
+    u32 samples[queries+1]{};
+    VK(vkGetQueryPoolResults(d,qp,0,queries+1,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
@@ -569,6 +572,7 @@ ${end} = OpLabel\n
     CHECK(samples[18]==samples[13] && !samples[19] && samples[20]==samples[13]);
     CHECK(samples[21]==samples[0] && samples[22]==(retain?samples[0]:samples[13]));
     CHECK(samples[23]==samples[0] && samples[24]==samples[0]);
+    CHECK(samples[queries]*2==samples[0]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     DestroyPipeline(d,pipeline,nullptr);

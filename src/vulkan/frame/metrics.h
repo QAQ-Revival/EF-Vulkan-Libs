@@ -31,6 +31,8 @@ struct Metrics {
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
     uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
+    uint64_t cutouts{},unavailableCutouts{};
+    uint64_t rainSamples{},rainMaps{},unavailableRain{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
     Timing lockWait,graphicsSetup,patchCost,textureHashCost;
     uint64_t textureHashBytes{},gameImagesRead{};

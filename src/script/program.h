@@ -21,7 +21,8 @@ struct Expr {
 enum class Op : unsigned char {
     Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
-    MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects
+    MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
+    CutoutTexture, RainTexture, ClearTextures, ClearEffects
 };
 struct Instruction {
     Op op;

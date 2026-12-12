@@ -37,15 +37,23 @@ struct GraphicsPipeline {
     std::shared_ptr<PipelineLayout> layout;
     VkPipeline wide{};
     u32 blendOffset=UINT32_MAX;
-    VkPipeline fx{},wideFx{};
-    VkPipeline glow{},wideGlow{};
-    VkPipeline effect(bool native,bool widened) const {
-        if (native) return widened?wideGlow:glow;
-        return widened?wideFx:fx;
+    struct Variant {
+        FragmentMode mode{};
+        VkPipeline pipeline[2][2]{}; // wide bone indices, redirected rain sample
+        VkPipeline get(bool wide,bool rain) const {return pipeline[wide][rain];}
+    };
+    Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
+    Variant rain{FragmentMode::Rain};
+    const Variant &effect(bool emission,bool cutout,bool singleSample) const {
+        if (cutout) return masked;
+        if (emission) return glow;
+        return singleSample?rain:script;
     }
     void release_variants(VkDevice device) const {
-        for (auto handle:{wide,fx,wideFx,glow,wideGlow})
-            if (handle) api.DestroyPipeline(device,handle,nullptr);
+        if (wide) api.DestroyPipeline(device,wide,nullptr);
+        for (auto *variant:{&script,&glow,&masked,&rain})
+            for (const auto &width:variant->pipeline) for (auto handle:width)
+                if (handle) api.DestroyPipeline(device,handle,nullptr);
     }
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};

@@ -16,6 +16,8 @@ struct Input {
     Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};
     std::array<int,3> materials{-1,-1,-1};
+    int rainSlot=-1;
+    bool singleRainSample{};
     u32 pixelViews{};
     float vertexFilter=-1, pixelFilter=-1;
     u32 outputs{};
@@ -33,6 +35,7 @@ struct Packet {
     u32 instances{}, start{};
     std::shared_ptr<std::array<float,1024>> params;
     std::shared_ptr<const Glow> glow;
+    View cutout,rainSample;
 };
 struct Output {
     std::vector<Packet> draws;
@@ -40,10 +43,13 @@ struct Output {
     std::string reason;
     bool missingTexture{};
 };
+struct MaterialFeatures {
+    bool glow{},cutout{},rain{};
+};
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{};
-    bool nativeGlow{};
+    MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
 };
 struct Frame {

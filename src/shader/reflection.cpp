@@ -71,8 +71,16 @@ Interface reflect(std::span<const u32> words) {
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
     bool deterministic=module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT;
+    if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT) {
+        for (u32 i=0;i<module.input_variable_count;++i) {
+            const auto &input=*module.input_variables[i];
+            if (!input.location && (input.format==SPV_REFLECT_FORMAT_R32G32_SFLOAT ||
+                input.format==SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT)) out.uv0=true;
+        }
+    }
     for (u32 i=0;i<module.output_variable_count;++i) {
         auto location=module.output_variables[i]->location;
+        if (!location && module.output_variables[i]->format==SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT) out.color0=true;
         if (location<8) out.outputs|=1u<<location;
     }
     // Descriptor binding numbers need not follow the order of the shader's

@@ -157,64 +157,6 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     ++rt->metrics.setsBuilt;
     return true;
 }
-void prepare_fx(VkCommandBuffer cmd,const GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw) {
-    auto d=rt->device;
-    auto &recording=rt->recordings[cmd];
-    std::array<std::shared_ptr<ef::Texture>,2> textures;
-    std::array<VkImageView,2> views{};
-    const u32 imageCount=packet.glow?1:2;
-    for(u32 i=0;i<imageCount;++i) {
-        auto &v=packet.glow?packet.glow->texture:packet.slots.get(ef::DrawSlots::PixelViews,60+i);
-        // A missing glow map contributes nothing. A missing cutout mask
-        // must leave all pixels intact, including when only glow is bound.
-        textures[i]=rt->kernels.image(v.data?v:(i?rt->opaque:rt->transparent));
-        if (!textures[i] || !(views[i]=textures[i]->sampled(v.viewFormat))) return;
-    }
-    const auto pipeline=layout.effect(bool(packet.glow),bool(draw.pipeline));
-    auto &last=recording.effects;
-    if (last.set && last.views==views && (packet.glow ? (!last.params && last.shift==packet.glow->shift) :
-        (last.params && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params))))) {
-        draw.extra=last.set;
-        draw.pipeline=pipeline;
-        ++rt->metrics.effectsReused;
-        return;
-    }
-    auto &bank=recording.setPools[rt->fxLayout];
-    if (!bank.remaining) {
-        VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,32},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,64}};
-        VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        info.maxSets=32;info.poolSizeCount=2;info.pPoolSizes=sizes;
-        if (api.CreateDescriptorPool(d,&info,nullptr,&bank.pool)!=VK_SUCCESS) return;
-        recording.descriptors.push_back(bank.pool);
-        bank.remaining=32;
-    }
-    VkDescriptorImageInfo images[2]{};
-    for(u32 i=0;i<imageCount;++i) {
-        recording.pins.push_back(std::move(textures[i]));
-        images[i]={nullptr,views[i],VK_IMAGE_LAYOUT_GENERAL};
-    }
-    const auto params=packet.glow?std::span<const float>(packet.glow->shift):std::span<const float>(*packet.params);
-    auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(params.data()),params.size_bytes()});
-    if (!data.buffer) return;
-    VkDescriptorBufferInfo buffer{data.buffer,data.offset,params.size_bytes()};
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool=bank.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&rt->fxLayout;
-    if (api.AllocateDescriptorSets(d,&ai,&draw.extra)!=VK_SUCCESS) return;
-    --bank.remaining;
-    VkWriteDescriptorSet writes[3]{};
-    for(u32 i=0;i<=imageCount;++i) {
-        auto &w=writes[i];
-        w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        w.dstSet=draw.extra;w.dstBinding=i;w.descriptorCount=1;
-        w.descriptorType=i?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        if(i) w.pImageInfo=&images[i-1];else w.pBufferInfo=&buffer;
-    }
-    api.UpdateDescriptorSets(d,1+imageCount,writes,0,nullptr);
-    draw.pipeline=pipeline;
-    last={packet.params,packet.glow?packet.glow->shift:std::array<float,4>{},views,draw.extra};
-    ++rt->metrics.effectsBuilt;
-}
-
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,BatchDraw &draw) {
     SetChanges changes;
     for (const auto &[stage,i,v]:slots.bindings) {

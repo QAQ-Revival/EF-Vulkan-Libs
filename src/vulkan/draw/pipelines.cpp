@@ -11,9 +11,20 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             std::unique_lock lock(rt->guard);
             const bool legacy=(reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty();
-            const bool glow=reflected.outputs==3 && rt->scripts.stats().nativeGlow;
-            if ((legacy || glow) && rt->fxLayout)
-                rt->desc.fragments[*out].original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
+            const auto &features=rt->scripts.stats().features;
+            const bool native=reflected.uv0 && (features.cutout || (reflected.outputs==3 && reflected.color0 && features.glow));
+            std::optional<RainSample> rain;
+            if (features.rain && reflected.outputs==3) {
+                const auto words=std::span(ci->pCode,ci->codeSize/4);
+                rain=rain_sample(words,reflected);
+                reflected.rainSlot=rain?rain->texture:rain_texture(words,reflected);
+                reflected.singleRainSample=rain.has_value();
+            }
+            if ((legacy || native || rain) && rt->fxLayout) {
+                auto &fragment=rt->desc.fragments[*out];
+                fragment.original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
+                fragment.rain=rain;
+            }
             rt->desc.shaders[*out]=std::move(reflected);
         } catch (...) { ++rt->metrics.unavailable; }
     }
@@ -57,27 +68,29 @@ void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const
 }
 
 static void make_fx_pipeline(const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
-                      const GraphicsPipeline &layout,VkPipeline &out,bool native) {
-    if (native ? (layout.ps.outputs!=3 || !rt->scripts.stats().nativeGlow) : rt->scripts.shader_rules().empty()) return;
-    if (!layout.layout || !layout.layout->extended || (layout.ps.outputs!=3 && layout.ps.outputs!=31) ||
-        !layout.perVertex[0] || !layout.perVertex[2] || (original.flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) return;
+                      const GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,bool wide,bool rain=false) {
+    auto &out=effect.pipeline[wide][rain];
+    const auto mode=effect.mode;
     for(u32 i=0;i<original.stageCount;++i) {
         if (original.pStages[i].stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
         auto entry=rt->desc.fragments.find(original.pStages[i].module);
         if(entry==rt->desc.fragments.end()) return;
         auto &fragment=entry->second;
-        auto [it,created]=fragment.variants.try_emplace(std::pair{layout.layout->extras,native});
+        if (rain && !fragment.rain) return;
+        auto [it,created]=fragment.variants.try_emplace(std::tuple{layout.layout->extras,mode,rain});
         if (created) {
             std::string error;
             auto patch=[&] {
                 Timing::Measure timer{rt->metrics.patchCost};
-                if (native) return ef::glow_fragment(fragment.original,layout.layout->extras,error);
+                if (mode!=FragmentMode::Script)
+                    return ef::material_fragment(fragment.original,layout.layout->extras,mode,error,
+                                                 rain?&*fragment.rain:nullptr);
                 return ef::patch_fragment(fragment.original,layout.ps,layout.layout->extras,
                                           rt->scripts.shader_rules(),error);
             }();
             if (patch.words.empty()) {
                 if (!error.empty() && ++rt->metrics.patchFailed<=10)
-                    rt->log<<(native?"Native glow: ":"ShaderRegex: ")<<error.substr(0,220)<<std::endl;
+                    rt->log<<(mode==FragmentMode::Script?"ShaderRegex: ":"Native material: ")<<error.substr(0,220)<<std::endl;
                 return;
             }
             VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -95,6 +108,28 @@ static void make_fx_pipeline(const VkGraphicsPipelineCreateInfo &original,VkPipe
         variant.layout=layout.layout->extended;
         if (api.CreateGraphicsPipelines(rt->device,cache,1,&variant,nullptr,&out)!=VK_SUCCESS) out=nullptr;
         return;
+    }
+}
+
+static void make_effects(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,
+                         GraphicsPipeline &layout,bool wide) {
+    if (!layout.layout || !layout.layout->extended || !layout.perVertex[0] || !layout.perVertex[2] ||
+        (info.flags&VK_PIPELINE_CREATE_DERIVATIVE_BIT)) return;
+    const auto &ps=layout.ps;
+    if ((ps.outputs==3 || ps.outputs==31) && !rt->scripts.shader_rules().empty())
+        make_fx_pipeline(info,cache,layout,layout.script,wide);
+    if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.rain,wide,true);
+    if (!ps.uv0) return;
+    const auto &features=rt->scripts.stats().features;
+    const bool emission=features.glow && ps.outputs==3 && ps.color0;
+    if (emission) {
+        make_fx_pipeline(info,cache,layout,layout.glow,wide);
+        if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.glow,wide,true);
+    }
+    if (features.cutout) {
+        layout.masked.mode=emission?FragmentMode::MaskedGlow:FragmentMode::Cutout;
+        make_fx_pipeline(info,cache,layout,layout.masked,wide);
+        if (ps.singleRainSample) make_fx_pipeline(info,cache,layout,layout.masked,wide,true);
     }
 }
 
@@ -126,6 +161,14 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             if (desc.stage==VK_SHADER_STAGE_VERTEX_BIT) layout.vs=it->second;
             if (desc.stage==VK_SHADER_STAGE_FRAGMENT_BIT) layout.ps=it->second;
         }
+        if (layout.ps.rainSlot>=0 && !layout.ps.singleRainSample) {
+            const auto &r=layout.ps.t[layout.ps.rainSlot];
+            // A descriptor swap changes the vertex stage too when the
+            // shaders share this binding. Only a single-load rewrite is safe there.
+            if (std::any_of(layout.vs.t.begin(),layout.vs.t.end(),[&](const auto &v) {
+                return r.set==v.set && r.binding==v.binding;
+            })) layout.ps.rainSlot=-1;
+        }
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
@@ -144,8 +187,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.perVertex[b.binding]=true;
             layout.stride[b.binding]=b.stride;
         }
-        make_fx_pipeline(info[i],cache,layout,layout.fx,false);
-        make_fx_pipeline(info[i],cache,layout,layout.glow,true);
+        make_effects(info[i],cache,layout,false);
         // Build the wider bone-index variant while the game still owns the
         // shader modules, render pass and the full pipeline create chain.
         if (layout.fixed && layout.perVertex[2] && input.vertexAttributeDescriptionCount) {
@@ -165,10 +207,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
                 auto variant=info[i];
                 variant.pVertexInputState=&vertex;
                 api.CreateGraphicsPipelines(d,cache,1,&variant,nullptr,&layout.wide);
-                if (layout.wide) {
-                    make_fx_pipeline(variant,cache,layout,layout.wideFx,false);
-                    make_fx_pipeline(variant,cache,layout,layout.wideGlow,true);
-                }
+                if (layout.wide) make_effects(variant,cache,layout,true);
             }
         }
         rt->pipelines[out[i]] = std::move(layout);

@@ -9,7 +9,7 @@ class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
     void load(const fs::path &mods);
-    static string check_native(const fs::path &root,const std::vector<fs::path> &paths,bool glow);
+    static string check_native(const fs::path &root,const std::vector<fs::path> &paths,MaterialFeatures features);
 private:
     Program &program;
     fs::path root;

@@ -18,7 +18,7 @@ std::wstring key(fs::path path) {
 using NativeFiles=std::map<std::wstring,fs::path>;
 struct Manifest {
     std::vector<fs::path> scripts;
-    bool glow{};
+    MaterialFeatures features;
     string read(const fs::path &path,const NativeFiles &available) {
         std::ifstream in(path);
         bool version=false,requiresTextures=false;
@@ -32,7 +32,9 @@ struct Manifest {
             else if (field=="requires" && !requiresTextures) {
                 for (const auto &feature:split(lower(value))) {
                     if (feature=="base-textures" && !requiresTextures) requiresTextures=true;
-                    else if (feature=="glow" && !glow) glow=true;
+                    else if (feature=="glow" && !features.glow) features.glow=true;
+                    else if (feature=="cutout" && !features.cutout) features.cutout=true;
+                    else if (feature=="rain" && !features.rain) features.rain=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {
@@ -93,7 +95,7 @@ Entries scan_entries(const fs::path &directory,bool native) {
                 parent=parent.parent_path();
             }
         }
-        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts,package.glow);
+        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts,package.features);
         if (!reason.empty()) {
             result.warnings.push_back(utf(path.lexically_relative(directory))+": "+reason);
             continue;

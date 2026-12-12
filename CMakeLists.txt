@@ -73,10 +73,12 @@ target_link_libraries(efrules PRIVATE windowscodecs ole32)
 target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
+  src/shader/cutout.cpp
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/glow.cpp
   src/shader/hlsl.cpp
   src/shader/patch.cpp src/shader/patch.h
+  src/shader/rain.cpp src/shader/rain.h
   src/shader/reflection.cpp
   src/shader/shader.h
 
@@ -109,6 +111,7 @@ add_library(efruntime STATIC
 
   src/vulkan/draw/bindings.cpp
   src/vulkan/draw/depth_probe.h
+  src/vulkan/draw/effects.cpp
   src/vulkan/draw/indexed_draw.cpp
   src/vulkan/draw/materials.cpp
   src/vulkan/draw/mesh_cache.h
@@ -179,6 +182,14 @@ add_test(NAME login_graphics COMMAND host_graphics_tests $<TARGET_FILE:efvulkan>
 add_executable(shader_tests tests/shader.cpp)
 target_link_libraries(shader_tests PRIVATE efruntime)
 add_test(NAME shader COMMAND shader_tests)
+add_executable(weather_tests tests/weather.cpp)
+target_link_libraries(weather_tests PRIVATE efruntime SPIRV-Tools-static)
+target_include_directories(weather_tests PRIVATE vendor/SPIRV-Headers/include)
+add_test(NAME weather COMMAND weather_tests)
+add_executable(rain_tests tests/rain.cpp)
+target_link_libraries(rain_tests PRIVATE efruntime SPIRV-Tools-static)
+target_include_directories(rain_tests PRIVATE vendor/SPIRV-Headers/include)
+add_test(NAME rain COMMAND rain_tests)
 
 option(EF_GPU_TEST "Exercise the runtime on an NVIDIA adapter with the Vulkan SDK" OFF)
 if(EF_GPU_TEST)

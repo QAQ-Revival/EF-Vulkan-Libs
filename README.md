@@ -30,6 +30,8 @@ list their source files in [CMakeLists.txt](CMakeLists.txt) so they compile inde
 
 Native packages can opt into [named material textures and emission](docs/materials.md) per Mod. A package without a native manifest keeps the existing INI selection.
 
+The [RabbitFX preview skill](skills/efmi-rabbitfx-to-native/SKILL.md) scans a single Mod for dependencies and produces an inactive preview. For 0.1.0.85 select `--runtime 85`. Include `--capabilities base-textures,glow,cutout,rain` to preview the supported rain paths. Review unresolved references and test weather changes in game before replacing an existing entry.
+
 The launcher loads `d3d11.dll` from the importer directory. The Windows graphics entry points used by the Qt login UI forward to the system library. Mod draws, buffer and texture replacements, compute pipelines and menus use the game's NVIDIA Vulkan device. The runtime does not require DXGI presentation.
 
 * Load explicit includes, the QAQR active persist list, EFMI Core and enabled Mods. A sibling `.vkini` takes precedence over the matching INI.

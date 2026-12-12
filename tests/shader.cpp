@@ -117,13 +117,23 @@ int wmain(int argc,wchar_t **argv) {
     extra.steps.push_back({R"(^%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input$)",""});
     extra.steps.push_back({"^@zz_globals$",R"(${flag} = OpConstant %zz_int 1\n@zz_globals)"});
     auto layout=ef::reflect(fragment);
-    auto glow=ef::glow_fragment(fragment,2,error);
+    auto glow=ef::material_fragment(fragment,2,ef::FragmentMode::Glow,error);
     if (glow.words.empty() || !glow.glow || glow.mask) {
         std::cerr<<"Native glow variant: "<<error<<"\n";return 17;
     }
     auto material=ef::reflect(glow.words);
     if (material.outputs!=layout.outputs || material.cb.size()!=1 || material.cb[0].size!=16 ||
         material.cb[0].set!=2 || material.t.size()!=1 || material.t[0].set!=2) return 18;
+    auto combined=ef::material_fragment(fragment,2,ef::FragmentMode::MaskedGlow,error);
+    if (!layout.uv0 || !layout.color0 || combined.words.empty() || !combined.mask || !combined.glow ||
+        ef::reflect(combined.words).t.size()!=2) {std::cerr<<error;return 26;}
+    auto depth=ef::compile_hlsl(R"(
+        void main(float4 uv:TEXCOORD0) { clip(uv.w-0.5); }
+    )",VK_SHADER_STAGE_FRAGMENT_BIT,error);
+    auto masked=ef::material_fragment(depth,2,ef::FragmentMode::Cutout,error);
+    auto maskedLayout=ef::reflect(masked.words);
+    if (!masked.mask || masked.glow || maskedLayout.outputs || maskedLayout.t.size()!=1 ||
+        maskedLayout.t[0].binding!=2 || !maskedLayout.cb.empty()) {std::cerr<<error;return 27;}
     auto textureProgram=ef::compile_hlsl(R"(
         Texture2D<float4> diffuse : register(t0);
         Texture2D<float4> lightmap : register(t1);

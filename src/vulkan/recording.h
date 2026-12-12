@@ -38,7 +38,7 @@ struct Recording {
     struct Effects {
         std::shared_ptr<const std::array<float,1024>> params;
         std::array<float,4> shift{};
-        std::array<VkImageView,2> views{};
+        std::array<VkImageView,3> views{};
         VkDescriptorSet set{};
     } effects;
     std::vector<Replacement> scratch;

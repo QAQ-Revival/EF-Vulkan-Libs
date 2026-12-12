@@ -35,6 +35,13 @@ void log_frame() {
         << " replaced=" << rt->metrics.replaced.exchange(0) << " unavailable=" << rt->metrics.unavailable.exchange(0)
         << " unmapped=" << rt->metrics.unmapped.exchange(0) << std::endl;
     rt->log<<rt->scripts.diagnostics(5);
+    if (rt->metrics.cutouts || rt->metrics.unavailableCutouts)
+        rt->log<<"cutouts="<<std::exchange(rt->metrics.cutouts,0ull)<<" unavailableCutouts="
+               <<std::exchange(rt->metrics.unavailableCutouts,0ull)<<'\n';
+    if (rt->metrics.rainSamples || rt->metrics.rainMaps || rt->metrics.unavailableRain)
+        rt->log<<"rainMaps="<<std::exchange(rt->metrics.rainMaps,0ull)
+               <<" rainSamples="<<std::exchange(rt->metrics.rainSamples,0ull)
+               <<" unavailableRain="<<std::exchange(rt->metrics.unavailableRain,0ull)<<'\n';
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
     if (compute.compiled || compute.shared || compute.precompiled || compute.decoded || rt->metrics.graphicsSetup.ns) {

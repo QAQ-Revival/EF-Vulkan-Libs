@@ -91,7 +91,9 @@ OpReturn
 OpFunctionEnd
 )";
 
-Patched add_emission(std::string &text) {
+}
+
+bool add_emission(std::string &text) {
     if (text.find("%zz_out_loc0 = OpVariable %zz_ptr_Output_v4float Output")==text.npos) return {};
     const bool two=text.find("%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input")!=text.npos;
     if (!two && text.find("%zz_in_loc0 = OpVariable %zz_ptr_Input_v4float Input")==text.npos) return {};
@@ -120,14 +122,6 @@ Patched add_emission(std::string &text) {
     if (two) text+="%uv = OpLoad %zz_v2float %zz_in_loc0\n";
     else text+="%uv4 = OpLoad %zz_v4float %zz_in_loc0\n%uv = OpVectorShuffle %zz_v2float %uv4 %uv4 0 1\n";
     text+=shade;
-    Patched result;
-    result.matched=1;
-    result.glow=true;
-    return result;
-}
-}
-
-Patched glow_fragment(std::span<const u32> words,u32 set,std::string &error) {
-    return rewrite_fragment(words,set,FragmentMode::Glow,add_emission,error);
+    return true;
 }
 } // namespace ef

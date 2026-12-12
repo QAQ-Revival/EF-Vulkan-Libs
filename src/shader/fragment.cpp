@@ -1,4 +1,6 @@
 #include "fragment.h"
+#include "rain.h"
+#include <spirv/unified1/spirv.h>
 #include <spirv-tools/libspirv.hpp>
 #include <map>
 
@@ -25,7 +27,7 @@ static string substitute(const string &text,const std::map<string,string> &names
 }
 struct Module {
     std::map<string,string> names,locations,types;
-    string declarations,decorations;
+    string declarations,decorations,inputs;
     bool glsl{},imageQuery{};
     void add(string name,string declaration) {
         if (types.contains(name)) return;
@@ -71,7 +73,7 @@ struct Module {
             if (!name.empty() && !types.contains(name)) {names[id]=name;types[name]=id;}
         }
     }
-    void prepare(u32 set,FragmentMode mode) {
+    void prepare(u32 set,FragmentMode mode,bool rain) {
         add("%zz_int","OpTypeInt 32 1");add("%zz_uint","OpTypeInt 32 0");
         add("%zz_float","OpTypeFloat 32");add("%zz_bool","OpTypeBool");
         for(auto n:{"float","int","uint"}) for(int j=2;j<=4;++j)
@@ -79,19 +81,34 @@ struct Module {
         add("%zz_ptr_Uniform_v4float","OpTypePointer Uniform %zz_v4float");
         add("%zz_image2d_float","OpTypeImage %zz_float 2D 0 0 0 1 Unknown");
         add("%zz_ptr_UniformConstant_image2d_float","OpTypePointer UniformConstant %zz_image2d_float");
-        if (mode==FragmentMode::Glow) {
+        if (rain) {
+            decorations+="OpDecorate %ef_rain DescriptorSet "+std::to_string(set)+"\n"
+                         "OpDecorate %ef_rain Binding 3\n";
+            inputs+=" %ef_rain";
+            if (mode==FragmentMode::Rain) return;
+        }
+        if (mode==FragmentMode::Cutout || mode==FragmentMode::MaskedGlow) {
+            declarations+="%ef_cutout_map = OpVariable %zz_ptr_UniformConstant_image2d_float UniformConstant\n";
+            decorations+="OpDecorate %ef_cutout_map DescriptorSet "+std::to_string(set)+"\n"
+                         "OpDecorate %ef_cutout_map Binding 2\n";
+            inputs+=" %ef_cutout_map";
+            if (mode==FragmentMode::Cutout) return;
+        }
+        if (mode==FragmentMode::Glow || mode==FragmentMode::MaskedGlow) {
             // Only the shader stages that use native emission see this block.
             declarations+=
                 "%ef_surface = OpTypeStruct %zz_v4float\n"
                 "%ef_uniform = OpTypePointer Uniform %ef_surface\n"
                 "%ef_glow_params = OpVariable %ef_uniform Uniform\n"
                 "%ef_glow_map = OpVariable %zz_ptr_UniformConstant_image2d_float UniformConstant\n";
-            decorations="OpDecorate %ef_surface Block\nOpMemberDecorate %ef_surface 0 Offset 0\n";
+            decorations+="OpDecorate %ef_surface Block\nOpMemberDecorate %ef_surface 0 Offset 0\n";
             for (auto name:{"%ef_glow_params","%ef_glow_map"})
                 decorations+="OpDecorate "+string(name)+" DescriptorSet "+std::to_string(set)+"\n";
             decorations+="OpDecorate %ef_glow_params Binding 0\nOpDecorate %ef_glow_map Binding 1\n";
+            inputs+=" %ef_glow_params %ef_glow_map";
             return;
         }
+        inputs=" %IniParams %t60 %t61";
         declarations+=
             "%ef_len = OpConstant %zz_uint 256\n"
             "%ef_array = OpTypeArray %zz_v4float %ef_len\n"
@@ -111,7 +128,7 @@ struct Module {
 }
 
 Patched rewrite_fragment(std::span<const u32> words,u32 set,FragmentMode mode,
-        const std::function<Patched(string &)> &rewrite,string &error) {
+        const std::function<Patched(string &)> &rewrite,string &error,bool rain) {
     if (words.size()<6) return {};
     const auto version=words[1];
     if (version<0x10000 || version>0x10600) return {};
@@ -123,7 +140,7 @@ Patched rewrite_fragment(std::span<const u32> words,u32 set,FragmentMode mode,
     if(!tools.Disassemble(words.data(),words.size(),&text,SPV_BINARY_TO_TEXT_OPTION_NO_HEADER)) return {};
     Module module;
     module.collect(text);
-    module.prepare(set,mode);
+    module.prepare(set,mode,rain);
     text=substitute(text,module.names);
     auto globals=text.find(" = OpFunction ");
     if (globals==text.npos) return {};
@@ -140,7 +157,7 @@ Patched rewrite_fragment(std::span<const u32> words,u32 set,FragmentMode mode,
     if (version>=0x10400) {
         auto entry=text.find("OpEntryPoint Fragment ");
         if(entry==text.npos) return {};
-        text.insert(text.find('\n',entry),mode==FragmentMode::Glow?" %ef_glow_params %ef_glow_map":" %IniParams %t60 %t61");
+        text.insert(text.find('\n',entry),module.inputs);
     }
     auto result=rewrite(text);
     if (!result.matched) return {};
@@ -166,5 +183,47 @@ Patched rewrite_fragment(std::span<const u32> words,u32 set,FragmentMode mode,
         error.resize(before);
     }
     return result;
+}
+
+// A droplet shader reads the same game image again for a different
+// channel. Substitute just the selected load, retaining the sampler and UV.
+static bool redirect_sample(string &text,std::span<const u32> words,const RainSample &rain) {
+    const size_t pos=rain.loadWord;
+    if (pos+4>words.size() || (words[pos]&0xffff)!=SpvOpLoad || words[pos+3]!=rain.variable) return false;
+    const auto load="\n%"+std::to_string(words[pos+2])+" = OpLoad ";
+    const auto id="%"+std::to_string(rain.variable);
+    auto at=text.find(load);
+    if (at==string::npos) return false;
+    const auto typeEnd=text.find(' ',at+load.size());
+    if (typeEnd==string::npos) return false;
+    at=typeEnd+1;
+    if (text.compare(at,id.size(),id) || text.find_first_of(" \n",at)!=at+id.size()) return false;
+    text.replace(at,id.size(),"%ef_rain");
+    // Keep the original pointer type, including the OpTypeImage Depth
+    // operand. The game can declare an unknown depth rather than zero.
+    const auto declaration="\n"+id+" = OpVariable ";
+    const auto var=text.find(declaration);
+    if (var==string::npos) return false;
+    auto from=var+declaration.size();
+    auto to=text.find(' ',from);
+    if (to==string::npos || !string_view(text).substr(to).starts_with(" UniformConstant\n")) return false;
+    const auto marker=text.find("@zz_globals\n");
+    if (marker==string::npos) return false;
+    text.insert(marker,"%ef_rain = OpVariable "+text.substr(from,to-from)+" UniformConstant\n");
+    return true;
+}
+
+Patched material_fragment(std::span<const u32> words,u32 set,FragmentMode mode,string &error,const RainSample *rain) {
+    if (mode==FragmentMode::Script || (mode==FragmentMode::Rain && !rain)) return {};
+    return rewrite_fragment(words,set,mode,[&](string &text)->Patched {
+        if (rain && !redirect_sample(text,words,*rain)) return {};
+        const bool cutout=mode==FragmentMode::Cutout || mode==FragmentMode::MaskedGlow;
+        const bool glow=mode==FragmentMode::Glow || mode==FragmentMode::MaskedGlow;
+        if (cutout && !add_cutout(text)) return {};
+        if (glow && !add_emission(text)) return {};
+        constexpr string_view marker="@zz_globals\n";
+        if (auto pos=text.find(marker);pos!=text.npos) text.erase(pos,marker.size());
+        return {{},1,glow,cutout};
+    },error,rain!=nullptr);
 }
 }

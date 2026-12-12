@@ -5,19 +5,22 @@
 #include <iostream>
 
 // Run beside the existing ShaderRegex fixture on exactly the same pipeline.
-// The first pixel is covered in the emission map, the last is transparent.
+// The right half has zero emission or fails a 254/255 alpha cutout,
+// depending on the test mode. Both must preserve the existing pixel.
 struct GlowFixture {
     VkBuffer buffer{};
     VkDeviceMemory memory{};
 
-    static void write(uint32_t hash) {
+    static void write(uint32_t hash,bool combined) {
         uint32_t dds[39]{};
         dds[0]=0x20534444;dds[1]=124;dds[3]=1;dds[4]=2;dds[7]=1;dds[19]=32;
         dds[21]=0x30315844;dds[32]=28;dds[33]=3;dds[35]=1;
-        dds[37]=0x800000ff;dds[38]=0x000000ff;
+        dds[37]=0x800000ff;dds[38]=combined?0x800000ff:0x000000ff;
         std::ofstream("gpu-case/Mods/glow.dds",std::ios::binary).write(reinterpret_cast<char *>(dds),sizeof(dds));
+        dds[37]=0xff000000;dds[38]=0xfe000000;
+        std::ofstream("gpu-case/Mods/coverage.dds",std::ios::binary).write(reinterpret_cast<char *>(dds),sizeof(dds));
         std::ofstream("gpu-case/Mods/ef-vulkan.mod")
-            <<"version=1\nrequires=base-textures, glow\nentry=emission.ini\n";
+            <<"version=1\nrequires=base-textures, glow, cutout\nentry=emission.ini\n";
         std::ofstream("gpu-case/Mods/emission.efvk")<<"[TextureOverrideEmit]\nhash="
             <<std::hex<<std::setfill('0')<<std::setw(8)<<hash<<R"(
 match_first_index=9
@@ -27,11 +30,21 @@ handling=skip
 material.glow=ResourceRed
 material.hue=40*first_instance
 material.intensity=0.5
+)"<<(combined?"material.cutout=ResourceCoverage\n":"")<<R"(
 material=effects
 ib=ResourceTriangle
 drawindexed=3,0,0
 material=clear
 endif
+if first_instance == 4
+handling=skip
+material.cutout=ResourceCoverage
+material=effects
+ib=ResourceTriangle
+drawindexed=3,0,0
+endif
+[ResourceCoverage]
+filename=coverage.dds
 [ResourceTriangle]
 filename=m.ib
 format=R16_UINT

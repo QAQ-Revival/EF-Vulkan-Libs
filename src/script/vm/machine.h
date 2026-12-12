@@ -15,7 +15,8 @@ struct Machine {
     const MaterialRule *material{};
     struct NativeMaterial {
         std::array<View,3> pending,active;
-        View glow;
+        View glow,pendingCutout,cutout;
+        View pendingRain,rain;
         std::array<float,5> parameters{0,0,0,1,1};
         std::shared_ptr<const Glow> effects;
         void apply_effects();
