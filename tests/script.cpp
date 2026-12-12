@@ -1,0 +1,99 @@
+#include "script.h"
+#include <fstream>
+#include <iostream>
+#define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
+namespace fs = std::filesystem;
+int main() {
+    fs::path base="script-case", dir=base/"Mods";
+    fs::create_directories(dir);
+    fs::create_directories(base/"Core/EFMI");
+    std::ofstream(base/"Core/EFMI/main.ini") << R"(namespace=EFMIv1
+[Constants]
+global $ready=1
+[CommandListCallback_Component_DrawCustom]
+[CommandListComponent_DrawInstances]
+if $ready && !($gpu_posed == 0)
+ run = CommandListCallback_Component_DrawCustom
+endif
+)";
+    std::ofstream(dir/"mod.ini") << R"(namespace=test
+[Constants]
+global $object=0
+global $enabled=0
+global $key=0
+[KeyChange]
+key = alt 1
+type=cycle
+$key=0,1
+[Present]
+if $object
+  $enabled=1
+  post $object=0
+endif
+[TextureOverrideA]
+hash=12345678
+match_index_count=3
+$object=1
+if $enabled && DRAW_TYPE == 4
+ $\EFMIv1\gpu_posed=1
+ CommandList\EFMIv1\Callback_Component_DrawCustom = ref CommandListMesh
+ run=CommandList\EFMIv1\Component_DrawInstances
+endif
+[CommandListMesh]
+handling = skip
+local $index = 2
+$PoolWeights[$index+1]=5
+if $key
+  drawindexed = 3,0,0
+elif $PoolWeights[3] == 5 && vs->cb_size(1)==4096
+  ib=ref ResourceIndex
+  vb0=ref ResourceVertices
+  drawindexed=INDEX_COUNT, 1, -1
+  drawindexed=3, 4, 0
+else
+  drawindexed=1,0,0
+endif
+[ResourceIndex]
+filename=data.ib
+format=DXGI_FORMAT_R16_UINT
+[ResourceVertices]
+type=Buffer
+stride=8
+filename=data.vb
+[TextureOverrideFail]
+hash=01020304
+match_index_count=3
+handling=skip
+run=CommandListTypo
+[TextureOverrideFailBranch]
+hash=ff000000
+match_index_count=3
+if asdf ? 1
+handling=skip
+endif
+)";
+    ef::Scripts vm;
+    vm.load(dir);
+    ef::Input in{0x12345678,3};
+    in.vsSize[1]=4096;
+    CHECK(vm.interested(in.hash,3,0));
+    auto a=vm.execute(in);
+    CHECK(a.matched && !a.skip && !a.failed && a.draws.empty());
+    vm.present();
+    CHECK(vm.value("$\\test\\object")==0 && vm.value("$\\test\\enabled")==1);
+    auto b=vm.execute(in);
+    if (b.failed) std::cerr << b.reason << '\n';
+    CHECK(!b.failed && b.skip && b.draws.size()==2);
+    CHECK(b.draws[0].draw.base==-1 && b.draws[1].draw.first==4);
+    CHECK(b.draws[0].slots.ib.data->stride==2 && b.draws[0].slots.vb[0].data->stride==8);
+    ef::Frame key;
+    key.pressed=[](auto n){return n=="alt 1";};
+    vm.present(key);
+    vm.present(key);
+    CHECK(vm.execute(in).draws.size()==1);
+    in.hash=0x01020304;
+    auto f=vm.execute(in);
+    CHECK(f.failed && !f.skip && f.draws.empty());
+    in.hash=0xff000000;
+    CHECK(vm.execute(in).failed);
+}

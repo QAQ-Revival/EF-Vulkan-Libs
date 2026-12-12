@@ -71,6 +71,7 @@ struct Frame {
     float time{}, cursorX{}, cursorY{};
     u32 width{}, height{};
     std::function<bool(std::string_view)> pressed;
+    float dpi=96;
 };
 class Scripts {
     struct Impl;

@@ -1,0 +1,1135 @@
+#include "script.h"
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <utility>
+
+namespace ef {
+namespace fs = std::filesystem;
+namespace {
+using std::string;
+using SV = std::string_view;
+using Id = u32;
+constexpr Id none = 0;
+static string lower(string s) {
+    for (auto &c:s) if (c >= 'A' && c <= 'Z') c+='a'-'A';
+    return s;
+}
+static string utf(const fs::path &p) {
+    auto u=p.u8string();
+    return {u.begin(),u.end()};
+}
+static string trim(SV s) {
+    const auto i=s.find_first_not_of(" \r\n\t");
+    return i==SV::npos ? string{} : string(s.substr(i,s.find_last_not_of(" \r\n\t")-i+1));
+}
+static bool take(string &s,SV prefix) {
+    if (!s.starts_with(prefix)) return false;
+    s=trim(SV(s).substr(prefix.size()));
+    return true;
+}
+static std::vector<string> split(SV s,char comma=',') {
+    int depth=0;
+    std::vector<string> result;
+    size_t from=0;
+    for(size_t i=0;i<s.size();++i) {
+        if (s[i]=='(' || s[i]=='[') ++depth;
+        if (s[i]==')' || s[i]==']') --depth;
+        if (depth==0 && s[i]==comma) {
+            result.emplace_back(trim(s.substr(from,i-from)));
+            from=i+1;
+        }
+    }
+    result.emplace_back(trim(s.substr(from)));
+    return result;
+}
+static int number(SV s,int fallback=-1) {
+    int n;
+    auto r=std::from_chars(s.data(),s.data()+s.size(),n);
+    return r.ec==std::errc{} && r.ptr==s.data()+s.size()?n:fallback;
+}
+struct Fault { string what; };
+static int integer(float n) {
+    if (!std::isfinite(n) || n < -2147483648.f || n >= 2147483648.f) throw Fault{"integer range"};
+    return static_cast<int>(n);
+}
+static u32 positive(float n) {
+    int i=integer(n); if (i<0) throw Fault{"negative range"}; return static_cast<u32>(i);
+}
+static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter"};
+static string qualify(SV space, SV name) {
+    if (name.empty()) return {};
+    SV kind;
+    if (name.front()=='$') kind="$";
+    else for (auto k:kinds) if (name.starts_with(k)) {kind=k;break;}
+    if (kind.empty() || name.substr(kind.size()).starts_with('\\')) return string(name);
+    return string(kind)+"\\"+string(space)+"\\"+string(name.substr(kind.size()));
+}
+enum class Code : unsigned char {
+    Num,Value,Index,Query,FloorDiv,Exists,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
+    Eq,Ne,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func
+};
+struct Expr {
+    Code op{};
+    Id a{},b{},c{};
+    float value{};
+};
+enum class Op : unsigned char {
+    Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
+    Check, Wide, Invalid, Render
+};
+struct Instruction {
+    Op op;
+    Id a{},b{},c{};
+};
+struct Address { Id name{}, index{}, offset{}, length{}; };
+struct Transfer { Address to,from; bool copy{}; };
+struct List {
+    std::vector<Instruction> code;
+    fs::path shader;
+    bool custom{};
+};
+struct Decl {
+    fs::path path;
+    string fmt;
+    Id array{},stride{},width{},height{};
+    bool image{};
+};
+struct Pool {
+    std::unordered_map<int,float> values;
+    std::unordered_map<int,View> resources;
+    float initial{};
+    int capacity{};
+    bool spatial{};
+    struct Entry { int index; u32 frame; std::array<float,3> xyz; };
+    std::vector<Entry> objects;
+};
+struct Trigger {
+    Id command{};
+    u32 count{};
+    int first=-1, base=INT_MIN, priority{};
+    float filter{};
+};
+struct Key {
+    std::vector<string> chords;
+    Id condition{},down{},up{};
+    std::vector<std::pair<Id,std::vector<Id>>> options;
+    std::vector<float> saved;
+    bool hold{},pressed{},toggle{},on{};
+};
+struct Symbol {
+    string name;
+    float val{};
+    Id alias{};
+    View resource;
+    bool assigned{},persist{};
+};
+struct Section { string name; std::vector<string> lines; };
+struct File { string ns; fs::path dir; std::vector<Section> sections; };
+static File read_file(const fs::path &path, const fs::path &base) {
+    File f{lower(utf(path.lexically_relative(base))),path.parent_path()};
+    std::ifstream in(path);
+    for (string line;std::getline(in,line);) {
+        if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
+        line=trim(SV(line).substr(0,line.find(';')));
+        if (line.empty()) continue;
+        if (line.front()=='[' && line.back()==']') {
+            f.sections.push_back({lower(trim(SV(line).substr(1,line.size()-2)))});
+        } else if (!f.sections.empty()) f.sections.back().lines.emplace_back(std::move(line));
+        else if (lower(trim(line.substr(0,line.find('='))))=="namespace") f.ns=lower(trim(line.substr(line.find('=')+1)));
+    }
+    return f;
+}
+struct Operator { SV token; int priority; Code code; };
+constexpr Operator ops[]={
+    {"||",1,Code::Or},{"&&",2,Code::And},{"===",6,Code::Eq},{"!==",6,Code::Ne},
+    {"==",6,Code::Eq},{"!=",6,Code::Ne},{"<=",7,Code::Le},{">=",7,Code::Ge},
+    {"<<",8,Code::Shl},{">>",8,Code::Shr},{"**",11,Code::Pow},
+    {"|",3,Code::Bor},{"^",4,Code::Bxor},{"&",5,Code::Band},
+    {"<",7,Code::Lt},{">",7,Code::Gt},{"+",9,Code::Add},{"-",9,Code::Sub},
+    {"*",10,Code::Mul},{"//",10,Code::FloorDiv},{"/",10,Code::Div},{"%",10,Code::Rem}
+};
+static int param_index(SV n) {
+    if (n.empty() || n.size()>4) return -1;
+    const auto k=SV("xyzw").find(n.front());
+    int i=n.size()==1 ? 0 : number(n.substr(1));
+    return k!=SV::npos && i>=0 && i<256 ? i*4+int(k) : -1;
+}
+}
+
+struct Scripts::Impl {
+    Statistics stats;
+    fs::path root;
+    std::unordered_map<string,Id> names;
+    std::deque<Symbol> symbols{Symbol{}};
+    std::vector<Expr> exprs{Expr{}};
+    std::vector<Transfer> transfers;
+    std::vector<std::array<Id,5>> args;
+    std::unordered_map<Id,List> lists;
+    std::vector<Id> constants,present,post;
+    std::unordered_map<Id,Decl> declarations;
+    std::unordered_map<Id,Pool> pools;
+    std::unordered_map<u32,std::vector<Trigger>> triggers;
+    std::unordered_set<u32> counts;
+    bool anyCount{};
+    std::vector<Key> keys;
+    std::map<string,size_t> failures;
+    std::unordered_map<string,Id> locals;
+    string space;
+    Id compiling{};
+    Frame frame;
+    u32 frameNo=1,serial{};
+    size_t budget{};
+    const Input *input{};
+    Output *out{};
+    Slots slots;
+    Compute cs;
+    Dispatch dispatch;
+    int textureSlot=-1;
+    std::array<float,3> spatial{};
+    bool dirty{};
+    Id intern(string n) {
+        auto [it,added]=names.try_emplace(n,Id(symbols.size()));
+        if (added) symbols.push_back({std::move(n)});
+        return it->second;
+    }
+    Id resolve(const string &n) {
+        if (n.empty() || n=="null") return none;
+        if (auto it=locals.find(n);it!=locals.end()) return it->second;
+        return intern(qualify(space,n));
+    }
+    Id target(Id id) const {
+        for (int n=0;n<24 && id;++n) {
+            if (!symbols[id].alias) return id;
+            id=symbols[id].alias;
+        }
+        if (id) throw Fault{"reference cycle"};
+        return id;
+    }
+    Id expr(Expr e) { exprs.push_back(e); return Id(exprs.size()-1); }
+    struct Parser {
+        Impl &vm;
+        SV s;
+        unsigned depth{};
+        void ws() { while(!s.empty() && (s[0]==' ' || s[0]=='\t')) s.remove_prefix(1); }
+        bool eat(SV text) {
+            ws();
+            if (!s.starts_with(text)) return false;
+            s.remove_prefix(text.size());
+            return true;
+        }
+        string name() {
+            ws();
+            size_t len=0;
+            while (len<s.size()) {
+                char c=s[len];
+                if (c=='-' && len==2 && !s.substr(2).starts_with("->") &&
+                    (s.starts_with("vs-") || s.starts_with("ps-") || s.starts_with("cs-"))) { ++len; continue; }
+                if (SV(" \t!+-*/%<>|&^=,()[]~").find(c)!=SV::npos) break;
+                ++len;
+            }
+            if (!len) throw Fault{"expected identifier"};
+            string token(s.substr(0,len)); s.remove_prefix(len);
+            return token;
+        }
+        Id primary() {
+            if (eat("(")) {
+                auto v=parse(); if (!eat(")")) throw Fault{"parentheses"}; return v;
+            }
+            if (eat("-")) return vm.expr({Code::Neg,parse(12)});
+            if (eat("+")) return parse(12);
+            if (eat("!")) return vm.expr({Code::Not,parse(12)});
+            if (eat("~")) return vm.expr({Code::Inv,parse(12)});
+            if (!s.empty() && ((s.front()>='0' && s.front()<='9') || s.front()=='.')) {
+                float value{};
+                if (s.starts_with("0x") || s.starts_with("0b")) {
+                    int radix=s[1]=='x'?16:2; s.remove_prefix(2);
+                    u32 bits;
+                    auto r=std::from_chars(s.data(),s.data()+s.size(),bits,radix);
+                    if (r.ec!=std::errc{}) throw Fault{"number"};
+                    value=float(bits); s.remove_prefix(r.ptr-s.data());
+                } else {
+                    auto r=std::from_chars(s.data(),s.data()+s.size(),value);
+                    if (r.ec!=std::errc{}) throw Fault{"float"};
+                    s.remove_prefix(r.ptr-s.data());
+                    if (s.starts_with('f')) s.remove_prefix(1);
+                }
+                return vm.expr({Code::Num,0,0,0,value});
+            }
+            bool exists=eat("@");
+            string n=name();
+            Id index=0;
+            if (eat("[")) {
+                index=parse();
+                if (!eat("]")) throw Fault{"index"};
+                if (n.starts_with("$pool")) n.erase(0,1);
+                else if (n.starts_with("$\\") && n.find_last_of('\\')!=string::npos) {
+                    n.erase(0,1);
+                    auto last=n.find_last_of('\\');
+                    if (n.substr(last+1).starts_with("pool")) n.erase(last+1,4);
+                    n="pool"+n;
+                }
+            }
+            const Id id=vm.resolve(n);
+            if (exists) return vm.expr({Code::Exists,id,index});
+            const bool property=eat("->");
+            const auto method=property?vm.intern(name()):id;
+            if (property || s.starts_with('(')) {
+                std::array<Id,5> a{};
+                if (eat("(") && !eat(")")) {
+                    size_t i=0;
+                    do {
+                        if (i==a.size()) throw Fault{"too many arguments"};
+                        a[i++]=parse();
+                    } while (eat(","));
+                    if (!eat(")")) throw Fault{"arguments"};
+                }
+                vm.args.push_back(a);
+                return vm.expr({property?Code::Query:Code::Func,id,method,Id(vm.args.size()-1),float(index)});
+            }
+            return vm.expr({index?Code::Index:Code::Value,id,index});
+        }
+        Id parse(int priority=1) {
+            if (++depth>64) throw Fault{"expression depth"};
+            auto left=primary();
+            while(true) {
+                ws();
+                const Operator *op=nullptr;
+                for (auto &candidate:ops) if (s.starts_with(candidate.token)) {op=&candidate;break;}
+                if (!op || op->priority<priority) break;
+                s.remove_prefix(op->token.size());
+                auto right=parse(op->priority+(op->code==Code::Pow?0:1));
+                left=vm.expr({op->code,left,right});
+            }
+            --depth;
+            return left;
+        }
+    };
+    Id expression(SV text) {
+        if (text.empty()) return none;
+        Parser p{*this,text};
+        auto id=p.parse(); p.ws();
+        if (!p.s.empty()) throw Fault{"expression suffix"};
+        return id;
+    }
+    Address address(string text) {
+        Address a;
+        if (auto pos=text.find("->region(");pos!=string::npos && text.back()==')') {
+            auto v=split(SV(text).substr(pos+9,text.size()-pos-10));
+            if (v.size()!=2) throw Fault{"region"};
+            a.offset=expression(v[0]); a.length=expression(v[1]); text.resize(pos);
+        }
+        if (auto pos=text.find('[');pos!=string::npos && text.back()==']') {
+            a.index=expression(SV(text).substr(pos+1,text.size()-pos-2));
+            text.resize(pos);
+            if (text.starts_with("$pool")) text.erase(0,1);
+            else if (text.starts_with("$\\")) {
+                auto k=text.find_last_of('\\');
+                if (text.substr(k+1).starts_with("pool")) text.erase(k+1,4);
+                text="pool"+text.substr(1);
+            }
+        }
+        a.name=resolve(text);
+        return a;
+    }
+    Id arguments(SV text) {
+        auto parts=split(text);
+        if (parts.size()>5) throw Fault{"argument count"};
+        std::array<Id,5> a{};
+        for (size_t i=0;i<parts.size();++i) a[i]=expression(parts[i]);
+        args.push_back(a);
+        return Id(args.size()-1);
+    }
+    void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
+    void load_file(const File &file);
+    void load(const fs::path &mods);
+    void run(Id id, unsigned depth=0);
+    void present_frame(const Frame &f);
+    float eval(Id id);
+    float read(Id id);
+    float query(const Expr &e);
+    void set(Id id,float value);
+    View &view(Id id,Id index=0);
+    View source(const Address &a);
+    int pool_index(Id id,int n);
+    void init_view(Id id);
+    void emit(const Instruction &cmd);
+    void check_texture(int i,unsigned depth);
+    void record_fault(const string &reason) {
+        ++stats.errors;
+        if (failures.size()<512 || failures.contains(reason)) ++failures[reason];
+        if (out) { out->failed=true; if (out->reason.empty()) out->reason=reason; }
+    }
+};
+
+namespace {
+static std::pair<string,string> pair_of(SV line) {
+    auto eq=line.find('=');
+    return {lower(trim(line.substr(0,eq))),eq==SV::npos ? string{} : trim(line.substr(eq+1))};
+}
+static bool command_section(SV name) {
+    return name.starts_with("commandlist") || name.starts_with("customshader") ||
+        name=="present" || name=="constants" || name.starts_with("textureoverride");
+}
+static bool inside(const fs::path &root, const fs::path &p) {
+    auto rel=p.lexically_relative(root);
+    return !rel.empty() && *rel.begin()!=".." && !rel.has_root_path();
+}
+static fs::path asset(const fs::path &root,const fs::path &dir,const string &file) {
+    auto relative=fs::u8path(file);
+    if (relative.has_root_path() || file.find(':')!=string::npos) return {};
+    auto full=(dir/relative).lexically_normal();
+    return inside(root,full)?full:fs::path{};
+}
+}
+
+void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,bool after) {
+    auto &list=lists[id];
+    auto &code=list.code;
+    list.custom=section.name.starts_with("customshader");
+    locals.clear();
+    compiling=id;
+    struct Block { size_t test; std::vector<size_t> ends; };
+    std::vector<Block> blocks;
+    auto bad=[&](string why) {
+        ++stats.invalid;
+        ++failures["syntax "+why];
+        code.push_back({Op::Invalid,intern(why)});
+    };
+    for (const auto &raw:section.lines) {
+        string line=lower(raw);
+        const bool postLine=take(line,"post ");
+        take(line,"pre ");
+        if (postLine!=after && !line.starts_with("if ") && !line.starts_with("elif ") &&
+            !line.starts_with("else") && line!="endif") continue;
+        try {
+            if (take(line,"if ")) {
+                blocks.push_back({code.size(),{}});
+                auto condition=expression(line);
+                code.push_back({Op::Branch,condition});
+                continue;
+            }
+            if (line=="else" || line.starts_with("else if ") || line.starts_with("elif ")) {
+                if (blocks.empty()) throw Fault{"unpaired else"};
+                auto &b=blocks.back();
+                if (b.test>=code.size()) throw Fault{"invalid branch"};
+                b.ends.push_back(code.size());
+                code.push_back({Op::Jump});
+                code[b.test].b=Id(code.size());
+                if (line=="else") b.test=SIZE_MAX;
+                else {
+                    if (!take(line,"else if ")) take(line,"elif ");
+                    b.test=code.size();
+                    code.push_back({Op::Branch,expression(line)});
+                }
+                continue;
+            }
+            if (line=="endif") {
+                if (blocks.empty()) throw Fault{"unpaired endif"};
+                auto &b=blocks.back();
+                if (b.test<code.size()) code[b.test].b=Id(code.size());
+                for (auto pos:b.ends) code[pos].a=Id(code.size());
+                blocks.pop_back();
+                continue;
+            }
+            auto [key,value]=pair_of(line);
+            if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
+                key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
+            if (key=="run") {
+                code.push_back({Op::Call,resolve(value)});
+            } else if (key=="handling" && value=="skip") code.push_back({Op::Skip});
+            else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
+                const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;
+                if (value=="auto" || value=="from_caller") value="index_count,first_index,first_vertex";
+                code.push_back({op,arguments(value)});
+            } else if (key=="checktextureoverride") {
+                code.push_back({Op::Check,resolve(value)});
+            } else if (key=="clear") {
+                code.push_back({Op::Clear,resolve(split(value,' ')[0])});
+            } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
+                take(value,"ref ");
+                code.push_back({Op::Alias,resolve(key),resolve(value)});
+            } else if (key.starts_with("vb") && key.find("->elementformat(")!=string::npos) {
+                if (key.starts_with("vb2->elementformat(blendindices") && value.ends_with("r16g16b16a16_uint"))
+                    code.push_back({Op::Wide});
+                else bad("element format");
+            } else if (key=="cs") {
+                auto file=pair_of(raw).second;
+                list.shader=asset(root,dir,file);
+            } else if (key=="draw" || key=="drawinstanced") {
+                code.push_back({Op::Render,arguments(value)});
+            } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
+                       key.starts_with("persist ") || param_index(key)>=0) {
+                const bool local=take(key,"local ");
+                take(key,"global ");
+                bool keep=take(key,"persist ");
+                take(key,"locked ");
+                if (local) locals[key]=intern("#"+std::to_string(id)+key);
+                auto dst=address(key);
+                if (keep) symbols[dst.name].persist=true;
+                code.push_back({dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
+            } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
+                       key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
+                       key.starts_with("cs-") || key=="o0") {
+                bool copy=take(value,"copy ");
+                take(value,"ref ");
+                if (take(value,"unless_null ")) take(value,"ref ");
+                auto dst=address(key), src=address(value);
+                transfers.push_back({dst,src,copy});
+                code.push_back({Op::Bind,Id(transfers.size()-1)});
+            } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
+                key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
+                key=="max_executions_per_frame" || key=="scissor_enable" || key=="blend_factor" || key=="alpha"))
+                continue;
+            else if (!key.empty()) bad("unsupported "+key.substr(0,50));
+        } catch (const Fault &e) {
+            if (!blocks.empty() && blocks.back().test==code.size()) {
+                code.push_back({Op::Branch,0});
+                code.back().c=intern(e.what);
+            } else bad(e.what+" in "+line.substr(0,80));
+        }
+    }
+    if (!blocks.empty()) { code.clear(); bad("unterminated condition"); }
+    stats.actions+=code.size();
+}
+
+void Scripts::Impl::load_file(const File &f) {
+    ++stats.files;
+    space=f.ns;
+    for (auto &s:f.sections) {
+        ++stats.sections;
+        locals.clear();
+        if (s.name.starts_with("resource")) {
+            auto &d=declarations[resolve(s.name)];
+            for (auto &line:s.lines) {
+                auto [k,raw]=pair_of(line);
+                auto v=lower(raw);
+                try {
+                    if (k=="filename") d.path=asset(root,f.dir,raw);
+                    else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;}
+                    else if (k=="type") d.image=v.find("texture")!=string::npos;
+                    else if (k=="array") d.array=expression(v);
+                    else if (k=="stride") d.stride=expression(v);
+                    else if (k=="width") d.width=expression(v);
+                    else if (k=="height") d.height=expression(v);
+                } catch (const Fault &) { ++stats.invalid; }
+            }
+            continue;
+        }
+        if (s.name.starts_with("pool")) {
+            auto &p=pools[resolve(s.name)];
+            for (auto &line:s.lines) {
+                auto [k,v]=pair_of(lower(line));
+                if (k=="pool_index_type") p.spatial=v=="spatial";
+                else if (k=="pool_size") p.capacity=number(v,0);
+                else if (k=="pool_variable_default_value") p.initial=static_cast<float>(number(v,0));
+            }
+            continue;
+        }
+        const auto key=intern("#section"+std::to_string(stats.sections));
+        if (s.name.starts_with("key")) {
+            Key binding;
+            Section cmd{"key"},up{"key"};
+            for (auto &raw:s.lines) {
+                auto [k,v]=pair_of(lower(raw));
+                try {
+                    if (k=="key" || k=="back") binding.chords.push_back(v);
+                    else if (k=="condition") binding.condition=expression(v);
+                    else if (k=="type") { binding.hold=v=="hold"; binding.toggle=v=="toggle"; }
+                    else if (k.starts_with('$')) {
+                        auto &values=binding.options.emplace_back(resolve(k),std::vector<Id>{}).second;
+                        for (auto &token:split(v)) values.push_back(expression(token));
+                    } else if (k=="run") cmd.lines.push_back(raw);
+                    else if (k=="post run") up.lines.push_back(raw.substr(5));
+                } catch(const Fault &) { binding.chords.clear(); break; }
+            }
+            if (binding.chords.empty()) continue;
+            binding.down=key; binding.up=intern("#keyup"+std::to_string(stats.sections));
+            compile(binding.down,cmd,f.dir); compile(binding.up,up,f.dir);
+            keys.push_back(std::move(binding)); ++stats.keys;
+            continue;
+        }
+        if (!command_section(s.name)) continue;
+        if (s.name=="present" || s.name=="constants") {
+            compile(key,s,f.dir);
+            if (s.name=="constants") constants.push_back(key);
+            else {
+                present.push_back(key);
+                if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
+                    auto id=intern("#post"+std::to_string(stats.sections));
+                    compile(id,s,f.dir,true); post.push_back(id);
+                }
+            }
+        } else if (s.name.starts_with("textureoverride")) {
+            u32 hash=0;
+            Trigger t{key};
+            for (auto &l:s.lines) {
+                auto [k,v]=pair_of(lower(l));
+                if (k=="hash") {
+                    if (v.size()!=8 || std::from_chars(v.data(),v.data()+v.size(),hash,16).ptr!=v.data()+v.size()) hash=0;
+                } else if (k=="match_index_count") t.count=u32(std::max(0,number(v,0)));
+                else if (k=="match_first_index") t.first=number(v);
+                else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
+                else if (k=="match_priority") t.priority=number(v,0);
+                else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
+                else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++stats.callbacks;
+            }
+            if (!hash) continue;
+            ++stats.overrides;
+            if (t.count) { counts.insert(t.count); ++stats.selectors; }
+            compile(key,s,f.dir);
+            triggers[hash].push_back(t);
+        } else {
+            if (s.name.starts_with("customshader")) ++stats.shaders;
+            compile(resolve(s.name),s,f.dir);
+        }
+    }
+}
+
+void Scripts::Impl::load(const fs::path &mods) {
+    root=fs::absolute(mods).parent_path();
+    std::vector<fs::path> files;
+    for (auto dir:{root/"Core"/"EFMI",fs::absolute(mods)}) {
+        std::error_code ec;
+        if (!fs::is_directory(dir,ec)) continue;
+        const auto first=files.size();
+        for (fs::recursive_directory_iterator it(dir,fs::directory_options::skip_permission_denied),end;it!=end;++it) {
+            auto path=it->path();
+            auto name=lower(utf(path.filename()));
+            if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".")) {
+                it.disable_recursion_pending(); continue;
+            }
+            if (!it->is_regular_file() || (!name.ends_with(".ini") && !name.ends_with(".vkini"))) continue;
+            auto sibling=path;
+            if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
+            files.push_back(path);
+        }
+        std::sort(files.begin()+first,files.end());
+    }
+    for (auto &path:files) load_file(read_file(path,root));
+    for (auto &[hash,v]:triggers)
+        std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
+    locals.clear();
+    for (auto id:constants) {
+        budget=500000;
+        try { run(id); } catch (const Fault &e) {record_fault(e.what);}
+    }
+    for(auto file:{root/"d3dx_user.ini",root/"ef-vulkan-user.ini"}) {
+        std::ifstream f(file);
+        for (string line;std::getline(f,line);) {
+            auto [k,v]=pair_of(line);
+            auto it=names.find(k);
+            if (it==names.end() || !symbols[it->second].persist) continue;
+            float num;
+            if (std::from_chars(v.data(),v.data()+v.size(),num).ec==std::errc{} && std::isfinite(num)) symbols[it->second].val=num;
+        }
+    }
+    dirty=false;
+}
+
+namespace {
+int slot(SV n, SV prefix, int limit) {
+    if (!n.starts_with(prefix)) return -1;
+    int i=number(n.substr(prefix.size()));
+    return i<limit ? i : -1;
+}
+u32 format_width(SV f) {
+    auto suffix=f.find('_');
+    if (suffix==SV::npos) return 0;
+    unsigned bits=0;
+    for (unsigned i=0;i<suffix;) {
+        if (SV("rgba").find(f[i++])==SV::npos) return 0;
+        unsigned n=0;
+        while(i<suffix && f[i]>='0' && f[i]<='9') n=n*10+f[i++]-'0';
+        bits+=n;
+    }
+    return bits/8;
+}
+}
+void Scripts::Impl::init_view(Id id) {
+    auto it=declarations.find(id);
+    if (it==declarations.end()) return;
+    auto &d=it->second;
+    auto &s=symbols[id];
+    s.assigned=true;
+    if (d.path.empty() && !d.array && !d.width) return;
+    auto data=std::make_shared<Data>();
+    data->file=d.path;
+    data->format=d.fmt;
+    data->stride=d.stride ? positive(eval(d.stride)) : format_width(d.fmt);
+    data->width=positive(eval(d.width)); data->height=positive(eval(d.height));
+    auto ext=lower(utf(d.path.extension()));
+    data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
+    if (data->file.empty() && d.array) {
+        auto bytes=uint64_t(positive(eval(d.array)))*data->stride;
+        if (bytes>256ull*1024*1024) throw Fault{"allocation too large"};
+        data->bytes.resize(bytes);
+    }
+    s.resource={std::move(data)};
+}
+
+int Scripts::Impl::pool_index(Id id,int key) {
+    auto &pool=pools[id];
+    if (!pool.spatial) return key;
+    int free=-1, near=-1;
+    float dist=9.f;
+    for (auto &entry:pool.objects) {
+        if (frameNo-entry.frame>1) {free=entry.index; continue;}
+        float d=0;
+        for(int j=0;j<3;++j) {float a=spatial[j]-entry.xyz[j];d+=a*a;}
+        if (d<dist && (entry.frame!=frameNo || d<.0001f)) {near=entry.index;dist=d;}
+    }
+    if (near<0) {
+        if (free<0) {
+            if (pool.objects.size()>=size_t(pool.capacity?pool.capacity:32)) throw Fault{"spatial capacity"};
+            free=int(pool.objects.size());
+            pool.objects.push_back({});
+        }
+        pool.values.erase(free);
+        pool.resources.erase(free);
+        near=free;
+    }
+    pool.objects[near]={near,frameNo,spatial};
+    return near;
+}
+
+View &Scripts::Impl::view(Id id,Id index) {
+    id=target(id);
+    const auto &name=symbols[id].name;
+    if (!id) return symbols[0].resource;
+    if (index) {
+        auto n=pool_index(id,integer(eval(index)));
+        return pools[id].resources[n];
+    }
+    if (name.starts_with("resource")) {
+        if (!symbols[id].assigned) init_view(id);
+        return symbols[id].resource;
+    }
+    if (name=="this" && textureSlot>=0) return slots.ps[textureSlot];
+    if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
+    if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
+    if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
+    View *result=nullptr;
+    if (name=="ib") result=&slots.ib;
+    else if (auto i=slot(name,"vb",16);i>=0) result=&slots.vb[i];
+    else if (auto i=slot(name,"vs-cb",16);i>=0) result=&slots.vsCB[i];
+    else if (auto i=slot(name,"ps-cb",16);i>=0) result=&slots.psCB[i];
+    else if (auto i=slot(name,"vs-t",128);i>=0) result=&slots.vs[i];
+    else if (auto i=slot(name,"ps-t",128);i>=0) result=&slots.ps[i];
+    if (!result) return symbols[id].resource;
+    if (result->original==-1 && !result->data) {
+        if (input && input->resolve) *result=input->resolve(name);
+        if (!*result) result->original=-2;
+    }
+    return *result;
+}
+View Scripts::Impl::source(const Address &a) {
+    auto v=view(a.name,a.index);
+    if (a.offset && v) {
+        const auto pos=positive(eval(a.offset)), size=positive(eval(a.length));
+        if (!size || pos<v.offset || pos-v.offset>=v.size()) return {};
+        v.length=std::min<size_t>(size,v.size()-(pos-v.offset));
+        v.offset=pos;
+    }
+    return v;
+}
+
+float Scripts::Impl::read(Id id) {
+    auto &s=symbols[id];
+    const auto &n=s.name;
+    if (n.empty() || n=="false" || n=="null") return 0;
+    if (n.front()=='$' || n.front()=='#') return s.val;
+    if (n=="true") return 1;
+    if (n=="frame_number") return float(frameNo);
+    if (n=="draw_number") return float(serial);
+    if (n=="draw_type") return input?4.f:0.f;
+    if (n=="index_count") return input?float(input->count):0;
+    if (n=="first_index") return input?float(input->first):0;
+    if (n=="first_vertex") return input?float(input->base):0;
+    if (n=="instance_count") return input?float(input->instances):0;
+    if (n=="first_instance") return input?float(input->start):0;
+    if (n=="time") return frame.time;
+    if (n=="effective_dpi") return frame.dpi;
+    if (n.starts_with("resource")) return bool(view(id));
+    if (n=="res_width" || n=="window_width" || n=="rt_width") return float(input?input->width:frame.width);
+    if (n=="res_height" || n=="window_height" || n=="rt_height") return float(input?input->height:frame.height);
+    if (n=="cursor_x") return frame.cursorX;
+    if (n=="cursor_y") return frame.cursorY;
+    if (n=="cursor_window_x" || n=="cursor_screen_x") return frame.cursorX*frame.width;
+    if (n=="cursor_window_y" || n=="cursor_screen_y") return frame.cursorY*frame.height;
+    auto i=param_index(n);
+    if (i>=0) return cs.params[i];
+    if (n=="ib" || n.starts_with("vb") || n.starts_with("ps-t") || n.starts_with("vs-t")) return view(id).filter;
+    if (n=="nan") return NAN;
+    if (n=="inf") return INFINITY;
+    throw Fault{"unknown operand "+n.substr(0,48)};
+}
+void Scripts::Impl::set(Id id,float value) {
+    auto &s=symbols[id];
+    int k=param_index(s.name);
+    if (k>=0) cs.params[k]=value;
+    else {
+        if (s.persist && s.val!=value) dirty=true;
+        s.val=value;
+    }
+}
+
+float Scripts::Impl::query(const Expr &e) {
+    auto &n=symbols[e.a].name;
+    auto &method=symbols[e.b].name;
+    auto &a=args[e.c];
+    auto arg=[&](int k){return eval(a[k]);};
+    if (e.op==Code::Func) {
+        float v=arg(0);
+        if (n=="min") return std::min(v,arg(1));
+        if (n=="max") return std::max(v,arg(1));
+        if (n=="abs") return std::fabs(v);
+        if (n=="ceil") return std::ceil(v);
+        if (n=="floor") return std::floor(v);
+        if (n=="round") return std::round(v);
+        if (n=="sqrt") return std::sqrt(v);
+        if (n=="sin") return std::sin(v);
+        if (n=="cos") return std::cos(v);
+        if (n=="frac") return v-std::floor(v);
+        if (n=="countbits") return float(std::popcount(u32(integer(v))));
+        if (n=="clamp") return std::max(arg(1),std::min(v,arg(2)));
+        throw Fault{"function "+n};
+    }
+    if (n=="vs" || n=="ps") {
+        if (!input) return 0;
+        u32 index=positive(arg(0));
+        if (method=="cb_size") return index<16?float((n=="vs"?input->vsSize:input->psSize)[index]):0;
+        if (method=="cb_type") return index<16 && (n=="vs"?input->vsSize:input->psSize)[index]?1:0;
+        if (method=="srv_stride" || method=="srv_type") {
+            if (index>=128) return 0;
+            auto &v=view(intern(n+"-t"+std::to_string(index)));
+            if (method=="srv_stride") return v.data?float(v.data->stride):0;
+            return v ? 1.f : 0.f;
+        }
+        if (method=="srv_first_slot" || method=="srv_last_slot") {
+            for (int i=0;i<128;++i) {
+                int k=method=="srv_first_slot"?i:127-i;
+                if (view(intern(n+"-t"+std::to_string(k)))) return float(k);
+            }
+            return -1;
+        }
+    }
+    if (method=="index") return float(pool_index(target(e.a),integer(eval(Id(e.value)))));
+    auto &v=view(e.a,Id(e.value));
+    if (method=="size") return float(v.size());
+    if (method=="stride") return v.data?float(v.data->stride):0;
+    if (method=="offset") return float(v.offset);
+    if (method=="width") return v.data?float(v.data->width):0;
+    if (method=="height") return v.data?float(v.data->height):0;
+    if (method=="format") {
+        if (!v.data) return 0;
+        static const std::unordered_map<string,int> formats={{"r32_float",41},{"r32_uint",42},{"r16_uint",57},{"r16_float",54},
+            {"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},{"r32g32b32a32_float",2},{"r8g8b8a8_unorm",28},
+            {"bc7_unorm",98},{"bc7_unorm_srgb",99},{"bc5_unorm",83}};
+        auto found=formats.find(v.data->format);
+        return found==formats.end()?0:float(found->second);
+    }
+    if (method=="spatialhash") {
+        auto bytes=v.read(); float scale=arg(3);
+        std::array<int,3> cell{};
+        if (!(scale>0)) throw Fault{"spatial scale"};
+        for (int i=0;i<3;++i) {
+            size_t pos=positive(arg(i))*4ull;
+            if (pos+4>bytes.size()) throw Fault{"missing instance constants"};
+            memcpy(&spatial[i],bytes.data()+pos,4);
+            cell[i]=integer(std::floor(spatial[i]/scale));
+        }
+        return float(crc32c(cell.data(),sizeof(cell))&0xffffff);
+    }
+    throw Fault{"query "+method};
+}
+
+float Scripts::Impl::eval(Id id) {
+    const auto &e=exprs[id];
+    switch(e.op) {
+    case Code::Num: return e.value;
+    case Code::Value: return read(e.a);
+    case Code::Exists:
+        if (symbols[e.a].name.starts_with("commandlist")) return target(e.a)!=e.a || (lists.contains(e.a) && !lists.at(e.a).code.empty());
+        return bool(view(e.a,e.b));
+    case Code::Query: case Code::Func: return query(e);
+    case Code::Index: {
+        Id pool=target(e.a); int i=pool_index(pool,integer(eval(e.b)));
+        auto &p=pools[pool];
+        auto it=p.values.find(i);
+        return it==p.values.end()?p.initial:it->second;
+    }
+    default: break;
+    }
+    const auto x=eval(e.a);
+    if (e.op==Code::Not) return !x;
+    if (e.op==Code::Neg) return -x;
+    if (e.op==Code::Inv) return float(~integer(x));
+    if (e.op==Code::And && !x) return 0;
+    if (e.op==Code::Or && x) return 1;
+    const auto y=eval(e.b);
+    switch(e.op) {
+    case Code::And: case Code::Or: return !!y;
+    case Code::Add: return x+y;
+    case Code::Sub: return x-y;
+    case Code::Mul: return x*y;
+    case Code::Div: return x/y;
+    case Code::FloorDiv: return std::floor(x/y);
+    case Code::Rem: return std::fmod(x,y);
+    case Code::Pow: return std::pow(x,y);
+    case Code::Eq: return x==y;
+    case Code::Ne: return x!=y;
+    case Code::Le: return x<=y;
+    case Code::Lt: return x<y;
+    case Code::Ge: return x>=y;
+    case Code::Gt: return x>y;
+    case Code::Bor: return float(integer(x)|integer(y));
+    case Code::Band: return float(integer(x)&integer(y));
+    case Code::Bxor: return float(integer(x)^integer(y));
+    case Code::Shl: return float(u32(integer(x))<<(integer(y)&31));
+    case Code::Shr: return float(u32(integer(x))>>(integer(y)&31));
+    default: throw Fault{"bad expression"};
+    }
+}
+
+void Scripts::Impl::emit(const Instruction &cmd) {
+    if (!out || !input) throw Fault{"draw outside a render pass"};
+    if (out->draws.size()>=1024) throw Fault{"draw count"};
+    auto &a=args[cmd.a];
+    const bool instanced=cmd.op==Op::Instanced;
+    Draw d{positive(eval(a[0])), positive(eval(a[instanced?2:1])), integer(eval(a[instanced?3:2]))};
+    const u32 instances=instanced?positive(eval(a[1])):1;
+    const u32 start=instanced?positive(eval(a[4])):0;
+    if (instances && d.count) out->draws.push_back({slots,d,instances,start});
+}
+
+void Scripts::Impl::check_texture(int i,unsigned depth) {
+    if (!input || i<0 || i>=128 || !input->imageHashes[i]) return;
+    const auto it=triggers.find(input->imageHashes[i]);
+    if (it==triggers.end()) return;
+    auto before=std::exchange(textureSlot,i);
+    for (auto &t:it->second) if (!t.count) run(t.command,depth+1);
+    textureSlot=before;
+}
+
+void Scripts::Impl::run(Id id,unsigned depth) {
+    id=target(id);
+    if (!id) return;
+    auto list=lists.find(id);
+    if (list==lists.end()) throw Fault{"missing "+symbols[id].name};
+    if (depth>128) throw Fault{"command recursion"};
+    auto &commands=list->second.code;
+    for (size_t pc=0;pc<commands.size();) {
+        if (!budget) throw Fault{"command limit"};
+        --budget;
+        ++stats.instructions;
+        auto &i=commands[pc++];
+        switch(i.op) {
+        case Op::Branch:
+            if (i.c) throw Fault{symbols[i.c].name};
+            if (!eval(i.a)) pc=i.b;
+            break;
+        case Op::Jump: pc=i.a;break;
+        case Op::Set: set(i.a,eval(i.b)); break;
+        case Op::SetPool: {
+            Id pool=target(i.a);
+            int key=pool_index(pool,integer(eval(i.c)));
+            pools[pool].values[key]=eval(i.b);
+            break;
+        }
+        case Op::Alias:
+            symbols[i.a].alias=i.b?target(i.b):0;
+            if (symbols[i.a].alias==i.a) symbols[i.a].alias=0;
+            break;
+        case Op::Call: {
+            const auto &name=symbols[i.a].name;
+            if (name=="snapshotinitialtextures" || name=="restoreinitialtextures") break;
+            run(i.a,depth+1);
+            break;
+        }
+        case Op::Bind: {
+            const auto &transfer=transfers[i.a];
+            const auto &to=transfer.to;
+            auto value=source(transfer.from);
+            View &dst=view(to.name,to.index);
+            if (transfer.copy && value) {
+                auto previous=dst.data;
+                value=value.copy();
+                if (!value) throw Fault{"unreadable copy"};
+                if (previous) {
+                    if (!previous->format.empty()) value.data->format=previous->format;
+                    if (previous->stride) value.data->stride=previous->stride;
+                }
+            }
+            if (to.offset) {
+                size_t start=positive(eval(to.offset)), count=positive(eval(to.length));
+                const auto src=value.read();
+                if (!dst.data || start>dst.size() || count>dst.size()-start || count>src.size()) throw Fault{"copy range"};
+                auto bytes=dst.read();
+                if (bytes.size()<start+count) throw Fault{"copy destination"};
+                memmove(dst.data->bytes.data()+dst.offset+start,src.data(),count);
+                ++dst.data->revision;
+            } else {
+                if (!value) value.original=-2;
+                dst=std::move(value);
+                if (!to.index && symbols[to.name].name.starts_with("resource")) symbols[to.name].assigned=true;
+            }
+            break;
+        }
+        case Op::Clear: {
+            auto &v=view(i.a);
+            const auto size=v.read().size();
+            if (!size) throw Fault{"clear target"};
+            std::memset(v.data->bytes.data()+v.offset,0,size);
+            ++v.data->revision;break;
+        }
+        case Op::Skip: if (out) out->skip=true; break;
+        case Op::Wide: slots.wideBlend=true;break;
+        case Op::Draw: case Op::Instanced: emit(i);break;
+        case Op::Dispatch: {
+            auto &values=args[i.a];
+            for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
+            const auto &path=list->second.shader;
+            ++stats.dispatches;
+            const bool core=inside(root/"Core"/"EFMI"/"Shaders",path);
+            if (!((core && core_dispatch(path,cs)) || (dispatch && dispatch(path,cs))))
+                throw Fault{"compute "+utf(path.filename())};
+            break;
+        }
+        case Op::Check: check_texture(slot(symbols[i.a].name,"ps-t",128),depth);break;
+        case Op::Render:
+            if (out) throw Fault{"non-indexed custom draw"};
+            break;
+        case Op::Invalid: throw Fault{symbols[i.a].name};
+        }
+    }
+}
+
+void Scripts::Impl::present_frame(const Frame &f) {
+    frame=f;
+    input=nullptr; out=nullptr;
+    ++frameNo;
+    serial=0;
+    slots={};
+    auto invoke=[&](Id id) {
+        budget=500000;
+        try {run(id);} catch(const Fault &e){record_fault(e.what);}
+    };
+    for (auto id:present) invoke(id);
+    for (auto &key:keys) {
+        bool pressed=false;
+        if (f.pressed) for (auto &chord:key.chords) if (f.pressed(chord)) {pressed=true;break;}
+        if (key.pressed==pressed) continue;
+        key.pressed=pressed;
+        try {
+            if (pressed && key.condition && !eval(key.condition)) continue;
+            if (!pressed && !key.hold) {
+                if (key.on && !key.toggle) { invoke(key.up);key.on=false; }
+                continue;
+            }
+            if ((!pressed && key.hold) || (pressed && key.toggle && key.on)) {
+                if (key.on) {
+                    for (size_t j=0;j<key.saved.size();++j) set(key.options[j].first,key.saved[j]);
+                    key.on=false;invoke(key.up);
+                }
+                continue;
+            }
+            key.on=true;
+            key.saved.clear();
+            size_t next=0;
+            for (auto &[sym,values]:key.options) {
+                auto old=read(sym);
+                if (key.saved.empty()) for (size_t j=0;j<values.size();++j)
+                    if (eval(values[j])==old) { next=(j+1)%values.size();break; }
+                key.saved.push_back(old);
+                if (!values.empty()) set(sym,eval(values[next%values.size()]));
+            }
+            invoke(key.down);
+        } catch(const Fault &e) {record_fault(e.what);}
+    }
+    for(auto id:post) invoke(id);
+}
+Scripts::Scripts() : impl(std::make_unique<Impl>()) {}
+Scripts::~Scripts()=default;
+Scripts::Scripts(Scripts &&) noexcept=default;
+Scripts &Scripts::operator=(Scripts &&) noexcept=default;
+void Scripts::load(const fs::path &mods) {
+    auto next=std::make_unique<Impl>();
+    next->dispatch=impl->dispatch;
+    next->load(mods);
+    impl=std::move(next);
+}
+void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
+void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
+void Scripts::persist(const fs::path &path) {
+    if (!impl->dirty) return;
+    auto tmp=path;tmp+=".tmp";
+    std::ofstream f(tmp,std::ios::trunc);
+    f << "[Constants]\n";
+    f.precision(9);
+    for(const auto &s:impl->symbols) if (s.persist && std::isfinite(s.val)) f<<s.name<<" = "<<s.val<<'\n';
+    f.close();
+    if (!f) return;
+    std::error_code ec;
+    fs::rename(tmp,path,ec);
+    if (!ec) impl->dirty=false;
+}
+bool Scripts::wants_count(u32 count) const { return impl->counts.contains(count); }
+bool Scripts::interested(u32 hash,u32 count,u32 first) const {
+    auto it=impl->triggers.find(hash);
+    if (it==impl->triggers.end()) return false;
+    for (auto &t:it->second)
+        if (t.count==count && (t.first<0 || u32(t.first)==first)) return true;
+    return false;
+}
+Output Scripts::execute(const Input &draw) {
+    Output result;
+    auto &m=*impl;
+    auto it=m.triggers.find(draw.hash);
+    if (it==m.triggers.end()) return result;
+    m.slots={};
+    m.cs.inputs={};m.cs.uav={};m.cs.cb={};
+    m.input=&draw;
+    m.textureSlot=-1;
+    m.out=&result;
+    m.budget=500000;
+    if (draw.number) m.serial=draw.number; else ++m.serial;
+    try {
+        for (const auto &t:it->second) {
+            if (t.count!=draw.count || (t.first>=0 && u32(t.first)!=draw.first) ||
+                (t.base!=INT_MIN && t.base!=draw.base)) continue;
+            result.matched=true;
+            ++m.stats.matches;
+            m.run(t.command);
+        }
+    } catch (const Fault &e) {
+        m.record_fault(e.what);
+        result.draws.clear();
+        result.skip=false;
+    }
+    m.input=nullptr; m.out=nullptr;
+    return result;
+}
+const Statistics &Scripts::stats() const { return impl->stats; }
+float Scripts::value(string n) const {
+    auto pos=impl->names.find(lower(n));
+    return pos==impl->names.end()?0:impl->symbols[pos->second].val;
+}
+string Scripts::diagnostics(size_t limit) const {
+    std::vector<std::pair<size_t,string>> notes;
+    for (auto &[name,n]:impl->failures) notes.emplace_back(n,name);
+    std::sort(notes.rbegin(),notes.rend());
+    std::ostringstream s;
+    for (auto &[n,name]:notes) {
+        if (!limit--) break;
+        s << n << " x " << name << '\n';
+    }
+    return s.str();
+}
+}
