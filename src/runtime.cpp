@@ -2,6 +2,7 @@
 // lookups are decorated. All device calls dispatch through the loader.
 #define VK_NO_PROTOTYPES
 #include <windows.h>
+#include <Xinput.h>
 #include <vulkan/vulkan.h>
 #include <MinHook.h>
 #include "rules.h"

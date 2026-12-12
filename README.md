@@ -1,10 +1,22 @@
 # EF-Vulkan-Libs
 
-Independent NVIDIA Vulkan runtime for EFMI on Windows x64. This repository starts with its own source and history. Vulkan-Headers and MinHook are pinned source dependencies.
+Independent NVIDIA Vulkan runtime for Endfield EFMI on Windows x64. Choose **Vulkan** in the EFMI component card. The existing **Vulkan over DX12** and **DX11** packages remain separate. Changing a runtime requires restarting the game.
 
-The first milestone compiles static index-region overrides from Mods into a hash table. An adjacent .vkini takes precedence over its .ini. Disabled folders and unsupported sections are ignored. Complex EFMI scripts are outside this milestone.
+## Runtime
 
-Build with a recursive checkout, CMake 3.24+ and Visual Studio 2022 or newer.
+The launcher loads `d3d11.dll` from the importer directory. The Windows graphics entry points used by the Qt login UI forward to the system library. Mod draws, buffer and texture replacements, compute pipelines and menus use the game's NVIDIA Vulkan device. The runtime does not require DXGI presentation.
+
+* Load explicit includes, the QAQR active persist list, EFMI Core and enabled Mods. A sibling `.vkini` takes precedence over the matching INI.
+* Compile command lists, expressions, scoped variables, pools, callbacks and texture overrides. Read existing persisted values and keep native changes in `ef-vulkan-user.ini`.
+* Match indexed draws, reflect SPIR-V bindings and restore game bindings after replacement. The EFMI reference kernels operate on mapped data. Custom HLSL kernels use a separate compute queue if the device has one available.
+* Process DDS and common WIC images, scripted menu quads and hotkeys. F10 reloads scripts and file resources. Recorded commands retain their own uploads.
+* See `ef-vulkan.log` beside the library for device selection, draw counts, fallback details and frame cost. A successfully executed command list alone cannot verify the final image.
+
+This is an experimental backend. General ShaderRegex rewriting, arbitrary custom graphics pipelines, indirect draws, inaccessible GPU-only data and complex multi-pass rendering still have limitations. See the [roadmap](ROADMAP.md).
+
+## Build and checks
+
+Use a recursive checkout, CMake 3.24+, Python 3, Visual Studio 2022 or later and Node 24 for packaging. The shader compiler and its pinned dependencies build from source.
 
 ```powershell
 cmake -S . -B build -A x64
@@ -12,16 +24,6 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run `node build.cjs` to produce the QAQ-Revival package. The version uses the first-parent commit count in this repository. For the offscreen Vulkan test, install the Vulkan SDK and use `node build.cjs --gpu`. This test submits real indexed draws on NVIDIA hardware and checks occlusion query results.
+Run `node build.cjs` to produce the QAQ-Revival package. Versions follow the first-parent commit count in this repository. With an NVIDIA GPU and the Vulkan SDK installed, `node build.cjs --gpu` also runs the native draw and swapchain tests. Use the Vulkan validation layer when testing driver-facing changes.
 
-## Preview scope
-
-The launcher loads `d3d11.dll` from the importer directory. The filename is its existing entry slot. This build only instruments Vulkan procedure lookups in Endfield.exe and uses the NVIDIA device that the application creates. No Direct3D device, driver setting change or system layer registration is needed. Startup and counters go to `ef-vulkan.log` beside the library.
-
-The preview recognises indexed draws with a readable mapped 16-bit or 32-bit index region. A static TextureOverride can match its CRC32C, optionally qualified by match_index_count and match_first_index. It supports handling=skip alone, or one explicit drawindexed with a local index file and matching fixed-stride vertex files for the game's existing pipeline. The smoke test in tests/gpu.cpp contains a minimal example. If files, layouts or ranges do not match, the original draw runs.
-
-Changing files requires a restart. Scripted controls, texture overrides by image, GPU-only index buffers, custom shaders, merged skeletons, ShapeKeys, menus and hot reload are pending. Use the existing Vulkan over DX12 backend for those Mods.
-
-Build the optional `ef_audit` target to count supported static sections with `build/Release/ef_audit.exe <Mods>`. It scans the directory without writing any files. A parsed section still needs a matching indexed draw, accessible data and a compatible layout at runtime.
-
-For unsupported scripts, literal index counts, hashes and optional first indices are indexed separately. The log reports matching draws in `pending_draws`, including EFMI callback candidates in `callback_draws`. These are potential matches before script conditions. A pending match always leaves the game draw intact.
+Build target `ef_audit` to inspect a Mods folder. Pass the path as the first argument. The optional `--probe` and GPU-enabled `--gpu-probe` replay indexed draws using synthetic game data. The GPU probe executes local Mod shaders. Only use it on Mods you trust. The tool does not write to the Mods or configuration files.

@@ -1,4 +1,38 @@
 // Sample only the game's own bound controls, once per game frame.
+static WORD gamepad_buttons() {
+    // The extended ordinal also reports Guide on compatible XInput
+    // providers. Ordinary XInput still supplies the d-pad and thumb keys.
+    static const auto state=[]() -> decltype(&XInputGetState) {
+        auto module=LoadLibraryExW(L"xinput1_4.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) return nullptr;
+        auto fn=GetProcAddress(module,MAKEINTRESOURCEA(100));
+        if (!fn) fn=GetProcAddress(module,"XInputGetState");
+        return reinterpret_cast<decltype(&XInputGetState)>(fn);
+    }();
+    if (!state) return 0;
+    static ULONGLONG retry[XUSER_MAX_COUNT]{};
+    const auto tick=GetTickCount64();
+    WORD buttons=0;
+    for (DWORD i=0;i<XUSER_MAX_COUNT;++i) {
+        if (tick<retry[i]) continue;
+        XINPUT_STATE sample{};
+        if (state(i,&sample)==ERROR_SUCCESS) buttons|=sample.Gamepad.wButtons;
+        else retry[i]=tick+2000;
+    }
+    return buttons;
+}
+static WORD gamepad_mask(std::string_view key) {
+    static const std::map<std::string_view,WORD> buttons={
+        {"xb_dpad_up",XINPUT_GAMEPAD_DPAD_UP},{"xb_dpad_down",XINPUT_GAMEPAD_DPAD_DOWN},
+        {"xb_dpad_left",XINPUT_GAMEPAD_DPAD_LEFT},{"xb_dpad_right",XINPUT_GAMEPAD_DPAD_RIGHT},
+        {"xb_left_thumb",XINPUT_GAMEPAD_LEFT_THUMB},{"xb_right_thumb",XINPUT_GAMEPAD_RIGHT_THUMB},
+        {"xb_left_shoulder",XINPUT_GAMEPAD_LEFT_SHOULDER},{"xb_right_shoulder",XINPUT_GAMEPAD_RIGHT_SHOULDER},
+        {"xb_a",XINPUT_GAMEPAD_A},{"xb_b",XINPUT_GAMEPAD_B},{"xb_x",XINPUT_GAMEPAD_X},{"xb_y",XINPUT_GAMEPAD_Y},
+        {"xb_start",XINPUT_GAMEPAD_START},{"xb_back",XINPUT_GAMEPAD_BACK},{"xb_guide",0x0400}
+    };
+    auto it=buttons.find(key);
+    return it==buttons.end()?0:it->second;
+}
 static int virtual_key(std::string_view s) {
     if (s.starts_with("vk_")) s.remove_prefix(3);
     if (s.size()==1) {
@@ -42,6 +76,7 @@ static void present_scripts() {
     }
     f.width=rt->windowW; f.height=rt->windowH;
     std::array<signed char,256> sampled{};
+    std::optional<WORD> gamepad;
     auto pressed=[&](int k) {
         if (!focused || k<=0 || k>255) return false;
         if (!sampled[k]) sampled[k]=(GetAsyncKeyState(k)&0x8000)?1:-1;
@@ -51,7 +86,11 @@ static void present_scripts() {
         while(!chord.empty()) {
             auto end=chord.find_first_of(" \t");
             auto name=chord.substr(0,end);
-            if (name=="no_modifiers") {
+            if (name.starts_with("xb_")) {
+                if (!focused) return false;
+                if (!gamepad) gamepad=gamepad_buttons();
+                if (!(*gamepad&gamepad_mask(name))) return false;
+            } else if (name=="no_modifiers") {
                 if (pressed(VK_SHIFT) || pressed(VK_CONTROL) || pressed(VK_MENU)) return false;
             } else if (!name.empty()) {
                 bool inverse=name.starts_with("no_");
