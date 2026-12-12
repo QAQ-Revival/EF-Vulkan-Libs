@@ -1,9 +1,28 @@
 #include "shader.h"
+#include "images.h"
 #include "patch.h"
 #include <fstream>
 #include <iostream>
 #include <set>
 int wmain(int argc,wchar_t **argv) {
+    // Same RGBA bytes, different sampling. Menu icons can have a .buf suffix.
+    const unsigned char header[]{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137};
+    const unsigned char srgb[]{0,0,0,1,115,82,71,66,0,174,206,28,233};
+    const unsigned char gamma[]{0,0,0,4,103,65,77,65,0,0,177,143,11,252,97,5};
+    const unsigned char pixels[]{0,0,0,13,73,68,65,84,120,156,99,104,104,104,248,15,0,5,132,2,128,140,205,102,38,0,0,0,0,73,69,78,68,174,66,96,130};
+    std::filesystem::create_directories("shader-case");
+    for (int tag=0;tag<3;++tag) {
+        std::ofstream file("shader-case/sample.buf",std::ios::binary);
+        auto put=[&](const auto &part){file.write(reinterpret_cast<const char *>(part),sizeof(part));};
+        put(header);
+        if (tag==1) put(srgb);
+        if (tag==2) put(gamma);
+        put(pixels);
+        file.close();
+        ef::ImagePixels image;
+        if (!ef::read_pixels("shader-case/sample.buf",image) || image.bytes!=ef::Bytes{128,128,128,255} ||
+            image.format!=(tag?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM)) return 7;
+    }
     std::string error;
     auto test=[&](const std::string &src) {
         auto words=ef::compile_hlsl(src,VK_SHADER_STAGE_COMPUTE_BIT,error);

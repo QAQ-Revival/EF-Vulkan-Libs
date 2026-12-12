@@ -46,23 +46,28 @@
                type==VK_DESCRIPTOR_TYPE_SAMPLER;
     }
     std::shared_ptr<Texture> ensure_image(std::shared_ptr<Data> data,bool write) {
-        if (!data || !data->image || !queue || lost) return {};
+        if (!data || (!data->image && data->file.empty()) || !queue || lost) return {};
         if (write) data->before_write();
-        if (data->texture && (!write || data->texture.use_count()==1)) return data->texture;
+        if (data->texture && (!write || (data->texture.use_count()==1 &&
+            data->texture->format==VK_FORMAT_R8G8B8A8_UNORM))) return data->texture;
         auto old=data->texture;
         ImagePixels pixels;
         const bool fromFile=!old && !data->file.empty();
         if (fromFile && !read_pixels(data->file,pixels)) return {};
         if (fromFile) {
+            data->image=true;
             data->width=pixels.width;data->height=pixels.height;
-            if (data->format=="r8g8b8a8_unorm_srgb" && pixels.format==VK_FORMAT_R8G8B8A8_UNORM)
-                pixels.format=VK_FORMAT_R8G8B8A8_SRGB;
+            if (pixels.format==VK_FORMAT_R8G8B8A8_UNORM || pixels.format==VK_FORMAT_R8G8B8A8_SRGB) {
+                if (data->format=="r8g8b8a8_unorm_srgb") pixels.format=VK_FORMAT_R8G8B8A8_SRGB;
+                if (data->format=="r8g8b8a8_unorm") pixels.format=VK_FORMAT_R8G8B8A8_UNORM;
+            }
         }
         if (!data->width || !data->height || data->width>16384 || data->height>16384) return {};
         auto t=std::make_shared<Texture>();
         t->device=d;t->destroy=DestroyImage;t->destroyView=DestroyImageView;t->freeMemory=FreeMemory;
         t->width=data->width;t->height=data->height;
         t->format=old?old->format:fromFile?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
+        if (write && t->format==VK_FORMAT_R8G8B8A8_SRGB) t->format=VK_FORMAT_R8G8B8A8_UNORM;
         const bool writable=t->format==VK_FORMAT_R8G8B8A8_UNORM;
         if (write && !writable) return {};
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};

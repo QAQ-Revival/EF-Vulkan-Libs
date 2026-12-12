@@ -70,6 +70,19 @@ static bool read_dds(std::ifstream &f,ImagePixels &out) {
     return !!f.read(reinterpret_cast<char *>(out.bytes.data()),n);
 }
 
+static bool srgb_png(IWICBitmapFrameDecode *frame) {
+    ComPtr<IWICMetadataQueryReader> metadata;
+    if (FAILED(frame->GetMetadataQueryReader(&metadata))) return false;
+    PROPVARIANT tag{};
+    const bool srgb=SUCCEEDED(metadata->GetMetadataByName(L"/sRGB/RenderingIntent",&tag)) && tag.vt==VT_UI1;
+    PropVariantClear(&tag);
+    if (srgb) return true;
+    const bool gamma=SUCCEEDED(metadata->GetMetadataByName(L"/gAMA/ImageGamma",&tag)) &&
+        tag.vt==VT_UI4 && tag.ulVal==45455;
+    PropVariantClear(&tag);
+    return gamma;
+}
+
 bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
     std::ifstream f(file,std::ios::binary);
     u32 magic{};
@@ -90,7 +103,9 @@ bool read_pixels(const std::filesystem::path &file,ImagePixels &out) {
         FAILED(factory->CreateFormatConverter(&converter)) ||
         FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,
             nullptr,0,WICBitmapPaletteTypeCustom))) return false;
-    out.format=VK_FORMAT_R8G8B8A8_UNORM;
+    // Preserve the file's encoded bytes. Sampling an sRGB view performs
+    // the conversion exactly once, including when a compute shader merges layers.
+    out.format=magic==0x474e5089 && srgb_png(frame.Get())?VK_FORMAT_R8G8B8A8_SRGB:VK_FORMAT_R8G8B8A8_UNORM;
     out.bytes.resize(size_t(out.width)*out.height*4);
     return SUCCEEDED(converter->CopyPixels(nullptr,out.width*4,static_cast<UINT>(out.bytes.size()),out.bytes.data()));
 }
