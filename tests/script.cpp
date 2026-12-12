@@ -87,9 +87,20 @@ endif
 type=RWTexture2D
 width=128
 height=64
+mips=6
 format=R8G8B8A8_UNORM
 [ResourceTarget]
 type=Texture2D
+[ResourceSmall]
+type=Texture2D
+width=32
+height=8
+width_multiply=0.5
+mips=1
+[ResourceSingle]
+type=Texture2D
+width=1
+height=1
 [ResourceHeight]
 type=Buffer
 stride=16
@@ -99,9 +110,11 @@ hash=babababa
 match_index_count=3
 if !@ResourceTarget
  ResourceTarget=copy_desc ResourceSource
+ ResourceSmall=copy_desc ResourceSource
+ ResourceSingle=copy_desc ResourceSource
  $builds=$builds+1
 endif
-if ResourceTarget->Width==128 && ResourceTarget->Height==64
+if ResourceTarget->Width==128 && ResourceTarget->Height==64 && ResourceTarget->Mips==6 && ResourceSmall->Width==16 && ResourceSmall->Height==8 && ResourceSmall->Mips==1 && ResourceSingle->Width==1 && ResourceSingle->Height==1
  vs-cb2=copy ResourceHeight
 endif
 post vs-cb2=null

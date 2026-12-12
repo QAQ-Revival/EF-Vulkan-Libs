@@ -64,8 +64,9 @@ int main() {
         << "handling=skip\nvs-cb0=copy ResourceZero\ndrawindexed=3,15,0\nendif\n"
         << "[ResourceZero]\ntype=RWBuffer\nformat=R32G32B32A32_FLOAT\narray=1\n"
         << "[TextureOverrideTexture]\nhash="<<std::setw(8)<<ef::crc32c(indices+21,6)
-        << "\nmatch_index_count=3\nhandling=skip\nx0=0\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
+        << "\nmatch_index_count=3\nhandling=skip\nResourceMask=copy_desc ResourceLarge\nx0=0\nrun=CustomShaderMask\nps-t0=ResourceMask\ndrawindexed=3,21,0\n"
         << "x0=1\nrun=CustomShaderMask\n"
+        << "[ResourceLarge]\ntype=Texture2D\nwidth=128\nheight=128\n"
         << "[ResourceMask]\ntype=RWTexture2D\nformat=R8G8B8A8_UNORM\nwidth=1\nheight=1\n"
         << "[CustomShaderMask]\ncs=mask.hlsl\ncs-u0=ResourceMask\ndispatch=1,1,1\n";
     std::ofstream("gpu-case/Mods/packed.hlsl") << R"(
@@ -82,7 +83,8 @@ int main() {
     std::ofstream("gpu-case/Mods/mask.hlsl") <<
         "Texture1D<float4> IniParams : register(t120);\n"
         "RWTexture2D<float4> outputMask : register(u0);\n"
-        "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { outputMask[id.xy] = float4(IniParams[0].x,1,0,1); }\n";
+        "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { uint w,h; outputMask.GetDimensions(w,h);"
+        "outputMask[id.xy] = float4(w==1 && h==1 ? IniParams[0].x : 1,1,0,1); }\n";
     std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
         Texture1D<float4> IniParams : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);

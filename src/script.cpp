@@ -101,7 +101,7 @@ struct List {
 struct Decl {
     fs::path path;
     string fmt;
-    Id array{},stride{},width{},height{};
+    Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
     bool image{};
 };
 struct Pool {
@@ -373,6 +373,7 @@ struct Scripts::Impl {
     View source(const Address &a);
     int pool_index(Id id,float key,bool assign=false);
     void init_view(Id id);
+    void texture_desc(Data &data,const Decl &decl);
     void emit(const Instruction &cmd);
     void check_texture(int i,unsigned depth);
     void record_fault(const string &reason) {
@@ -584,6 +585,9 @@ void Scripts::Impl::load_file(const File &f) {
                     else if (k=="stride") d.stride=expression(v);
                     else if (k=="width") d.width=expression(v);
                     else if (k=="height") d.height=expression(v);
+                    else if (k=="mips") d.mips=expression(v);
+                    else if (k=="width_multiply") d.widthMultiplier=expression(v);
+                    else if (k=="height_multiply") d.heightMultiplier=expression(v);
                 } catch (const Fault &) { ++stats.invalid; }
             }
             continue;
@@ -769,6 +773,15 @@ u32 format_width(SV f) {
     return bits/8;
 }
 }
+void Scripts::Impl::texture_desc(Data &data,const Decl &decl) {
+    // copy_desc starts with the donor description. Destination overrides
+    // take precedence, and size multipliers apply to the resulting extent.
+    if (decl.width) data.width=positive(eval(decl.width));
+    if (decl.height) data.height=positive(eval(decl.height));
+    if (decl.mips) data.mips=positive(eval(decl.mips));
+    if (decl.widthMultiplier) data.width=positive(data.width*eval(decl.widthMultiplier));
+    if (decl.heightMultiplier) data.height=positive(data.height*eval(decl.heightMultiplier));
+}
 void Scripts::Impl::init_view(Id id) {
     auto it=declarations.find(id);
     if (it==declarations.end()) return;
@@ -780,7 +793,7 @@ void Scripts::Impl::init_view(Id id) {
     data->file=d.path;
     data->format=d.fmt;
     data->stride=d.stride ? positive(eval(d.stride)) : format_width(d.fmt);
-    data->width=positive(eval(d.width)); data->height=positive(eval(d.height));
+    texture_desc(*data,d);
     auto ext=lower(utf(d.path.extension()));
     data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
     if (!data->image && data->file.empty() && d.array) {
@@ -1023,7 +1036,10 @@ float Scripts::Impl::query(const Expr &e) {
     if (method=="size") return float(v.size());
     if (method=="stride") return v.data?float(v.data->stride):0;
     if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
-    if (method=="mips") return v.data?float(v.data->mips):0;
+    if (method=="mips") {
+        if (v.data) v.data->dimensions();
+        return v.data?float(v.data->mips):0;
+    }
     if (method=="offset") {
         // Offset queries include the caller's first element. Region and
         // copy still address the start of the bound buffer.
@@ -1206,6 +1222,7 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 d->format=src.format;d->mips=src.mips;
                 auto decl=declarations.find(target(to.name));
                 if (decl!=declarations.end()) {
+                    if (d->image) texture_desc(*d,decl->second);
                     if (!decl->second.fmt.empty()) d->format=decl->second.fmt;
                     if (decl->second.stride) d->stride=positive(eval(decl->second.stride));
                 }
