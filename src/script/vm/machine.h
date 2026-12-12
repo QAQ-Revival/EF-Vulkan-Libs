@@ -15,6 +15,21 @@ struct Machine {
     bool rollingPose{};
     void import_skeleton(Id command);
     View &skeleton_config();
+    struct ShapeResult {
+        struct Source {
+            std::weak_ptr<Data> data;
+            uint64_t revision;
+            size_t offset,length;
+            float weight;
+        };
+        std::vector<Source> sources;
+        std::vector<std::pair<Id,float>> active;
+        View output;
+        uint64_t revision{};
+    };
+    std::unordered_map<Id,ShapeResult> shapes;
+    void apply_shape(Id id);
+    void assign_binding(Id id,View &dst,View value);
     size_t budget{};
     const Input *input{};
     Output *out{};

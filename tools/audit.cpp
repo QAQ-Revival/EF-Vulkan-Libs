@@ -159,6 +159,7 @@ int wmain(int argc, wchar_t **argv) {
         if (t.samples) std::cout<<"Sampled "<<t.samples<<" dispatches, GPU "<<t.sampledGpuNs/t.samples/1000
             <<" us/sample, CPU fence "<<double(t.sampledWaitNs)/t.samples/1000<<" us/sample\n";
         std::cout<<"Compute totals: "<<t.dispatches<<" GPU, "<<t.images<<" images, "<<t.small<<" small kernels, "
+                 <<t.cpuShape<<" position deltas ("<<t.zeroShape<<" zero), "<<t.gpuShape<<" GPU position deltas, "
                  <<t.repacked<<" repacked bindings, "<<t.replays<<"/"<<t.comparisons<<" dispatched from cache, "
                  <<t.staticUploads<<" static uploads, "<<t.staticHits<<" hits ("<<t.staticBytesSaved<<" bytes saved), "
                  <<t.sparseUploads<<" sparse uploads, "<<t.sparseHits<<" hits ("<<t.sparseBytesSaved<<" bytes saved), "

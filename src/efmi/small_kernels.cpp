@@ -1,5 +1,6 @@
 #include "small_kernels.h"
 #include "head_field.h"
+#include "shape_key.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,6 +22,7 @@ SmallKernel recognize_kernel(std::string_view s) {
         h=(h^static_cast<unsigned char>(s[i]))*1099511628211ull;
     }
     switch(h) {
+    case 0x841ce14b52c275d0ull: return SmallKernel::PositionDelta;
     case 0xb65014fd016a80b2ull: return SmallKernel::Face;
     case 0x809c2fc0bdb071e4ull: return SmallKernel::Height;
     case 0x0ca8729f5e4fa4f3ull: return SmallKernel::HeightSelected;
@@ -85,6 +87,9 @@ static bool select_owner(Compute &cs) {
 bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::None) return false;
     if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
+    if (kernel==SmallKernel::PositionDelta)
+        return cs.groups[1]==1 && cs.groups[2]==1 &&
+               apply_shape_key(cs.uav[5],cs.inputs[50],cs.inputs[51],cs.params[88*4],size_t(cs.groups[0])*64);
     if (kernel==SmallKernel::Head16) return transform_head(HeadLayout::Packed16,cs);
     if (kernel==SmallKernel::Head40) return transform_head(HeadLayout::Packed40,cs);
     if (kernel==SmallKernel::HeadHigh16) return transform_head(HeadLayout::HighSlots16,cs);

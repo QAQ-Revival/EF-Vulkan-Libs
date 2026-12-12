@@ -40,6 +40,8 @@ void log_frame() {
         << " unmapped=" << rt->metrics.unmapped.exchange(0) << std::endl;
     rt->log<<rt->scripts.diagnostics(5);
     const auto &script=rt->scripts.stats();
+    if (script.features.shape) rt->log<<"native shape totals built="<<script.shapeBuilds
+        <<" reused="<<script.shapeReuses<<'\n';
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
         <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks<<'\n';
     if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow)
@@ -108,6 +110,7 @@ void log_frame() {
            <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
            <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
            <<" cpuHead="<<compute.cpuHead<<" gpuHead="<<compute.gpuHead
+           <<" cpuShape="<<compute.cpuShape<<" zeroShape="<<compute.zeroShape<<" gpuShape="<<compute.gpuShape
            <<" repacked="<<compute.repacked<<" reusedDispatches="<<compute.replays<<"/"<<compute.comparisons
            <<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
            <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024

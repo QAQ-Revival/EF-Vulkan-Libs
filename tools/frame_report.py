@@ -80,6 +80,7 @@ def add_line(row, line):
             "core": "core_ms_f", "readback": "readback_ms_f", "readbackKB": "readback_kb_f",
             "inputKB/frame": "compute_input_kb_f", "GPU": "gpu_dispatches", "images": "compute_images",
             "small": "small", "cpuHead": "cpu_head", "gpuHead": "gpu_head",
+            "cpuShape": "cpu_shape", "zeroShape": "zero_shape", "gpuShape": "gpu_shape",
         })
     elif line.startswith("compute samples="):
         values = numbers(line.replace("GPU us/sample=", "gpu_us=").replace("CPU fence us/sample=", "wait_us="))
@@ -208,7 +209,8 @@ def summarize(rows):
     common = set(rows[0]).intersection(*rows[1:])
     totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
-              "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb")
+              "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb",
+              "cpu_shape", "zero_shape", "gpu_shape")
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)

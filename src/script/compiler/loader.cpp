@@ -46,10 +46,16 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.active && !features.active) return "missing active-material capability";
             if (candidate.stats.features.discard && !features.discard) return "missing discard capability";
             if (candidate.stats.features.skeleton && !features.skeleton) return "missing skeleton capability";
+            if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }
     try {check.check_skeletons();} catch (const Fault &e) {return e.what;}
+    for (const auto &shape:candidate.shapes) {
+        if (!candidate.declarations.contains(shape.base)) return "missing shape base";
+        for (auto [id,_]:shape.keys)
+            if (!candidate.declarations.contains(id)) return "missing shape target";
+    }
     return {};
 }
 

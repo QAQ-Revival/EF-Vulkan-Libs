@@ -141,15 +141,19 @@ void Machine::bind(const Transfer &transfer) {
         memmove(bytes.data()+start,src.data(),count);
     } else {
         if (!value) value.original=-2;
-        if (out && !to.index) {
-            auto &s=program.symbols[target(to.name)];
-            if (&s.resource==&dst && !s.savedBinding) {
-                savedBindings.push_back({&s,std::move(dst),s.assigned});
-                s.savedBinding=true;
-            }
-        }
-        dst=std::move(value);
-        if (!to.index && program.symbols[to.name].name.starts_with("resource")) program.symbols[to.name].assigned=true;
+        if (to.index) dst=std::move(value);
+        else assign_binding(to.name,dst,std::move(value));
     }
+}
+void Machine::assign_binding(Id id,View &dst,View value) {
+    if (out) {
+        auto &s=program.symbols[target(id)];
+        if (&s.resource==&dst && !s.savedBinding) {
+            savedBindings.push_back({&s,std::move(dst),s.assigned});
+            s.savedBinding=true;
+        }
+    }
+    dst=std::move(value);
+    if (program.symbols[id].name.starts_with("resource")) program.symbols[id].assigned=true;
 }
 } // namespace ef::script

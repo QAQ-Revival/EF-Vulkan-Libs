@@ -75,7 +75,9 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             auto [key,value]=pair_of(line);
             if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
                 key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
-            if (native && key=="skeleton") {
+            if (native && key=="shape") {
+                code.push_back(load_shape(value));
+            } else if (native && key=="skeleton") {
                 if (section.name=="present" || section.name=="constants" || section.name=="key")
                     throw Fault{"skeleton outside a draw"};
                 code.push_back(import_skeleton(value));

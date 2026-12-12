@@ -45,6 +45,7 @@ add_library(efrules STATIC
 
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
   src/efmi/head_field.cpp src/efmi/head_field.h
+  src/efmi/shape_key.cpp src/efmi/shape_key.h
   src/efmi/image_file.cpp src/efmi/image_file.h
   src/efmi/resources.h
   src/efmi/rules.cpp src/efmi/rules.h
@@ -60,6 +61,7 @@ add_library(efrules STATIC
   src/script/compiler/compile_commands.cpp
   src/script/compiler/graphics_pass.cpp
   src/script/compiler/skeleton.cpp
+  src/script/compiler/shape.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -76,6 +78,7 @@ add_library(efrules STATIC
   src/script/vm/material.cpp
   src/script/vm/overlay.cpp
   src/script/vm/skeleton.cpp
+  src/script/vm/shape.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
@@ -194,7 +197,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_script)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_script shape_key)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

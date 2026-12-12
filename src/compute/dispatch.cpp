@@ -63,6 +63,10 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     if (k.small!=SmallKernel::None) {
         const bool done=run_small(k.small,cs);
         if (head_field_kernel(k.small)) ++(done?stats.cpuHead:stats.gpuHead);
+        if (k.small==SmallKernel::PositionDelta) {
+            ++(done?stats.cpuShape:stats.gpuShape);
+            if (done && !cs.params[88*4]) ++stats.zeroShape;
+        }
         if (done) {++stats.small;return true;}
     }
     const auto &bindings=k.slots.bindings;

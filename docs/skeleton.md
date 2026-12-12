@@ -32,3 +32,14 @@ The `skeleton` command takes the layout, zero-based component, source LOD, resol
 * `skeleton.current`, `skeleton.history` and `skeleton.lod` expose the selected row offsets and LOD during this draw. The offsets are in float4 rows. A repeated component for the same slot and frame reuses its imported pose unless a more detailed LOD arrives.
 
 Keep identity resolution, outfit state and mesh selection separate. This feature does not force an LOD or select a character from a buffer hash alone.
+
+## Position shape keys
+
+Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.
+
+```ini
+shape=ResourceResult,ResourceBase,ResourceTargetA,$amountA,ResourceTargetB,$amountB
+vb0=ref ResourceResult
+```
+
+Declare the base and targets as resources in the package. Keep the output separate from those sources. The command preserves the fourth word, skips zero weights and reuses a result only while the active source ranges, their revisions and the weights remain unchanged. A failed target leaves the original draw in place. Quantised sparse shape-key tables use the separate Core path.
