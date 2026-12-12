@@ -165,17 +165,19 @@ void suspend() {
     ui().requested.store(0);
     ui().lease.store(0);
 }
-unsigned controlled() noexcept {
+Settings confirmed() noexcept {
     const auto &s=ui();
     const auto lease=s.lease.load(std::memory_order_acquire);
+    const auto applied=unsigned(lease>>3)&63;
     if (!lease || GetTickCount64()>=(lease>>9) ||
-        ((lease>>3)&63)!=s.requested.load(std::memory_order_acquire)) return 0;
-    return unsigned(lease)&7;
+        applied!=s.requested.load(std::memory_order_acquire)) return {};
+    const auto mask=unsigned(lease)&7;
+    return {mask,mask&(applied>>3)};
 }
 void report(std::ostream &log) {
     auto &s=ui();
     auto state=s.requested.load()?s.state.load():State::Idle;
-    auto mask=controlled();
+    auto mask=confirmed().controlled;
     if (s.reported==state && s.lastMask==mask) return;
     s.reported=state;s.lastMask=mask;
     log<<"UID controls "<<labels[unsigned(state)]<<" confirmed="<<mask<<std::endl;

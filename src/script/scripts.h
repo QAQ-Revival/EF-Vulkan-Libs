@@ -23,7 +23,7 @@ struct Input {
     u32 outputs{};
     bool depth{};
     int targetWidth{},targetHeight{};
-    unsigned uidControlled{};
+    unsigned uidControlled{},uidHidden{};
     std::function<View(std::string_view)> resolve;
 };
 struct Glow {

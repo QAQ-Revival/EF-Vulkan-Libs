@@ -68,7 +68,7 @@ card=inherit
 
 * `inherit` leaves that label to the game and existing Mods. Selecting it for all three disables native visibility control.
 * `hide` limits visible characters and culls the matching text renderer. `show` releases those changes and lets the game draw the label. Neither mode reads the displayed number or changes nicknames, latency labels or HUD hotkeys.
-* The [legacy matcher](src/uid/legacy.cpp) only suspends the corresponding skip commands of the reviewed Hide UI＆UID script while the matching component is confirmed. Modified scripts and other Mods can still affect the result. The original files stay intact.
+* The [legacy matcher](src/uid/legacy.cpp) only suspends the corresponding skip commands of the reviewed Hide UI＆UID script while the matching component is confirmed. Hiding a label can remove the final draw that resets a menu or card rule. From 0.1.0.90 the runtime clears any such pending flag at the frame boundary. Modified scripts and other Mods can still affect the result. The original files stay intact.
 
 Check each screen before sharing it. The runtime log reports the active component mask (1 for watermark, 2 for menu, 4 for card). A zero mask means no confirmed control. The [EFF compatibility plugin](https://github.com/BakaMai/EFF-EFMI-Compatibility-Plugin/blob/aa4b419740608eaa6769f7b0b5c3b637fc2fc638/src/hide_uid.c#L806-L884) provided the reference for the Unity node names.
 

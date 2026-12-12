@@ -7,6 +7,7 @@ struct Machine {
     Program program;
     Frame frame;
     u32 frameNo=1,serial{},nextResource{};
+    unsigned hiddenUidThisFrame{};
     size_t budget{};
     const Input *input{};
     Output *out{};

@@ -122,6 +122,9 @@ void Compiler::load_file(const File &f) {
     if (uidPlan.status==uid::LegacyStatus::Conflict) ++program.stats.uidConflicts;
     if (uidPlan.status==uid::LegacyStatus::Verified) {
         ++program.stats.uidLegacy;
+        locals.clear();
+        program.legacyUidFlags.emplace_back(resolve("$hideuid"),unsigned(uid::LegacyField::Menu));
+        program.legacyUidFlags.emplace_back(resolve("$hideuid1"),unsigned(uid::LegacyField::Card));
         for (const auto &skip:uidPlan.skips)
             uidSkips.emplace(&f.sections[skip.section].lines[skip.line],unsigned(skip.field));
     }

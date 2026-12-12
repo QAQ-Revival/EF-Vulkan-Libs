@@ -1,5 +1,5 @@
 #pragma once
-#include <filesystem>
+#include "settings.h"
 #include <iosfwd>
 
 namespace ef::uid {
@@ -9,5 +9,5 @@ void configure(const std::filesystem::path &base,std::ostream &log);
 void on_frame();
 void suspend();
 void report(std::ostream &log);
-unsigned controlled() noexcept;
+Settings confirmed() noexcept;
 }

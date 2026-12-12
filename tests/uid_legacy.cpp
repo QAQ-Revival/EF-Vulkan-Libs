@@ -76,9 +76,10 @@ int main() {
     ef::Scripts vm;
     vm.load(mods);
     CHECK(vm.stats().uidLegacy==1 && vm.stats().uidConflicts==0);
-    auto skip=[&](unsigned mask,unsigned hash,unsigned count,unsigned first=0) {
+    auto skip=[&](unsigned mask,unsigned hash,unsigned count,unsigned first=0,unsigned hidden=0) {
         ef::Input draw{hash,count,first};
         draw.uidControlled=mask;
+        draw.uidHidden=hidden;
         return vm.execute(draw).skip;
     };
     CHECK(skip(0,0xbc9b5f4c,126,18) && !skip(1,0xbc9b5f4c,126,18));
@@ -91,6 +92,22 @@ int main() {
     CHECK(!skip(0,0xefa96139,168));
     skip(0,0x9034742c,25728);
     CHECK(skip(0,0xefa96139,168));
+    // Simulate a missing final draw in each group. Only a confirmed
+    // native hide can suppress that terminal draw. Show and inherit
+    // must leave the original cross-frame behaviour intact.
+    for (unsigned hidden:{0u,1u,2u,4u,6u,7u}) {
+        for (unsigned mask:{0u,2u,4u,7u}) {
+            skip(mask,0xd3609291,150,0,hidden);
+            skip(mask,0x9034742c,25728,0,hidden);
+            CHECK(skip(mask,0x621e2daa,90));
+            vm.present();
+            CHECK(skip(0,0x621e2daa,90)==!(mask&hidden&2));
+            CHECK(skip(0,0xefa96139,168)==!(mask&hidden&4));
+            skip(0,0x1ad9c553,108);
+            skip(0,0xa53d815a,138);
+        }
+    }
+    CHECK(!vm.stats().errors);
     const auto plan=classify_legacy(source);
     CHECK(plan.status==LegacyStatus::Verified && plan.reason.empty() && plan.skips.size()==24);
     for (size_t i=0;i<plan.skips.size();++i) {

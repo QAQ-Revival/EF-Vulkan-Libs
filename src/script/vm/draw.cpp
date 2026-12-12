@@ -187,6 +187,7 @@ Output Machine::execute(const Input &draw) {
         result.skip=false;
     }
     scope.failed=result.failed || result.missingTexture;
+    if (!scope.failed && result.matched) hiddenUidThisFrame|=draw.uidControlled&draw.uidHidden;
     return result;
 }
 } // namespace ef::script

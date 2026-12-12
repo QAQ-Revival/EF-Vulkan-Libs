@@ -13,7 +13,11 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
-    if (rt->scripts.stats().uidLegacy) in.uidControlled=uid::controlled();
+    if (rt->scripts.stats().uidLegacy) {
+        const auto labels=uid::confirmed();
+        in.uidControlled=labels.controlled;
+        in.uidHidden=labels.hidden;
+    }
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
     const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
     in.outputs=targets.known?targets.colors:layout.ps.outputs;

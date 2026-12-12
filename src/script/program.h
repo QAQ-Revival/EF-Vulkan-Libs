@@ -111,6 +111,7 @@ struct Program {
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;
     std::vector<Id> constants,afterConstants,present,post;
+    std::vector<std::pair<Id,unsigned>> legacyUidFlags;
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;

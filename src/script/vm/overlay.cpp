@@ -50,6 +50,14 @@ void Machine::present_frame(const Frame &f) {
     menu.clear();
     snapshots.clear();
     input=nullptr; out=nullptr;
+    // Culling a UID label can remove the draw that normally closes its
+    // legacy group. Keep the nickname rule for this frame, then expire
+    // only the verified group's flag before the next screen can reuse it.
+    if (hiddenUidThisFrame) {
+        for (auto [id,field]:program.legacyUidFlags)
+            if ((hiddenUidThisFrame&field) && program.symbols[id].val==1) set(id,0);
+        hiddenUidThisFrame=0;
+    }
     ++frameNo;
     serial=0;
     slots={};
