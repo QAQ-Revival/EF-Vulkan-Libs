@@ -453,6 +453,9 @@ format=R8G8B8A8_UNORM
 [TextureOverrideImageMetadata]
 hash=58585859
 match_index_count=3
+if ps-t63->Format==-2 && vs-cb15->Size==-2 && vs-cb15->Stride==16 && ResourceBody->Size==-3 && ResourceLabel->Mips==-4 && ResourceLabel->Format==DXGI_FORMAT_R8_UINT && ResourceLinear->Format==28
+    $propertyCodes=1
+endif
 ResourceLinear=ref ResourceBody
 if ResourceBody->Format==29 && ResourceDetail->Format==99 && ResourceLinear->Format==28 && ResourceDetail->Width==4 && ResourceDetail->Mips==2
     $sRGB=1
@@ -543,7 +546,7 @@ $nextKey=ResourceLive->SpatialHash(76,77,78,1)
     in.hash=0x62626262;
     CHECK(!vm.execute(in).failed && value("sameStorage")==1);
     in.hash=0x58585859;
-    CHECK(!vm.execute(in).failed && value("srgb")==1);
+    CHECK(!vm.execute(in).failed && value("srgb")==1 && value("propertyCodes")==1);
     in.hash=0x63636363;
     in.pixelFilter=vm.material_filter(false);
     in.materials={8,10,12};in.pixelViews=16;

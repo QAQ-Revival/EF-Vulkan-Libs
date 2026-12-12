@@ -446,12 +446,17 @@ static bool implicit_copy(SV dst,SV src) {
 }
 static uint16_t format_code(SV name) {
     static const std::map<SV,uint16_t> formats={
-        {"r32g32b32a32_float",2},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
+        {"r32g32b32a32_float",2},{"r32g32b32a32_uint",3},{"r32g32b32_float",6},
+        {"r16g16b16a16_float",10},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
+        {"r32g32_float",16},{"r32g32_uint",17},
         {"r10g10b10a2_unorm",24},{"r11g11b10_float",26},{"r8g8b8a8_typeless",27},
         {"r8g8b8a8_unorm",28},{"r8g8b8a8_unorm_srgb",29},{"r32_float",41},{"r32_uint",42},
-        {"r16_float",54},{"r16_unorm",56},{"r16_uint",57},{"bc1_unorm",71},{"bc1_unorm_srgb",72},
+        {"r32_sint",43},{"d24_unorm_s8_uint",45},{"r8g8_unorm",49},{"d32_float",40},
+        {"r16_float",54},{"d16_unorm",55},{"r16_unorm",56},{"r16_uint",57},
+        {"r8_unorm",61},{"r8_uint",62},{"r8_sint",64},{"bc1_unorm",71},{"bc1_unorm_srgb",72},
         {"bc2_unorm",74},{"bc2_unorm_srgb",75},{"bc3_unorm",77},{"bc3_unorm_srgb",78},
-        {"bc5_unorm",83},{"b8g8r8a8_unorm",87},{"b8g8r8a8_unorm_srgb",91},
+        {"bc4_unorm",80},{"bc4_snorm",81},{"bc5_unorm",83},{"bc5_snorm",84},
+        {"b8g8r8a8_unorm",87},{"b8g8r8a8_unorm_srgb",91},{"bc6h_uf16",95},{"bc6h_sf16",96},
         {"bc7_unorm",98},{"bc7_unorm_srgb",99}
     };
     const auto found=formats.find(name);
@@ -1227,31 +1232,50 @@ float Scripts::Impl::query(const Expr &e) {
     }
     if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
     auto &v=view(e.a,Id(e.value));
-    if (method=="size") return float(v.size());
-    if (method=="stride") return v.data?float(v.data->stride):0;
+    // The command-list property API distinguishes missing resources,
+    // unknown metadata and requests for the wrong kind of resource.
+    constexpr float unknown=-1,missing=-2,notBuffer=-3,notTexture=-4;
+    const bool constant=n.starts_with("vs-cb") || n.starts_with("ps-cb") || n.starts_with("cs-cb");
+    if (method=="size") {
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        const auto bytes=v.size();
+        return bytes?float(bytes):unknown;
+    }
+    if (method=="stride") {
+        if (constant) return 16;
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        return v.data->stride?float(v.data->stride):unknown;
+    }
     if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
-    if (method=="mips") {
-        if (v.data) v.data->dimensions();
-        return v.data?float(v.data->mips):0;
+    if (method=="mips" || method=="width" || method=="height") {
+        if (!v.data) return missing;
+        if (!v.data->image) return notTexture;
+        v.data->dimensions();
+        const auto size=method=="width"?v.data->width:method=="height"?v.data->height:v.data->mips;
+        return size?float(size):unknown;
     }
     if (method=="offset") {
         // Offset queries include the caller's first element. Region and
         // copy still address the start of the bound buffer.
-        if (input && v.data) {
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        if (input) {
             if (n=="ib") return float(v.offset+uint64_t(input->first)*v.data->stride);
             if (n=="vb" || slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
         }
-        return float(v.offset);
+        return constant || n=="ib" || n.starts_with("vb")?float(v.offset):unknown;
     }
-    if ((method=="width" || method=="height") && v.data) v.data->dimensions();
-    if (method=="width") return v.data?float(v.data->width):0;
-    if (method=="height") return v.data?float(v.data->height):0;
     if (method=="format") {
-        if (!v.data) return 0;
+        if (!v.data) {
+            auto it=declarations.find(target(e.a));
+            return it!=declarations.end() && it->second.viewFormat?float(it->second.viewFormat):missing;
+        }
         if (v.viewFormat) return float(v.viewFormat);
         if (v.data->format.empty()) v.data->dimensions();
-        if (v.data->format.starts_with("dxgi")) return float(number(SV(v.data->format).substr(4),0));
-        return float(format_code(v.data->format));
+        const auto format=v.data->format.starts_with("dxgi")?number(SV(v.data->format).substr(4),0):format_code(v.data->format);
+        return format?float(format):unknown;
     }
     if (method=="spatialhash") {
         const float scale=arg(3);

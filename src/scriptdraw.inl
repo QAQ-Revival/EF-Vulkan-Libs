@@ -328,6 +328,7 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         }
         if (name=="ib") {
             auto v=game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
+            if (v.data) v.data->format=s.type==VK_INDEX_TYPE_UINT16?"r16_uint":"r32_uint";
             v.filter=rt->scripts.filter(hash,count,first);
             return v;
         }
