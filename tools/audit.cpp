@@ -38,7 +38,10 @@ struct Probe {
             if (vkCreateDevice(gpu,&di,nullptr,&d)!=VK_SUCCESS) return false;
             VkPhysicalDeviceMemoryProperties memory{};
             vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
-            kernels.start(d,memory,ef::ComputeQueue{family,0},vkGetDeviceProcAddr,std::cerr);
+            ef::ComputeQueue selected{family,0};
+            selected.timestampBits=props[family].timestampValidBits;
+            selected.timestampPeriod=p.limits.timestampPeriod;
+            kernels.start(d,memory,selected,vkGetDeviceProcAddr,std::cerr);
             return true;
         }
         return false;
@@ -113,6 +116,8 @@ int wmain(int argc, wchar_t **argv) {
 #ifdef EF_GPU_TEST
     if (probe.d) {
         const auto t=probe.kernels.take_stats();
+        if (t.samples) std::cout<<"Sampled "<<t.samples<<" dispatches, GPU "<<t.sampledGpuNs/t.samples/1000
+            <<" us/sample, CPU fence "<<double(t.sampledWaitNs)/t.samples/1000<<" us/sample\n";
         std::cout<<"Compute totals: "<<t.dispatches<<" GPU, "<<t.images<<" images, "<<t.small<<" small kernels, "
                  <<t.repacked<<" repacked bindings, "<<t.replays<<"/"<<t.comparisons<<" dispatched from cache, "
                  <<t.staticUploads<<" static uploads, "<<t.staticHits<<" hits ("<<t.staticBytesSaved<<" bytes saved), "

@@ -151,6 +151,8 @@ struct Runtime {
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;
+    Timing lockWait;
+    uint64_t lockStalls{},longestLockNs{};
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
     std::atomic_uint64_t unmapped{};
@@ -298,6 +300,11 @@ void log_frame() {
     rt->log<<rt->scripts.diagnostics(5);
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
+    rt->log<<"draw lock waits="<<std::exchange(rt->lockStalls,0ull)<<" ms/frame="<<rt->lockWait.per(frames)
+           <<" longestMs="<<std::exchange(rt->longestLockNs,0ull)/1e6<<std::endl;
+    if (compute.samples) rt->log<<"compute samples="<<compute.samples
+        <<" GPU us/sample="<<compute.sampledGpuNs/compute.samples/1000
+        <<" CPU fence us/sample="<<double(compute.sampledWaitNs)/compute.samples/1000<<std::endl;
     auto &mesh=rt->meshes;
     rt->log<<"mesh hits="<<std::exchange(mesh.hits,0ull)<<" residentKB="<<mesh.bytes/1024
            <<" residentUploadKB/frame="<<std::exchange(mesh.uploaded,0ull)*perFrame/1024
@@ -418,6 +425,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,nullptr);
     rt->families.resize(familyCount);
     api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,rt->families.data());
+    queue.timestampPeriod=p.limits.timestampPeriod;
     try {
         rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
         rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
@@ -763,7 +771,16 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
 #include "scriptdraw.inl"
 static void sample_menu_key(uint64_t now);
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
-    std::unique_lock lock(rt->guard);
+    std::unique_lock lock(rt->guard,std::try_to_lock);
+    if (!lock) {
+        const auto waiting=std::chrono::steady_clock::now();
+        lock.lock();
+        const auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-waiting).count());
+        ++rt->lockStalls;
+        rt->lockWait.ns+=ns;
+        rt->longestLockNs=std::max(rt->longestLockNs,ns);
+    }
     sample_menu_key(GetTickCount64());
     rt->clock.drew=true;
     auto found = rt->commands.find(cmd);

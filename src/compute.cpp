@@ -35,6 +35,7 @@ bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkG
         priorities.push_back(.5f);
         index=it->queueCount++;
         family=i;
+        timestampBits=props[i].timestampValidBits;
         it->pQueuePriorities=priorities.data();
         ci.queueCreateInfoCount=u32(infos.size());
         ci.pQueueCreateInfos=infos.data();
@@ -63,6 +64,7 @@ struct Kernel {
     VkDescriptorPool pool{};
     VkDescriptorSet set{};
     Interface slots;
+    u32 dispatches{};
 };
 struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; bool mapped{}; };
 struct OutputRange { View target; size_t offset, size; u32 padded{}; };
@@ -102,6 +104,13 @@ struct Kernels::Impl {
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkFence fence{};
+    VkQueryPool timestamps{};
+    PFN_vkDestroyQueryPool destroyQueries{};
+    PFN_vkCmdResetQueryPool resetQueries{};
+    PFN_vkCmdWriteTimestamp stamp{};
+    PFN_vkGetQueryPoolResults queryResults{};
+    uint64_t timestampMask{};
+    double nsPerTick{};
     VkBuffer scratch{};
     VkDeviceMemory memory{};
     unsigned char *mapped{};
@@ -159,6 +168,7 @@ struct Kernels::Impl {
         blank={};blankUint={};discard={};
         if (pool) DestroyCommandPool(d,pool,nullptr);
         if (fence) DestroyFence(d,fence,nullptr);
+        if (timestamps) destroyQueries(d,timestamps,nullptr);
         clear_cache();clear_buffer();
     }
     bool host_buffer(const VkBufferCreateInfo &bi,VkMemoryPropertyFlags preferred,
@@ -417,17 +427,48 @@ struct Kernels::Impl {
         stats.readbackNs+=elapsed(readback);
         return true;
     }
+    void setup_timestamps(PFN_vkGetDeviceProcAddr get,const ComputeQueue &info) {
+        if (!info.timestampBits || info.timestampBits>64 || !(info.timestampPeriod>0)) return;
+        auto create=reinterpret_cast<PFN_vkCreateQueryPool>(get(d,"vkCreateQueryPool"));
+        destroyQueries=reinterpret_cast<PFN_vkDestroyQueryPool>(get(d,"vkDestroyQueryPool"));
+        resetQueries=reinterpret_cast<PFN_vkCmdResetQueryPool>(get(d,"vkCmdResetQueryPool"));
+        stamp=reinterpret_cast<PFN_vkCmdWriteTimestamp>(get(d,"vkCmdWriteTimestamp"));
+        queryResults=reinterpret_cast<PFN_vkGetQueryPoolResults>(get(d,"vkGetQueryPoolResults"));
+        if (!create || !destroyQueries || !resetQueries || !stamp || !queryResults) return;
+        VkQueryPoolCreateInfo ci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        ci.queryType=VK_QUERY_TYPE_TIMESTAMP;ci.queryCount=2;
+        if (create(d,&ci,nullptr,&timestamps)!=VK_SUCCESS) {timestamps={};return;}
+        timestampMask=UINT64_MAX>>(64-info.timestampBits);
+        nsPerTick=info.timestampPeriod;
+    }
     bool submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes) {
         UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
         if (!begin()) return false;
         CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
         CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
+        const bool sample=timestamps && (k.dispatches++%64)==0;
+        if (sample) {
+            resetQueries(cmd,timestamps,0,2);
+            stamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
+        }
         CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
+        if (sample) stamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
         CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+        const auto previousWait=stats.waitNs;
         if (!finish(stats.waitNs)) return false;
+        if (sample) {
+            // The normal readback fence has already completed. Never wait
+            // again for profiling, or touch the game's query pools.
+            uint64_t ticks[2]{};
+            if (queryResults(d,timestamps,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
+                ++stats.samples;
+                stats.sampledWaitNs+=stats.waitNs-previousWait;
+                stats.sampledGpuNs+=double((ticks[1]-ticks[0])&timestampMask)*nsPerTick;
+            }
+        }
         ++stats.dispatches;
         return true;
     }
@@ -457,6 +498,7 @@ void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memo
     if (p->AllocateCommandBuffers(device,&ai,&p->cmd)!=VK_SUCCESS) return;
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     if (p->CreateFence(device,&fi,nullptr,&p->fence)!=VK_SUCCESS) return;
+    p->setup_timestamps(get,queue);
     context=std::move(p);
 }
 bool Kernels::execute(const std::filesystem::path &path,Compute &cs) {

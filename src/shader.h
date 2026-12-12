@@ -28,6 +28,8 @@ struct ComputeQueue {
     std::vector<VkDeviceQueueCreateInfo> infos;
     std::vector<float> priorities;
     std::vector<u32> families;
+    u32 timestampBits{};
+    float timestampPeriod{};
     bool reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &create, PFN_vkGetPhysicalDeviceQueueFamilyProperties properties);
 };
 // CPU wall time, including the wait for the private queue. Image staging
@@ -36,6 +38,8 @@ struct ComputeStats {
     uint64_t small{},dispatches{},images{},repacked{},submitNs{},waitNs{},imageWaitNs{},readbackNs{},readbackBytes{};
     uint64_t staticUploads{},staticHits{},staticBytesSaved{};
     uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
+    uint64_t samples{},sampledWaitNs{};
+    double sampledGpuNs{};
 };
 class Kernels {
     struct Impl;
