@@ -76,6 +76,10 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "descriptor_types.inl"
 struct State {
     u32 indexed{};
+    std::shared_ptr<Framebuffer> framebuffer;
+    PassTargets dynamicTargets;
+    std::array<VkImageView,9> dynamicViews{};
+    VkExtent2D dynamicExtent{};
     std::array<UseSet,8> sets;
     VkPipeline pipeline{};
     Bound ib{};
@@ -89,6 +93,7 @@ struct State {
     PFN_vkCmdBindVertexBuffers2 bindVertices2{};
 };
 struct Layout {
+    PassTargets targets;
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
@@ -547,6 +552,7 @@ void VKAPI_CALL onFreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCal
 
 #include "descriptors.inl"
 #include "texture_tracking.inl"
+#include "render_targets.inl"
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
@@ -556,6 +562,9 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (!out[i] || !info[i].pVertexInputState) continue;
         auto &input = *info[i].pVertexInputState;
         Layout layout{};
+        const auto pass=rt->desc.passes.find(info[i].renderPass);
+        if (pass!=rt->desc.passes.end() && info[i].subpass<pass->second.size())
+            layout.targets=pass->second[info[i].subpass];
         auto li=rt->layouts.find(info[i].layout);
         if (li!=rt->layouts.end()) layout.layout=li->second;
         for (u32 stage=0;stage<info[i].stageCount;++stage) {
@@ -666,6 +675,8 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
         std::unique_lock lock(rt->guard);
         reset_recording(cmd,false);
         rt->commands[cmd] = {};
+        if ((i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) && i->pInheritanceInfo)
+            bind_framebuffer(rt->commands[cmd],i->pInheritanceInfo->framebuffer,nullptr);
     }
     return r;
 }
@@ -880,6 +891,9 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     PROMOTED(CmdBindDescriptorSets2,KHR)
     PROMOTED(CmdBindIndexBuffer2,KHR)
     PROMOTED(CmdBindVertexBuffers2,EXT)
+    PROMOTED(CreateRenderPass2,KHR)
+    PROMOTED(CmdBeginRenderPass2,KHR)
+    PROMOTED(CmdBeginRendering,KHR)
     PROMOTED(CmdCopyBufferToImage2,KHR)
     PROMOTED(CmdCopyBuffer2,KHR)
     PROMOTED(QueueSubmit2,KHR)
@@ -888,6 +902,11 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
 #undef ROUTE
 #define ENTRY(fn) if (api.fn && !std::strcmp(name, "vk" #fn)) return reinterpret_cast<PFN_vkVoidFunction>(&on##fn);
     ENTRY(CreateDevice)
+    ENTRY(CreateRenderPass)
+    ENTRY(DestroyRenderPass)
+    ENTRY(CreateFramebuffer)
+    ENTRY(DestroyFramebuffer)
+    ENTRY(CmdBeginRenderPass)
     ENTRY(DestroyDevice)
     ENTRY(CreateBuffer)
     ENTRY(DestroyBuffer)

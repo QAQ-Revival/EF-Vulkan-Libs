@@ -223,7 +223,14 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
     in.base=base;in.width=rt->windowW;in.height=rt->windowH;
-    in.outputs=layout.ps.outputs;
+    const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
+    in.outputs=targets.known?targets.colors:layout.ps.outputs;
+    in.depth=targets.depth;
+    if (targets.known) {
+        const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
+        in.targetWidth=(targets.colors&1)?int(extent.width):-1;
+        in.targetHeight=(targets.colors&1)?int(extent.height):-1;
+    }
     material_bindings(s,layout,in);
     auto declare=[](auto &shader,auto &sizes,auto &stage) {
         for(size_t i=0;i<shader.cb.size() && i<sizes.size();++i) {
@@ -242,6 +249,8 @@ bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 ins
     declare(layout.vs,in.vsSize,in.vertex);
     declare(layout.ps,in.psSize,in.pixel);
     in.resolve=[&](std::string_view name)->ef::View {
+        if (name=="od") return target_view(s,targets,8);
+        if (auto i=slot_of(name,"o");i>=0 && i<8) return target_view(s,targets,i);
         if (auto i=slot_of(name,"vb");i>=0 && i<16) {
             auto stride=layout.dynamicStride?u32(s.strides[i]):layout.stride[i];
             auto v=game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,stride,i);

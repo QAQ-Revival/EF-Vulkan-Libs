@@ -206,6 +206,7 @@ struct Scripts::Impl {
     const Input *input{};
     Output *out{};
     Slots slots;
+    std::array<View,9> targets{};
     std::vector<OverlayItem> menu;
     std::vector<ShaderRule> patches;
     std::vector<MaterialRule> materials;
@@ -948,6 +949,8 @@ View &Scripts::Impl::view(Id id,Id index,bool assign) {
     else if (auto i=slot(name,"ps-cb",16);i>=0) result=&slots.psCB[i];
     else if (auto i=slot(name,"vs-t",128);i>=0) result=&slots.vs[i];
     else if (auto i=slot(name,"ps-t",128);i>=0) result=&slots.ps[i];
+    else if (name=="od") result=&targets[8];
+    else if (auto i=slot(name,"o",8);i>=0) result=&targets[i];
     if (!result) return symbols[id].resource;
     if (result->original==-1 && !result->data) {
         if (input && input->resolve) *result=input->resolve(name);
@@ -990,6 +993,8 @@ float Scripts::Impl::read(Id id) {
     if (n=="first_instance") return input?float(input->start):0;
     if (n=="time") return frame.time;
     if (n=="effective_dpi") return frame.dpi;
+    if (n=="rt_width" && input && input->targetWidth) return float(input->targetWidth);
+    if (n=="rt_height" && input && input->targetHeight) return float(input->targetHeight);
     if (n=="res_width" || n=="window_width" || n=="rt_width") return float(input?input->width:frame.width);
     if (n=="res_height" || n=="window_height" || n=="rt_height") return float(input?input->height:frame.height);
     if (n=="cursor_x") return frame.cursorX;
@@ -1368,6 +1373,7 @@ void Scripts::Impl::present_frame(const Frame &f) {
     ++frameNo;
     serial=0;
     slots={};
+    targets={};
     auto invoke=[&](Id id) {
         budget=500000;
         try {run(id);} catch(const Fault &e){record_fault(e.what);}
@@ -1469,6 +1475,7 @@ Output Scripts::execute(const Input &draw) {
     auto it=m.triggers.find(draw.hash);
     if (it==m.triggers.end()) return result;
     m.slots={};
+    m.targets={};
     m.snapshots.clear();
     m.cs.inputs={};m.cs.uav={};m.cs.cb={};
     m.input=&draw;

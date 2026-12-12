@@ -1,7 +1,7 @@
 VkResult VKAPI_CALL onCreateImage(VkDevice d,const VkImageCreateInfo *info,const VkAllocationCallbacks *a,VkImage *image) {
     auto r=api.CreateImage(d,info,a,image);
-    if (r==VK_SUCCESS && d==active.load() && info->imageType==VK_IMAGE_TYPE_2D && info->arrayLayers==1 &&
-        (info->usage&VK_IMAGE_USAGE_SAMPLED_BIT)) {
+    if (r==VK_SUCCESS && d==active.load() && info->imageType==VK_IMAGE_TYPE_2D &&
+        (info->usage&(VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         std::unique_lock lock(rt->guard);
         rt->desc.images[*image]={info->extent.width,info->extent.height,info->mipLevels,ef::dxgi_format(info->format),0,++rt->nextResource};
     }
@@ -11,7 +11,7 @@ VkResult VKAPI_CALL onCreateImageView(VkDevice d,const VkImageViewCreateInfo *in
     auto r=api.CreateImageView(d,info,a,view);
     if (r==VK_SUCCESS && d==active.load() && info->viewType==VK_IMAGE_VIEW_TYPE_2D) {
         std::unique_lock lock(rt->guard);
-        rt->desc.imageViews[*view]=info->image;
+        rt->desc.imageViews[*view]={info->image,ef::dxgi_format(info->format),info->subresourceRange.baseMipLevel};
     }
     return r;
 }
@@ -94,11 +94,12 @@ void material_bindings(const State &state,Layout &layout,ef::Input &input) {
         if (!entry) continue;
         auto view=rt->desc.imageViews.find(entry->image.imageView);
         if (view==rt->desc.imageViews.end()) continue;
-        auto im=rt->desc.images.find(view->second);
+        auto im=rt->desc.images.find(view->second.image);
         if (im==rt->desc.images.end()) continue;
         input.imageHashes[i]=im->second.hash;
-        if (im->second.width>4 || im->second.height>4) layout.materialFormats[i]=im->second.format;
-        formats[i]=layout.materialFormats[i];
+        const auto fmt=view->second.format?view->second.format:im->second.format;
+        if (fmt && (im->second.width>4 || im->second.height>4)) layout.materialFormats[i]=fmt;
+        formats[i]=layout.materialFormats[i]?layout.materialFormats[i]:fmt;
     }
     if (stage.outputs!=3 && stage.outputs!=31) return;
     const bool shadow=stage.outputs==31;

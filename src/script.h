@@ -95,6 +95,7 @@ struct Input {
     float vertexFilter=-1, pixelFilter=-1;
     u32 outputs{};
     bool depth{};
+    int targetWidth{},targetHeight{};
     std::function<View(std::string_view)> resolve;
 };
 struct Packet {

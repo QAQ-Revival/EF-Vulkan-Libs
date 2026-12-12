@@ -19,6 +19,16 @@ struct UseSet {
     VkDescriptorSet set{};
     std::vector<u32> offsets;
 };
+struct PassTargets {
+    struct Slot { u32 attachment=VK_ATTACHMENT_UNUSED,format{}; };
+    std::array<Slot,9> slots{};
+    u32 colors{};
+    bool depth{},known{};
+};
+struct Framebuffer {
+    VkExtent2D extent{};
+    std::vector<VkImageView> views;
+};
 struct DescriptorState {
     struct Fragment {
         std::vector<u32> original;
@@ -30,7 +40,10 @@ struct DescriptorState {
         uint64_t serial{};
     };
     std::unordered_map<VkImage,ImageInfo> images;
-    std::unordered_map<VkImageView,VkImage> imageViews;
+    struct ViewInfo { VkImage image; u32 format,level; };
+    std::unordered_map<VkImageView,ViewInfo> imageViews;
+    std::unordered_map<VkRenderPass,std::vector<PassTargets>> passes;
+    std::unordered_map<VkFramebuffer,std::shared_ptr<Framebuffer>> frames;
     std::unordered_map<VkShaderModule,ef::Interface> shaders;
     std::unordered_map<VkDescriptorSetLayout,std::shared_ptr<SetShape>> shapes;
     std::unordered_map<VkDescriptorSet,GameSet> sets;

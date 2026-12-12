@@ -12,12 +12,13 @@ static ef::View binding_view(const State &s,const Layout &layout,std::string_vie
     if (entry->image.imageView) {
         auto vi=rt->desc.imageViews.find(entry->image.imageView);
         if (vi==rt->desc.imageViews.end()) return {};
-        auto meta=rt->desc.images.find(vi->second);
+        auto meta=rt->desc.images.find(vi->second.image);
         if (meta==rt->desc.images.end()) return {};
         auto image=std::make_shared<ef::Data>();
         image->identify_game_view(meta->second.serial);
         image->width=meta->second.width;image->height=meta->second.height;image->image=true;
-        image->format="dxgi"+std::to_string(meta->second.format);
+        image->format="dxgi"+std::to_string(vi->second.format?vi->second.format:meta->second.format);
+        image->mips=meta->second.mips;
         return {image,0,0,int16_t(256+i)};
     }
     auto &b=entry->buffer;

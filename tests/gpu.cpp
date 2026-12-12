@@ -48,7 +48,7 @@ int main() {
         << "[TextureOverrideMissing]\nhash=" << std::setw(8) << ef::crc32c(indices+6,6)
         << "\nhandling=skip\nib=ResourceMissing\ndrawindexed=3,0,0\n"
         << "[TextureOverrideScript]\nhash="<<std::setw(8)<<ef::crc32c(indices+12,6)
-        << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4\nrun=CommandListTriangle\nendif\n"
+        << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4 && rt_width == 32 && rt_height == 32 && o0->Format == DXGI_FORMAT_R8G8B8A8_UNORM && o1 !== null && o2 === null && od === null\nrun=CommandListTriangle\nendif\n"
         << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPacked\n"
         << "store=$second,ResourceRecords,10\nstore=$third,ResourceRecords,20\nstore=$tail,ResourceRecords,29\n"
         << "if $second == 16 && $third == 30 && $tail == 99\n"
@@ -176,6 +176,7 @@ ${end} = OpLabel\n
     API(CmdBindPipeline); API(CmdDrawIndexed); API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
     API(CreatePipelineLayout); API(DestroyPipelineLayout); API(DestroyPipeline); API(DestroyShaderModule);
+    API(CreateRenderPass); API(CreateFramebuffer); API(CmdBeginRenderPass); API(DestroyRenderPass); API(DestroyFramebuffer);
     API(DestroyDescriptorPool); API(DestroyDescriptorSetLayout);
     VkQueue queue;
     vkGetDeviceQueue(d,family,0,&queue);
@@ -283,12 +284,12 @@ ${end} = OpLabel\n
     ri.subpassCount=1; ri.pSubpasses=&subpass;
     ri.attachmentCount=2; ri.pAttachments=attachments;
     VkRenderPass pass;
-    VK(vkCreateRenderPass(d,&ri,nullptr,&pass));
+    VK(CreateRenderPass(d,&ri,nullptr,&pass));
     VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fi.renderPass=pass; fi.width=32; fi.height=32; fi.layers=1;
     fi.attachmentCount=2;fi.pAttachments=views;
     VkFramebuffer fb;
-    VK(vkCreateFramebuffer(d,&fi,nullptr,&fb));
+    VK(CreateFramebuffer(d,&fi,nullptr,&fb));
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkPipelineLayout layout;
     li.setLayoutCount=1;li.pSetLayouts=&sl;
@@ -343,7 +344,7 @@ ${end} = OpLabel\n
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass; rbi.framebuffer=fb; rbi.renderArea=scissor;
-    vkCmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+    CmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     u32 dynamic=512;
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,1,&dynamic);
@@ -375,13 +376,13 @@ ${end} = OpLabel\n
     DestroyDescriptorPool(d,descriptors,nullptr);
     DestroyDescriptorSetLayout(d,sl,nullptr);
     for(auto &s:stages) DestroyShaderModule(d,s.module,nullptr);
-    vkDestroyFramebuffer(d,fb,nullptr);
+    DestroyFramebuffer(d,fb,nullptr);
     for (u32 i=0;i<2;++i) {
         vkDestroyImageView(d,views[i],nullptr);
         vkDestroyImage(d,targets[i],nullptr);
         vkFreeMemory(d,storage[i],nullptr);
     }
-    vkDestroyRenderPass(d,pass,nullptr);
+    DestroyRenderPass(d,pass,nullptr);
     vkDestroyImageView(d,originalView,nullptr);
     vkDestroyImage(d,original,nullptr);
     vkFreeMemory(d,pixels,nullptr);
