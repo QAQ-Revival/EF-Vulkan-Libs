@@ -131,7 +131,7 @@ struct Runtime {
     std::atomic_bool reloadUI{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
-    uint64_t hashBytes{},streamBytes{};
+    uint64_t hashBytes{},streamBytes{},lastCoreNs{};
     struct KernelTime {uint64_t ns{};u32 calls{};};
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
@@ -269,8 +269,11 @@ void log_frame() {
     rt->log<<rt->scripts.diagnostics(5);
     const auto compute=rt->kernels.take_stats();
     const auto perFrame=1.0/std::max(1u,frames);
+    const auto coreNs=rt->scripts.stats().coreNs;
+    const auto previous=std::exchange(rt->lastCoreNs,coreNs);
     rt->log<<"compute CPU ms/frame submit="<<compute.submitNs*perFrame/1e6
            <<" fence="<<compute.waitNs*perFrame/1e6<<" imageFence="<<compute.imageWaitNs*perFrame/1e6
+           <<" core="<<(coreNs-std::min(coreNs,previous))*perFrame/1e6
            <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
            <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
            <<" repacked="<<compute.repacked<<std::endl;

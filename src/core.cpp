@@ -182,25 +182,43 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c) {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
             Buffer config(c.cb[0]), src(rolling ? c.inputs[0] : c.cb[0]), remap(c.inputs[1]), dst(c.uav[0],true);
             const size_t configIndex = size_t(x(4))*4;
+            const auto n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
+            const bool remapped=x(2)!=0;
             for (size_t side=0;side<2;++side) {
                 auto from = rolling ? config.at<u32>(configIndex+side) : positive(config.at<float>(configIndex+side+1));
                 if ((rolling && from < 1536) || (!rolling && side && from == positive(config.at<float>(configIndex+1)))) continue;
-                auto n = std::min<size_t>(x(1),size_t(c.groups[0])*64);
-                for (size_t i=0;i<n;++i) {
-                    auto bone = x(2) ? size_t(remap.index(i)) : i;
-                    size_t input = (from + (rolling ? 3ull : 4ull) + bone*3)*4;
-                    size_t output = (size_t(x(5)) + side*x(6) + (x(0)+i)*3)*4;
-                    for (size_t j=0;j<12;++j) dst.put<float>(output+j,src.at<float>(input+j)*p[3]);
+                if (!n) continue;
+                const size_t input=(size_t(from)+(rolling?3:4))*16;
+                const size_t output=(size_t(x(5))+side*x(6)+size_t(x(0))*3)*16;
+                if (output+n*48>dst.output.size()) throw Invalid{};
+                auto *target=dst.output.data()+output;
+                // Fetch whole runs of adjacent matrices from device-mapped
+                // memory. Scaling each scalar directly there serializes reads.
+                for (size_t i=0;i<n;) {
+                    const size_t bone=remapped?remap.index(i):i;
+                    size_t end=remapped?i+1:n;
+                    while (end<n && remap.index(end)==bone+(end-i)) ++end;
+                    const size_t start=input+bone*48, length=(end-i)*48;
+                    if (start+length>src.bytes.size()) throw Invalid{};
+                    copy_mapped(target+i*48,src.bytes.data()+start,length);
+                    i=end;
+                }
+                if (p[3]!=1.f) for (size_t i=0;i<n*48;i+=16) {
+                    float row[4];
+                    memcpy(row,target+i,16);
+                    for (float &v:row) v*=p[3];
+                    memcpy(target+i,row,16);
                 }
             }
         } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
             Buffer config(c.cb[0]), dst(c.uav[0],true);
-            for (size_t i=0;i<(rolling?64:16);++i)
-                dst.put<u32>(i,config.at<u32>(size_t(x(1))*4+i));
+            const size_t first=size_t(x(1))*16, length=rolling?256:64;
+            if (config.bytes.size()<first+length || dst.output.size()<length) throw Invalid{};
+            copy_mapped(dst.output.data(),config.bytes.data()+first,length);
             if (rolling) for (size_t i=0;i<2;++i) {
-                u32 value = config.at<u32>(size_t(x(1))*4+20+i);
+                u32 value = dst.at<u32>(20+i);
                 if (value >= 1536) value = x(0)+(i?x(3):0);
                 dst.put<u32>(size_t(x(2))*4+20+i,value);
             }

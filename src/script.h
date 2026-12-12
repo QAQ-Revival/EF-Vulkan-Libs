@@ -93,7 +93,7 @@ struct Output {
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
-    uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{};
+    uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{};
 };
 struct ShaderRule {
     struct Step { std::string search,replace; };

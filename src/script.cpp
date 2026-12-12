@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -95,7 +96,7 @@ struct List {
     std::vector<Instruction> code;
     fs::path shader;
     fs::path vertex,pixel;
-    bool custom{};
+    bool custom{},core{};
 };
 struct Decl {
     fs::path path;
@@ -475,6 +476,7 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
             } else if (key=="cs") {
                 auto file=pair_of(raw).second;
                 list.shader=asset(root,dir,file);
+                list.core=inside(root/"Core"/"EFMI"/"Shaders",list.shader);
             } else if ((key=="vs" || key=="ps") && value!="null" && list.custom) {
                 auto &shader=key=="vs"?list.vertex:list.pixel;
                 shader=asset(root,dir,pair_of(raw).second);
@@ -1196,8 +1198,13 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
             const auto &path=list->second.shader;
             ++stats.dispatches;
-            const bool core=inside(root/"Core"/"EFMI"/"Shaders",path);
-            if (!((core && core_dispatch(path,cs)) || (dispatch && dispatch(path,cs))))
+            if (list->second.core) {
+                const auto start=std::chrono::steady_clock::now();
+                const bool done=core_dispatch(path,cs);
+                stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+                if (done) break;
+            }
+            if (!(dispatch && dispatch(path,cs)))
                 throw Fault{"compute "+utf(path.filename())};
             break;
         }

@@ -61,6 +61,15 @@ int main() {
     cs.params={1,1,1,2,5,1536,12};
     CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl",cs));
     CHECK(word<float>(cs.uav[0],1539*4)==10 && word<float>(cs.uav[0],1551*4)==14);
+    cs.inputs[1]=allocate(6);
+    cs.inputs[1].data->stride=2;
+    word<uint16_t>(cs.inputs[1],0)=1;word<uint16_t>(cs.inputs[1],1)=2;
+    word<float>(cs.inputs[0],1545*4+11)=13;word<float>(cs.inputs[0],1539*4)=17;
+    word<float>(cs.inputs[0],1557*4+11)=19;word<float>(cs.inputs[0],1551*4)=23;
+    cs.params={0,3,1,.5f,5,1536,12};
+    CHECK(ef::core_dispatch("MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl",cs));
+    CHECK(word<float>(cs.uav[0],1536*4)==2.5f && word<float>(cs.uav[0],1539*4+11)==6.5f && word<float>(cs.uav[0],1542*4)==8.5f);
+    CHECK(word<float>(cs.uav[0],1548*4)==3.5f && word<float>(cs.uav[0],1551*4+11)==9.5f && word<float>(cs.uav[0],1554*4)==11.5f);
     cs.uav[0]=allocate(256);
     cs.params={1650,0,0,12};
     word<unsigned>(cs.cb[0],21)=255;
