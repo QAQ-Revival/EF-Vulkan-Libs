@@ -49,6 +49,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.identity && !features.identity) return "missing spatial-identity capability";
             if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
+            if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }

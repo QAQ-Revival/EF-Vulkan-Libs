@@ -45,6 +45,8 @@ struct Machine {
     Slots slots;
     std::array<View,9> targets{};
     std::vector<OverlayItem> menu;
+    ef::menu::Focus menuFocus;
+    void update_menus();
     const MaterialRule *material{};
     struct AppliedMaterial {
         std::array<View,3> active;

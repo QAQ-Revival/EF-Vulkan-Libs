@@ -54,7 +54,7 @@ struct Output {
     bool nativeOnly{};
 };
 struct MaterialFeatures {
-    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{};
+    bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
@@ -72,6 +72,7 @@ struct Frame {
     u32 width{}, height{};
     std::function<bool(std::string_view)> pressed;
     float dpi=96;
+    bool focused=true;
 };
 struct OverlayItem {
     std::filesystem::path vertex,pixel;
@@ -79,6 +80,7 @@ struct OverlayItem {
     std::array<float,1024> params;
     u32 count{},start{};
     u32 textInstances{};
+    bool widget{};
 };
 namespace script { struct Machine; }
 class Scripts {

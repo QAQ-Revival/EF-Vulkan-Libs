@@ -5,6 +5,7 @@
 #include <iosfwd>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace ef::vk {
@@ -41,7 +42,7 @@ struct Surface {
     VkPipelineLayout layout{};
     VkSampler sampler{};
     std::vector<SurfaceSlot> slots;
-    std::map<std::pair<std::filesystem::path,std::filesystem::path>,VkPipeline> pipelines;
+    std::map<std::tuple<std::filesystem::path,std::filesystem::path,bool,bool>,VkPipeline> pipelines;
     uint32_t family=UINT32_MAX;
     bool failed{};
 

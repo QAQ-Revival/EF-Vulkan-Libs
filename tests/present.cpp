@@ -8,15 +8,27 @@
 #include <algorithm>
 
 #include "vulkan/runtime.h"
+#include "vulkan/runtime_state.h"
 namespace fs=std::filesystem;
 #define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
 #define VK(x) CHECK((x)==VK_SUCCESS)
 #define API(x) auto x=reinterpret_cast<PFN_vk##x>(get(device,"vk" #x)); CHECK(x)
 using u32=uint32_t;
-int main() {
-    fs::path root="menu-case";
+int main(int argc,char **argv) {
+    const bool native=argc==2 && std::string_view(argv[1])=="--native";
+    fs::path root=native?"native-present-case":"menu-case";
     fs::create_directories(root/"Mods");
-    std::ofstream(root/"Mods/menu.ini")<<R"([Present]
+    if (native) {
+        std::ofstream(root/"Mods/ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu\nentry=menu.ini\n";
+        std::ofstream(root/"Mods/menu.efvk")<<R"([NativeMenuWardrobe]
+active=1
+design=128,128
+toggle=f7
+panel=1,32,32,64,64,ResourceIcon
+[ResourceIcon]
+filename=icon.dds
+)";
+    } else std::ofstream(root/"Mods/menu.ini")<<R"([Present]
 run=CustomShaderUI
 [CustomShaderUI]
 vs=ui.hlsl
@@ -27,7 +39,7 @@ draw=4,0
 [ResourceIcon]
 filename=icon.dds
 )";
-    std::ofstream(root/"Mods/ui.hlsl")<<R"(
+    if (!native) std::ofstream(root/"Mods/ui.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
 struct V { float4 pos:SV_Position0; float2 uv:TEXCOORD1; };
 #ifdef VERTEX_SHADER
@@ -154,7 +166,7 @@ void main(V v,out float4 c:SV_Target0){
     VK(vkMapMemory(device,allocation,0,4,0,&mapped));
     std::vector<bool> shown(n);
     u32 checked=0;
-    for(u32 i=0;i<n+3;++i) {
+    for(u32 i=0;i<n+4;++i) {
         u32 index=0;
         VK(vkAcquireNextImageKHR(device,swap,5000000000ull,acquire,nullptr,&index));
         VK(vkResetCommandPool(device,pool,0));
@@ -198,10 +210,22 @@ void main(V v,out float4 c:SV_Target0){
         if (shown[index]) {
             auto c=static_cast<const unsigned char *>(mapped);
             std::cout<<"Menu center pixel: "<<int(c[0])<<" "<<int(c[1])<<" "<<int(c[2])<<" "<<int(c[3])<<"\n";
-            CHECK(c[1]>=120 && c[1]<=128 && c[0]<24 && c[2]<24);
+            if (native) {
+                const int red=format.format==VK_FORMAT_R8G8B8A8_UNORM?0:2;
+                CHECK(c[red]>=250 && c[1]<5 && c[2-red]<5);
+            } else CHECK(c[1]>=120 && c[1]<=128 && c[0]<24 && c[2]<24);
             ++checked;
         }
-        shown[index]=true;
+        // The first present samples real focus. The hidden test window
+        // must stay in the background, so feed its synthetic input after it.
+        if (native && !i) {
+            ef::Frame frame;
+            frame.width=frame.height=128;
+            frame.pressed=[](auto key){return key=="f7";};
+            auto &scripts=ef::vk::rt->scripts;
+            scripts.present(frame);
+            CHECK(scripts.stats().files==1 && scripts.stats().features.menu && scripts.overlay().size()==1);
+        } else shown[index]=true;
     }
     CHECK(checked);
     vkUnmapMemory(device,allocation);

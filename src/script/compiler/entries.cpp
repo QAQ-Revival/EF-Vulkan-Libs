@@ -42,6 +42,7 @@ struct Manifest {
                     else if (feature=="spatial-identity" && !features.identity) features.identity=true;
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;
+                    else if (feature=="menu" && !features.menu) features.menu=true;
                     else return "unsupported capability "+feature;
                 }
             } else if (field=="entry") {

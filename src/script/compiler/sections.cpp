@@ -133,6 +133,7 @@ void Compiler::load_file(const File &f) {
         ++program.stats.sections;
         locals.clear();
         if (native && s.name.starts_with("nativeskeleton")) {load_skeleton(s);continue;}
+        if (native && s.name.starts_with("nativemenu")) {load_menu(f,s);continue;}
         if (s.name.starts_with("resource")) { load_resource(s,f.dir); continue; }
         if (s.name.starts_with("pool")) { load_pool(s); continue; }
         const auto key=program.intern("#section"+std::to_string(program.stats.sections));

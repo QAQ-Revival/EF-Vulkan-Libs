@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "text_shader.h"
+#include "menu_shader.h"
 #include "vulkan/resources/images.h"
 #include <algorithm>
 #include <bit>
@@ -7,12 +8,13 @@
 
 namespace ef::vk {
 static VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
-    auto [it,added]=sc.pipelines.try_emplace({item.vertex,item.pixel});
+    auto [it,added]=sc.pipelines.try_emplace({item.vertex,item.pixel,item.widget,item.textInstances!=0});
     if (!added) return it->second;
     auto d=rt->device;
     auto make=[&](const fs::path &path,VkShaderStageFlagBits stage)->VkShaderModule {
         std::string src;
-        if (item.textInstances) src=ef::textShader;
+        if (item.widget) src=ef::menuShader;
+        else if (item.textInstances) src=ef::textShader;
         else {
             std::ifstream input(path);
             if (!input) return nullptr;
@@ -100,7 +102,7 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     for(const auto &item:items) {
         auto pipeline=menu_pipeline(sc,item);
         if (!pipeline) continue;
-        auto texture=rt->kernels.image(item.image);
+        auto texture=rt->kernels.image(item.widget && !item.image.data?rt->opaque:item.image);
         if (!texture) continue;
         auto params=stream(cmd,{reinterpret_cast<const unsigned char*>(item.params.data()),sizeof(item.params)});
         if (!params.buffer) continue;

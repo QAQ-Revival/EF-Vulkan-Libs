@@ -27,6 +27,7 @@ private:
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void graphics_pass(List &list,const Section &section,const fs::path &dir);
     void load_skeleton(const Section &section);
+    void load_menu(const File &file,const Section &section);
     Instruction import_skeleton(SV value);
     Instruction load_shape(SV value);
     Instruction load_proportions(bool head,SV value);

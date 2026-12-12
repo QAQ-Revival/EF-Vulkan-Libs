@@ -2,6 +2,7 @@
 #include "scripts.h"
 #include "syntax.h"
 #include "rig/identity.h"
+#include "menu/controller.h"
 #include <climits>
 #include <deque>
 #include <map>
@@ -118,6 +119,12 @@ struct Symbol {
     bool assigned{},persist{};
     bool savedValue{},savedBinding{};
 };
+struct NativeMenu {
+    menu::Controller controller;
+    std::vector<Id> variables;
+    Id enabled{},character{};
+    std::vector<float> values;
+};
 
 // Compiled command lists, lookups and the symbols they reference. The
 // compiler's per-file scope and parser are released before the first draw.
@@ -145,6 +152,7 @@ struct Program {
     std::map<string,size_t> failures;
     std::vector<ShaderRule> patches;
     std::vector<ShaderPredicate> predicates;
+    std::vector<NativeMenu> menus;
     std::vector<MaterialRule> materials;
 
     Id intern(string n) {

@@ -99,6 +99,7 @@ void Machine::present_frame(const Frame &f) {
             invoke(key.down);
         } catch(const Fault &e) {record_fault(e.what);}
     }
+    if (!program.menus.empty()) update_menus();
     for(auto id:program.post) invoke(id);
 }
 } // namespace ef::script

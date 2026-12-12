@@ -84,6 +84,7 @@ static void present_scripts() {
     if (focused) uid::on_frame();
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
+    f.focused=focused;
     f.time=std::chrono::duration<float>(now-rt->started).count();
     if (focused) {
         RECT rect{}; POINT p{};

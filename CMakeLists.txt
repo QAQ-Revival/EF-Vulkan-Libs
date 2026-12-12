@@ -37,6 +37,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
+  src/menu/controller.cpp src/menu/controller.h
   src/rig/skeleton.cpp src/rig/skeleton.h
   src/rig/identity.cpp src/rig/identity.h
   src/uid/controller.cpp src/uid/controller.h
@@ -64,6 +65,7 @@ add_library(efrules STATIC
   src/script/compiler/skeleton.cpp
   src/script/compiler/shape.cpp
   src/script/compiler/proportions.cpp
+  src/script/compiler/menu.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -83,6 +85,7 @@ add_library(efrules STATIC
   src/script/vm/identity.cpp
   src/script/vm/shape.cpp
   src/script/vm/proportions.cpp
+  src/script/vm/menu.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
@@ -163,6 +166,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
+  src/vulkan/frame/menu_shader.h
   src/vulkan/frame/memory_budget.cpp src/vulkan/frame/memory_budget.h
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
@@ -201,7 +205,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch shape_key proportions)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch shape_key proportions menu)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)
@@ -225,6 +229,9 @@ add_executable(hunting_tests tests/hunting.cpp)
 target_compile_definitions(hunting_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(hunting_tests PRIVATE efruntime user32)
 add_test(NAME hunting COMMAND hunting_tests)
+add_executable(menu_script_tests tests/menu_script.cpp)
+target_link_libraries(menu_script_tests PRIVATE efruntime)
+add_test(NAME menu_script COMMAND menu_script_tests)
 add_executable(surface_trace_tests tests/surface_trace.cpp)
 target_compile_definitions(surface_trace_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(surface_trace_tests PRIVATE efruntime user32)
@@ -292,5 +299,6 @@ if(EF_GPU_TEST)
   add_executable(present_tests tests/present.cpp)
   target_link_libraries(present_tests PRIVATE efruntime Vulkan::Vulkan user32)
   add_test(NAME present COMMAND present_tests)
-  set_tests_properties(gpu retained_texture present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
+  add_test(NAME native_present COMMAND present_tests --native)
+  set_tests_properties(gpu retained_texture present native_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
 endif()

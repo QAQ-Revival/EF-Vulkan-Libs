@@ -1,0 +1,56 @@
+#include "machine.h"
+
+namespace ef::script {
+void Machine::update_menus() {
+    auto legacy=program.names.find("$\\local\\modularmenufocus\\owner");
+    const bool occupied=legacy!=program.names.end() && read(legacy->second)!=0;
+    ef::menu::Input event;
+    event.frame=frameNo;
+    event.viewport={float(frame.width),float(frame.height)};
+    event.cursor={frame.cursorX,frame.cursorY};
+    event.pressed=frame.pressed;
+    event.focused=frame.focused;
+    const auto begin=menu.size();
+    for (auto &panel:program.menus) {
+        budget=500000;
+        try {
+            event.active=!occupied && eval(panel.enabled)!=0;
+            event.character=event.active && (!panel.character || eval(panel.character)!=0);
+            auto &values=panel.values;
+            values.clear();
+            if (event.active && event.focused) {
+                values.reserve(panel.variables.size());
+                for (auto id:panel.variables) values.push_back(read(id));
+            }
+            auto result=panel.controller.update(event,menuFocus,values);
+            if (!result.changes.valid) throw Fault{"invalid native menu action"};
+            for (auto edit:result.changes.writes) set(panel.variables.at(edit.field),edit.value);
+            // A shortcut can transfer focus to a different menu in this
+            // frame. Only its controls should cover the legacy overlay.
+            if (result.open) menu.resize(begin);
+            for (const auto &item:result.items) {
+                if (menu.size()>=4096) break;
+                View image;
+                if (item.image!=ef::menu::none) {
+                    image=view(item.image).record();
+                    if (!image.data || !image.data->image) continue;
+                }
+                auto &quad=menu.emplace_back();
+                quad.widget=true;
+                quad.image=std::move(image);
+                quad.count=4;
+                auto &p=quad.params;
+                const auto &r=item.normalized;
+                p[0]=r.x;p[1]=r.y;p[2]=r.width;p[3]=r.height;
+                p[4]=quad.image.data?1.f:0.f;
+                p[5]=item.highlighted || item.dragging?1.f:0.f;
+                p[6]=item.enabled?1.f:0.f;
+                p[7]=item.fraction.value_or(-1.f);
+            }
+        } catch (const Fault &e) {
+            panel.controller.hide(menuFocus);
+            record_fault(e.what);
+        }
+    }
+}
+} // namespace ef::script
