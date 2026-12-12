@@ -1,0 +1,31 @@
+#pragma once
+#include "script/program.h"
+
+namespace ef::script {
+struct Section { string name; std::vector<string> lines; };
+struct File { string ns; fs::path dir; std::vector<Section> sections; };
+
+class Compiler {
+public:
+    explicit Compiler(Program &output) : program(output) {}
+    void load(const fs::path &mods);
+private:
+    Program &program;
+    fs::path root;
+    std::unordered_map<string,Id> locals;
+    string space;
+    struct Parser;
+    Id resolve(const string &n);
+    Id expression(SV text);
+    Address address(string text);
+    Id arguments(SV text);
+    void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
+    void load_file(const File &file);
+    void load_shader_rules(const File &file);
+    void load_resource(const Section &section,const fs::path &dir);
+    void load_pool(const Section &section);
+    void load_key(const Section &section,Id key,const fs::path &dir);
+    void load_override(const Section &section,Id key,const fs::path &dir);
+    void find_compute_inputs();
+};
+} // namespace ef::script

@@ -1,0 +1,81 @@
+#pragma once
+#include "efmi/resources.h"
+#include "efmi/shader_rule.h"
+
+namespace ef {
+using Dispatch = std::function<bool(const std::filesystem::path &, Compute &)>;
+struct Input {
+    u32 hash{}, count{}, first{}, instances = 1, start{}, number{};
+    int base{};
+    u32 width = 1, height = 1;
+    std::array<u32, 16> vsSize{}, psSize{};
+    struct Stage {
+        std::array<u32,128> type{},stride{},dimension{};
+        std::array<u32,16> cbType{};
+    };
+    Stage vertex,pixel;
+    std::array<u32, 128> imageHashes{};
+    std::array<int,3> materials{-1,-1,-1};
+    u32 pixelViews{};
+    float vertexFilter=-1, pixelFilter=-1;
+    u32 outputs{};
+    bool depth{};
+    int targetWidth{},targetHeight{};
+    std::function<View(std::string_view)> resolve;
+};
+struct Packet {
+    DrawSlots slots;
+    Draw draw;
+    u32 instances{}, start{};
+    std::shared_ptr<std::array<float,1024>> params;
+};
+struct Output {
+    std::vector<Packet> draws;
+    bool matched{}, skip{}, failed{};
+    std::string reason;
+    bool missingTexture{};
+};
+struct Statistics {
+    size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
+    uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};
+};
+struct Frame {
+    float time{}, cursorX{}, cursorY{};
+    u32 width{}, height{};
+    std::function<bool(std::string_view)> pressed;
+    float dpi=96;
+};
+struct OverlayItem {
+    std::filesystem::path vertex,pixel;
+    View image;
+    std::array<float,1024> params;
+    u32 count{},start{};
+    u32 textInstances{};
+};
+namespace script { struct Machine; }
+class Scripts {
+    std::unique_ptr<script::Machine> impl;
+public:
+    Scripts();
+    ~Scripts();
+    Scripts(Scripts &&) noexcept;
+    Scripts &operator=(Scripts &&) noexcept;
+    void load(const std::filesystem::path &mods);
+    void set_dispatch(Dispatch run);
+    std::vector<std::filesystem::path> compute_files() const;
+    bool reads_game_texture(u32 width,u32 height) const;
+    void present(const Frame &frame = {});
+    const std::vector<OverlayItem> &overlay() const;
+    const std::vector<ShaderRule> &shader_rules() const;
+    bool persist(const std::filesystem::path &path);
+    bool interested(u32 hash, u32 count, u32 first,int base=0) const;
+    float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
+    float material_filter(bool shadow) const;
+    bool wants_draw(u32 count,u32 first,int base) const;
+    Output execute(const Input &draw);
+    const Statistics &stats() const;
+    std::string diagnostics(size_t limit = 6) const;
+    float value(std::string name) const;
+    bool defined(std::string name) const;
+};
+} // namespace ef

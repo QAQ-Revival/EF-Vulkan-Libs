@@ -1,0 +1,155 @@
+#include "vulkan/runtime_state.h"
+#include "packet.h"
+#include <algorithm>
+#include <cstring>
+
+namespace ef::vk {
+static u32 index_at(const unsigned char *bytes, size_t i, u32 width) {
+    u32 n = 0;
+    std::memcpy(&n, bytes + i * width, width);
+    return n;
+}
+static std::shared_ptr<Upload> mesh_upload(const ef::Data &source) {
+    auto buffer=std::shared_ptr<Upload>(new Upload{},[](Upload *p){release(*p);delete p;});
+    if (!source.bytes || !upload(*source.bytes,*buffer)) return {};
+    return buffer;
+}
+static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=nullptr) {
+    if (!v.data) return {};
+    std::shared_ptr<Upload> gpu;
+    auto &cache=rt->meshes;
+    if (!v.data->file.empty() && !v.data->revision) {
+        auto &file=rt->uploads[v.data->file];
+        if (!file && v.data->load()) file=mesh_upload(*v.data);
+        if (!file) return {};
+        gpu=file;
+    } else gpu=cache.find(v,rt->frame,mesh_upload);
+    if (!gpu) {
+        const auto before=rt->metrics.streamBytes;
+        auto result=snapshot(cmd,v);
+        cache.streamed+=rt->metrics.streamBytes-before;
+        return result;
+    }
+    if (gpu->bytes<=v.offset) return {};
+    if (cached) *cached=gpu.get();
+    rt->recordings[cmd].pins.push_back(gpu);
+    return {gpu->buffer,v.offset};
+}
+
+bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,
+    const ef::Input &in,const ef::Packet &packet,BatchDraw &draw) {
+    draw.draw=packet.draw;draw.instances=packet.instances;draw.start=packet.start;
+    if (!draw.instances || !draw.draw.count) return false;
+    const auto &slots=packet.slots;
+    if (slots.wideBlend && layout.wide) draw.pipeline=layout.wide;
+    if (slots.ib.original==-2) return false;
+    if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
+        const auto width=slots.ib.index_width();
+        if (!width) return false;
+        auto data=slots.ib.read();
+        if ((uint64_t(draw.draw.first)+draw.draw.count)*width>data.size()) return false;
+        Upload *cached{};
+        draw.ib=geometry(cmd,slots.ib,&cached);
+        if (!draw.ib.buffer || draw.ib.offset%width!=0) return false;
+        draw.type=width==2?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
+        u32 largest=0,smallest=UINT32_MAX;
+        const auto key=std::make_tuple(slots.ib.offset+size_t(draw.draw.first)*width,draw.draw.count,width);
+        if (cached && cached->bounds.contains(key)) {
+            std::tie(smallest,largest)=cached->bounds.at(key);
+            ++rt->meshes.indexHits;
+        } else {
+            for (size_t i=draw.draw.first;i<uint64_t(draw.draw.first)+draw.draw.count;++i) {
+                const auto idx=index_at(data.data(),i,width);
+                largest=std::max(largest,idx);smallest=std::min(smallest,idx);
+            }
+            if (cached && cached->bounds.size()<1024) cached->bounds.emplace(key,std::pair{smallest,largest});
+            ++rt->meshes.indexChecks;
+        }
+        if (int64_t(smallest)+draw.draw.base<0) return false;
+        draw.maxVertex=int64_t(largest)+draw.draw.base;
+    } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
+               draw.draw.base!=in.base) return false;
+    const auto strideAt=[&](size_t j){return layout.dynamicStride?u32(s.strides[j]):layout.stride[j];};
+    for (size_t j=0;j<16;++j) {
+        if (!layout.perVertex[j]) continue;
+        auto v=slots.vb[j];
+        const auto gameStride=strideAt(j);
+        if (!gameStride && !v.data) continue;
+        if (!s.vb[j].buffer) return false;
+        if (!v.data || (v.original==int(j) && !v.offset)) continue;
+        if (layout.dynamicStride && (!s.dynamicStride[j] || !s.bindVertices2)) return false;
+        auto stride=j==2 && draw.pipeline?(gameStride==4?8u:16u):gameStride;
+        auto src=v.data->sourceStride?v.data->sourceStride:v.data->stride;
+        if (layout.dynamicStride && src>4) stride=src;
+        if (src && src!=stride && src!=4) {
+            if (j!=1 && j!=2) return false;
+            v=v.repack(stride);
+            if (!v) return false;
+        }
+        if (!stride || draw.maxVertex>=int64_t(v.size()/stride)) return false;
+        if (layout.dynamicStride) draw.stride[j]=stride;
+        if (v.original>=0 && size_t(v.original)<s.vb.size() && v.data->bufferSerial) {
+            // Keep the reference on the original stream, including its
+            // bound offset. Do not upload an entire mapped game buffer.
+            const auto source=s.vb[v.original];
+            auto found=rt->buffers.find(source.buffer);
+            if (found==rt->buffers.end() || found->second.serial!=v.data->bufferSerial ||
+                source.offset!=v.data->bindingOffset || source.offset+v.offset>=found->second.size) return false;
+            draw.vb[j]={source.buffer,source.offset+v.offset};
+        } else draw.vb[j]=geometry(cmd,v);
+        if (!draw.vb[j].buffer) return false;
+    }
+    // Some passes split attributes of the same stream across bindings.
+    // Resolve explicit replacements first, including higher numbered slots.
+    for (size_t j=0;j<draw.vb.size();++j) {
+        if (!layout.perVertex[j] || draw.vb[j].buffer || !strideAt(j)) continue;
+        for (size_t k=0;k<draw.vb.size();++k) {
+            if (!draw.vb[k].buffer || s.vb[j].buffer!=s.vb[k].buffer ||
+                s.vb[j].offset!=s.vb[k].offset || strideAt(j)!=strideAt(k)) continue;
+            if (draw.stride[k] && !s.dynamicStride[j]) return false;
+            draw.vb[j]=draw.vb[k];
+            draw.stride[j]=draw.stride[k];
+            ++rt->metrics.aliasBindings;
+            break;
+        }
+        if (draw.vb[j].buffer || !draw.ib.buffer) continue;
+        auto original=rt->buffers.find(s.vb[j].buffer);
+        if (original==rt->buffers.end() || s.vb[j].offset>=original->second.size) return false;
+        auto available=original->second.size-s.vb[j].offset;
+        if (s.sized[j]) available=std::min(available,s.sizes[j]);
+        if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
+    }
+    if (packet.params && (draw.pipeline?layout.wideFx:layout.fx))
+        prepare_fx(cmd,layout,packet,draw);
+    return prepare_sets(cmd,s,layout,slots,draw);
+}
+
+void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPipeline &layout, const BatchDraw &draw) {
+    for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+        layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
+    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
+    if (draw.extra) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+        layout.layout->extended,layout.layout->extras,1,&draw.extra,0,nullptr);
+    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
+        if (draw.stride[i]) s.bindVertices2(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset,nullptr,&draw.stride[i]);
+        else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
+    }
+    if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
+    api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
+    if (draw.ib.buffer) {
+        if (s.indexSize) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
+        else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
+    }
+    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
+        if (s.sized[i] || draw.stride[i]) s.bindVertices2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,
+            s.sized[i]?&s.sizes[i]:nullptr,draw.stride[i]?&s.strides[i]:nullptr);
+        else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
+    }
+    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
+    for (auto &set:draw.sets) {
+        auto &offsets=s.sets[set.slot].offsets;
+        api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout.layout->layout,set.slot,
+            1,&set.original,u32(offsets.size()),offsets.data());
+    }
+}
+} // namespace ef::vk

@@ -1,0 +1,167 @@
+#include "compiler.h"
+#include <algorithm>
+
+namespace ef::script {
+static bool implicit_copy(SV dst,SV src) {
+    // Unqualified assignments follow the same ownership rules as the
+    // D3D command lists: fetch into private storage, bind it by reference.
+    if (src.empty() || src=="null") return false;
+    if (dst.starts_with("resource") || dst.starts_with("pool")) return true;
+    if (src.starts_with("resource") || dst=="o0" || dst=="o1") return false;
+    auto category=[](SV name) {
+        if (name.starts_with("vb")) return SV("vb");
+        if (name.size()>3 && name[2]=='-') {
+            if (name.substr(3).starts_with("cb")) return SV("cb");
+            if (name[3]=='t') return SV("srv");
+            if (name[3]=='u') return SV("uav");
+        }
+        return name;
+    };
+    const auto type=category(dst);
+    if (type=="srv" && (src=="iniparams" || src=="cursor_mask" || src=="cursor_color")) return false;
+    return type!=category(src);
+}
+
+void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool after) {
+    auto &list=program.lists[id];
+    auto &code=list.code;
+    const auto first=code.size();
+    list.custom=section.name.starts_with("customshader");
+    if (!after || !list.custom) locals.clear();
+    struct Block { size_t test; std::vector<size_t> ends; };
+    std::vector<Block> blocks;
+    auto bad=[&](string why) {
+        ++program.stats.invalid;
+        ++program.failures["syntax "+why];
+        code.push_back({Op::Invalid,program.intern(why)});
+    };
+    for (const auto &raw:section.lines) {
+        string line=lower(raw);
+        const bool postLine=take(line,"post ");
+        take(line,"pre ");
+        if (postLine!=after && !line.starts_with("if ") && !line.starts_with("elif ") &&
+            !line.starts_with("else") && line!="endif") continue;
+        try {
+            if (take(line,"if ")) {
+                blocks.push_back({code.size(),{}});
+                auto condition=expression(line);
+                code.push_back({Op::Branch,condition});
+                continue;
+            }
+            if (line=="else" || line.starts_with("else if ") || line.starts_with("elif ")) {
+                if (blocks.empty()) throw Fault{"unpaired else"};
+                auto &b=blocks.back();
+                if (b.test>=code.size()) throw Fault{"invalid branch"};
+                b.ends.push_back(code.size());
+                code.push_back({Op::Jump});
+                code[b.test].b=Id(code.size());
+                if (line=="else") b.test=SIZE_MAX;
+                else {
+                    if (!take(line,"else if ")) take(line,"elif ");
+                    b.test=code.size();
+                    code.push_back({Op::Branch,expression(line)});
+                }
+                continue;
+            }
+            if (line=="endif") {
+                if (blocks.empty()) throw Fault{"unpaired endif"};
+                auto &b=blocks.back();
+                if (b.test<code.size()) code[b.test].b=Id(code.size());
+                for (auto pos:b.ends) code[pos].a=Id(code.size());
+                blocks.pop_back();
+                continue;
+            }
+            auto [key,value]=pair_of(line);
+            if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
+                key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
+            if (key=="run") {
+                code.push_back({Op::Call,resolve(value)});
+            } else if (key=="handling" && value=="skip") code.push_back({Op::Skip});
+            else if (key=="draw" && value=="from_caller") code.push_back({Op::Caller});
+            else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
+                const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;
+                if (value=="auto" && op!=Op::Dispatch) {
+                    code.push_back({op==Op::Instanced?Op::AutoInstanced:Op::AutoIndexed});
+                } else {
+                    if (value=="from_caller" && op!=Op::Dispatch)
+                        value=op==Op::Instanced?"index_count,instance_count,first_index,first_vertex,first_instance":
+                            "index_count,first_index,first_vertex";
+                    code.push_back({op,arguments(value)});
+                }
+            } else if (key=="checktextureoverride") {
+                auto a=address(value);
+                code.push_back({Op::Check,a.name,a.index});
+            } else if (key=="store") {
+                auto p=split(value);
+                if (p.size()!=3) throw Fault{"store"};
+                code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
+            } else if (key=="clear") {
+                auto a=address(split(value,' ')[0]);
+                code.push_back({Op::Clear,a.name,a.index});
+            } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
+                if (!take(value,"ref ")) take(value,"reference ");
+                code.push_back({Op::Alias,resolve(key),resolve(value)});
+            } else if (key.starts_with("vb") && key.find("->elementformat(")!=string::npos) {
+                if (key.starts_with("vb2->elementformat(blendindices") && value.ends_with("r16g16b16a16_uint"))
+                    code.push_back({Op::Wide});
+                else bad("element format");
+            } else if (key=="max_executions_per_frame" && list.custom) {
+                const int count=number(value);
+                if (count<0) throw Fault{"invalid shader execution limit"};
+                list.limit=u32(count);
+            } else if (key=="cs") {
+                if (value=="null") continue;
+                auto file=pair_of(raw).second;
+                list.shader=asset(root,dir,file);
+                list.core=inside(root/"Core"/"EFMI"/"Shaders",list.shader);
+                list.textLayout=list.core && lower(utf(list.shader.filename()))=="textprinter.hlsl";
+            } else if (key=="gs" && value!="null" && list.custom) {
+                auto shader=asset(root,dir,pair_of(raw).second);
+                list.textDraw=inside(root/"Core"/"EFMI"/"Shaders",shader) && lower(utf(shader.filename()))=="textprinter.hlsl";
+            } else if ((key=="vs" || key=="ps") && value!="null" && list.custom) {
+                auto &shader=key=="vs"?list.vertex:list.pixel;
+                shader=asset(root,dir,pair_of(raw).second);
+            } else if (key=="draw" || key=="drawinstanced") {
+                code.push_back({Op::Render,arguments(value)});
+            } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
+                       key.starts_with("persist ") || param_index(key)>=0) {
+                const bool local=take(key,"local ");
+                take(key,"global ");
+                bool keep=take(key,"persist ");
+                take(key,"locked ");
+                if (local) locals[key]=program.intern("#"+std::to_string(id)+key);
+                auto dst=address(key);
+                if (keep) program.symbols[dst.name].persist=true;
+                code.push_back({dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
+            } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
+                       key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
+                       key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || key=="o0" || key=="o1" || key=="od") {
+                bool unlessNull=take(value,"unless_null ");
+                bool copy=take(value,"copy ");
+                const bool description=take(value,"copy_desc ");
+                const bool reference=take(value,"ref ") || take(value,"reference ");
+                unlessNull=take(value,"unless_null ") || unlessNull;
+                if (value.ends_with(" unless_null")) {value.resize(value.size()-12);unlessNull=true;}
+                if (!copy && !description && !reference) copy=implicit_copy(key,value);
+                auto dst=address(key), src=address(value);
+                program.transfers.push_back({dst,src,copy,description,unlessNull});
+                code.push_back({Op::Bind,Id(program.transfers.size()-1)});
+            } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
+                key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
+                key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
+                key=="stencil_enable" || key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" ||
+                key=="front" || key=="back" || key=="mask[0]" || key=="alpha_to_coverage" ||
+                key.starts_with("blend_factor[") || key=="stencil_write_mask" || key=="depth_stencil_state_merge"))
+                continue;
+            else if (!key.empty()) bad("unsupported "+key.substr(0,50));
+        } catch (const Fault &e) {
+            if (!blocks.empty() && blocks.back().test==code.size()) {
+                code.push_back({Op::Branch,0});
+                code.back().c=program.intern(e.what);
+            } else bad(e.what+" in "+line.substr(0,80));
+        }
+    }
+    if (!blocks.empty()) { code.resize(first); bad("unterminated condition"); }
+    program.stats.actions+=code.size()-first;
+}
+} // namespace ef::script

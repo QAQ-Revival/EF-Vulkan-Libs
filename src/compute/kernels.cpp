@@ -1,0 +1,127 @@
+#include "context.h"
+#include <utility>
+#include <algorithm>
+
+namespace ef {
+// Ask the game device for one unused queue so render passes never have to
+// be interrupted for a compute dispatch. The game's queue indices stay put.
+bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkGetPhysicalDeviceQueueFamilyProperties get) {
+    if (!get || !ci.queueCreateInfoCount) return false;
+    u32 n=0;
+    get(gpu,&n,nullptr);
+    std::vector<VkQueueFamilyProperties> props(n);
+    get(gpu,&n,props.data());
+    infos.assign(ci.pQueueCreateInfos,ci.pQueueCreateInfos+ci.queueCreateInfoCount);
+    for (unsigned pass=0;pass<2;++pass) for (u32 i=0;i<n;++i) {
+        if (!(props[i].queueFlags&VK_QUEUE_COMPUTE_BIT) || (!pass && (props[i].queueFlags&VK_QUEUE_GRAPHICS_BIT))) continue;
+        auto it=std::find_if(infos.begin(),infos.end(),[&](auto &x){return x.queueFamilyIndex==i;});
+        if (it==infos.end()) {
+            infos.push_back({VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO});
+            it=infos.end()-1;
+            it->queueFamilyIndex=i;
+        }
+        if (it->flags || it->pNext || it->queueCount>=props[i].queueCount) continue;
+        if (it->queueCount) priorities.assign(it->pQueuePriorities,it->pQueuePriorities+it->queueCount);
+        priorities.push_back(.5f);
+        index=it->queueCount++;
+        family=i;
+        timestampBits=props[i].timestampValidBits;
+        it->pQueuePriorities=priorities.data();
+        ci.queueCreateInfoCount=u32(infos.size());
+        ci.pQueueCreateInfos=infos.data();
+        for (auto &q:infos) families.push_back(q.queueFamilyIndex);
+        return true;
+    }
+    return false;
+}
+
+void Kernels::Impl::clear_cache() {
+    cancel_prewarm();
+    recent.reset();
+    clear_sparse();
+    paths.clear();
+    reported.clear();
+    for (auto &[source,k]:programs) {
+        if (k.pipeline) DestroyPipeline(d,k.pipeline,nullptr);
+        if (k.layout) DestroyPipelineLayout(d,k.layout,nullptr);
+        if (k.pool) DestroyDescriptorPool(d,k.pool,nullptr);
+        if (k.descriptors) DestroyDescriptorSetLayout(d,k.descriptors,nullptr);
+    }
+    programs.clear();
+    for (auto &[path,input]:staticInputs) release_input(input);
+    staticInputs.clear();
+}
+Kernels::Impl::~Impl() {
+    if (!d) return;
+    cancel_prewarm();
+    if (sampler) DestroySampler(d,sampler,nullptr);
+    blank={};blankUint={};discard={};
+    if (pool) DestroyCommandPool(d,pool,nullptr);
+    if (fence) DestroyFence(d,fence,nullptr);
+    if (timestamps) destroyQueries(d,timestamps,nullptr);
+    clear_cache();clear_buffer();
+}
+
+void Kernels::Impl::setup_timestamps(PFN_vkGetDeviceProcAddr get,const ComputeQueue &info) {
+    if (!info.timestampBits || info.timestampBits>64 || !(info.timestampPeriod>0)) return;
+    auto create=reinterpret_cast<PFN_vkCreateQueryPool>(get(d,"vkCreateQueryPool"));
+    destroyQueries=reinterpret_cast<PFN_vkDestroyQueryPool>(get(d,"vkDestroyQueryPool"));
+    resetQueries=reinterpret_cast<PFN_vkCmdResetQueryPool>(get(d,"vkCmdResetQueryPool"));
+    stamp=reinterpret_cast<PFN_vkCmdWriteTimestamp>(get(d,"vkCmdWriteTimestamp"));
+    queryResults=reinterpret_cast<PFN_vkGetQueryPoolResults>(get(d,"vkGetQueryPoolResults"));
+    if (!create || !destroyQueries || !resetQueries || !stamp || !queryResults) return;
+    VkQueryPoolCreateInfo ci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    ci.queryType=VK_QUERY_TYPE_TIMESTAMP;ci.queryCount=2;
+    if (create(d,&ci,nullptr,&timestamps)!=VK_SUCCESS) {timestamps={};return;}
+    timestampMask=UINT64_MAX>>(64-info.timestampBits);
+    nsPerTick=info.timestampPeriod;
+}
+
+Kernels::Kernels()=default;
+Kernels::~Kernels()=default;
+void Kernels::stop() {context.reset();}
+void Kernels::reload() {if(context) context->clear_cache();}
+void Kernels::prewarm(std::vector<std::filesystem::path> files) {
+    if (context) {
+        try {context->warm(std::move(files));}
+        catch (const std::system_error &) { *context->log<<"Compiling shaders on first use"<<std::endl; }
+    }
+}
+void Kernels::finish_prewarm() {
+    if (context && context->worker.joinable()) context->worker.join();
+}
+ComputeStats Kernels::take_stats() {
+    if (!context) return {};
+    auto result=std::exchange(context->stats,ComputeStats{});
+    result.precompiled=context->precompiled.exchange(0);
+    result.backgroundNs=context->backgroundNs.exchange(0);
+    return result;
+}
+void Kernels::start(VkDevice device,const VkPhysicalDeviceMemoryProperties &memory,const ComputeQueue &queue,
+        PFN_vkGetDeviceProcAddr get,std::ostream &log) {
+    stop();
+    if (queue.family==UINT32_MAX || !get) return;
+    auto p=std::make_unique<Impl>();
+#define GET(fn) p->fn=reinterpret_cast<PFN_vk##fn>(get(device,"vk" #fn)); if (!p->fn) return;
+    EF_COMPUTE_API(GET)
+#undef GET
+    p->d=device;p->properties=memory;p->log=&log;p->families=queue.families;
+    p->GetDeviceQueue(device,queue.family,queue.index,&p->queue);
+    VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    ci.queueFamilyIndex=queue.family;
+    if (p->CreateCommandPool(device,&ci,nullptr,&p->pool)!=VK_SUCCESS) return;
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandBufferCount=1;ai.commandPool=p->pool;
+    if (p->AllocateCommandBuffers(device,&ai,&p->cmd)!=VK_SUCCESS) return;
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (p->CreateFence(device,&fi,nullptr,&p->fence)!=VK_SUCCESS) return;
+    p->setup_timestamps(get,queue);
+    context=std::move(p);
+}
+bool Kernels::execute(const std::filesystem::path &path,Compute &cs) {
+    return context && context->dispatch(path,cs);
+}
+std::shared_ptr<Texture> Kernels::image(const View &source) {
+    return context && source.data?context->ensure_image(source.data,false):nullptr;
+}
+} // namespace ef

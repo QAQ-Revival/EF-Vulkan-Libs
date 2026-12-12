@@ -1,0 +1,141 @@
+#include "machine.h"
+#include "efmi/core_kernels.h"
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstring>
+
+namespace ef::script {
+void Machine::check_texture(int i,unsigned depth) {
+    if (!input || i<0 || i>=128 || !input->imageHashes[i]) return;
+    const auto it=program.triggers.find(input->imageHashes[i]);
+    if (it==program.triggers.end()) return;
+    auto before=std::exchange(textureSlot,i);
+    for (auto &t:it->second) if (!t.indexRule) run(t.command,depth+1);
+    textureSlot=before;
+}
+void Machine::dispatch_shader(const List &list,Id arguments) {
+    auto &values=program.args[arguments];
+    for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
+    const auto &path=list.shader;
+    ++program.stats.dispatches;
+    if (list.core) {
+        const auto start=std::chrono::steady_clock::now();
+        const bool done=core_dispatch(path,cs,input?&instance:nullptr);
+        program.stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+        if (done) return;
+    }
+    if (list.textLayout && dispatch) {
+        // The formatter reads to the first zero. Vulkan texel buffer
+        // reads past the declared length need not return zero.
+        auto source=cs.inputs[113].read();
+        if (source.empty()) return;
+        auto data=std::make_shared<Data>();
+        data->stride=1;data->format="r8_uint";
+        data->bytes=std::make_shared<Bytes>(source.begin(),source.end());
+        data->bytes->push_back(0);
+        auto saved=std::exchange(cs.inputs[113],View{std::move(data)});
+        const bool ok=dispatch(path,cs);
+        cs.inputs[113]=std::move(saved);
+        if (ok) return;
+        throw Fault{"text layout"};
+    }
+    if (!(dispatch && dispatch(path,cs)) && !omit_unavailable_texture())
+        throw Fault{"compute "+utf(path.filename())};
+}
+
+void Machine::run(Id id,unsigned depth) {
+    id=target(id);
+    if (!id) return;
+    auto list=program.lists.find(id);
+    if (list==program.lists.end()) throw Fault{"missing "+program.symbols[id].name};
+    if (depth>128) throw Fault{"command recursion"};
+    struct Restore {
+        const List *&target;
+        const List *before;
+        ~Restore(){target=before;}
+    } restore{drawing,drawing};
+    if (list->second.custom) {
+        auto &shader=list->second;
+        if (shader.limit) {
+            if (shader.lastFrame!=frameNo) {shader.lastFrame=frameNo;shader.executions=0;}
+            if (shader.executions>=shader.limit) return;
+            ++shader.executions;
+        }
+        drawing=&shader;
+    }
+    auto &commands=list->second.code;
+    for (size_t pc=0;pc<commands.size();) {
+        if (!budget) throw Fault{"command limit"};
+        --budget;
+        ++program.stats.instructions;
+        auto &i=commands[pc++];
+        switch(i.op) {
+        case Op::Branch:
+            if (i.c) throw Fault{program.symbols[i.c].name};
+            if (!eval(i.a)) pc=i.b;
+            break;
+        case Op::Jump: pc=i.a;break;
+        case Op::Set: set(i.a,eval(i.b)); break;
+        case Op::SetPool: {
+            Id pool=target(i.a);
+            int key=pool_index(pool,eval(i.c),true);
+            program.pools[pool].values[key]=eval(i.b);
+            break;
+        }
+        case Op::Alias:
+            remember_value(i.a);
+            program.symbols[i.a].alias=i.b?target(i.b):0;
+            if (program.symbols[i.a].alias==i.a) program.symbols[i.a].alias=0;
+            break;
+        case Op::Call: {
+            const auto &name=program.symbols[i.a].name;
+            if (name=="snapshotinitialtextures") { snapshots.push_back(slots.ps);break; }
+            if (name=="restoreinitialtextures") {
+                if (!snapshots.empty()) { slots.ps=std::move(snapshots.back());snapshots.pop_back(); }
+                break;
+            }
+            if (name=="builtincommandlistunbindallrendertargets") break;
+            run(i.a,depth+1);
+            break;
+        }
+        case Op::Bind: bind(program.transfers[i.a]);break;
+        case Op::Store: {
+            auto &src=view(i.b);
+            auto data=src.read();
+            const size_t at=positive(eval(i.c))*4ull;
+            if (at+4>data.size()) throw Fault{"store bounds"};
+            float v;memcpy(&v,data.data()+at,4);
+            set(i.a,v);
+            break;
+        }
+        case Op::Clear: {
+            auto &dest=view(i.a,i.b);
+            if (&dest==&program.symbols[none].resource) break;
+            auto bytes=dest.write();
+            if (bytes.empty()) throw Fault{"clear target"};
+            std::memset(bytes.data(),0,bytes.size());
+            if (bytes.size()==dest.data->bytes->size()) dest.data->zeroFrom=0;
+            break;
+        }
+        case Op::Skip: if (out) out->skip=true; break;
+        case Op::Wide: slots.wideBlend=true;break;
+        case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
+            emit(i);break;
+        case Op::Dispatch: dispatch_shader(list->second,i.a);break;
+        case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth);break;
+        case Op::Render:
+            if (out) throw Fault{"non-indexed custom draw"};
+            if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {
+                auto &a=program.args[i.a];
+                auto count=positive(eval(a[0])),start=positive(eval(a[1]));
+                if (drawing->textDraw) {draw_text(count,start);break;}
+                if (count && count<=65536 && slots.ps[100].data)
+                    menu.push_back({drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start});
+            }
+            break;
+        case Op::Invalid: throw Fault{program.symbols[i.a].name};
+        }
+    }
+}
+} // namespace ef::script

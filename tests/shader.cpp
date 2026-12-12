@@ -1,8 +1,9 @@
-#include "shader.h"
-#include "images.h"
-#include "text_shader.h"
-#include "dispatch_cache.h"
-#include "patch.h"
+#include "script/scripts.h"
+#include "shader/shader.h"
+#include "vulkan/resources/images.h"
+#include "vulkan/frame/text_shader.h"
+#include "compute/dispatch_cache.h"
+#include "shader/patch.h"
 #include <fstream>
 #include <iostream>
 #include <set>

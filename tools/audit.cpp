@@ -1,8 +1,8 @@
-#include "rules.h"
-#include "script.h"
+#include "efmi/rules.h"
+#include "script/scripts.h"
 #include <iostream>
 #ifdef EF_GPU_TEST
-#include "shader.h"
+#include "compute/kernels.h"
 struct Probe {
     VkInstance instance{};
     VkDevice d{};

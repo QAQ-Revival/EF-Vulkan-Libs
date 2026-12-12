@@ -1,0 +1,50 @@
+#pragma once
+#include "vulkan/resources/descriptors.h"
+#include "vulkan/resources/index_tracking.h"
+#include "depth_probe.h"
+
+namespace ef::vk {
+struct CommandState {
+    u32 indexed{};
+    std::unique_ptr<IndexCommands> indices;
+    uint64_t lastScript{};
+    ef::SampledDepth depth;
+    struct InstanceCheck { ef::View window;u32 hash,digest; };
+    std::vector<InstanceCheck> instances;
+    std::shared_ptr<Framebuffer> framebuffer;
+    PassTargets dynamicTargets;
+    std::array<VkImageView,9> dynamicViews{};
+    VkExtent2D dynamicExtent{};
+    std::array<UseSet,8> sets;
+    VkPipeline pipeline{};
+    Bound ib{};
+    VkIndexType type{};
+    std::array<Bound, 16> vb{};
+    std::array<VkDeviceSize,16> sizes{},strides{};
+    std::array<bool,16> sized{},dynamicStride{};
+    VkDeviceSize indexSize{};
+    bool dynamicBindings{};
+    PFN_vkCmdBindIndexBuffer2 bindIndex2{};
+    PFN_vkCmdBindVertexBuffers2 bindVertices2{};
+};
+struct GraphicsPipeline {
+    PassTargets targets;
+    bool depthTest{},depthWrite{},stencil{};
+    u32 dynamicDepth{};
+    VkCompareOp depthCompare{};
+    std::array<u32,128> materialFormats{};
+    ef::Interface vs,ps;
+    std::shared_ptr<PipelineLayout> layout;
+    VkPipeline wide{};
+    u32 blendOffset=UINT32_MAX;
+    VkPipeline fx{},wideFx{};
+    std::array<u32, 16> stride{};
+    std::array<bool,16> perVertex{};
+    bool dynamicStride{};
+    bool fixed = true;
+};
+
+void bind_framebuffer(CommandState &s,VkFramebuffer fb,const void *chain);
+VkImageView attachment_view(const CommandState &s,const PassTargets &targets,u32 slot);
+ef::View target_view(const CommandState &s,const PassTargets &targets,u32 slot);
+} // namespace ef::vk

@@ -1,0 +1,128 @@
+#pragma once
+#include "scripts.h"
+#include "syntax.h"
+#include <climits>
+#include <deque>
+#include <map>
+
+namespace ef::script {
+using Id = u32;
+constexpr Id none = 0;
+
+enum class Code : unsigned char {
+    Num,Value,Index,Query,FloorDiv,Identity,Neg,Not,Inv,Add,Sub,Mul,Div,Rem,Pow,
+    Eq,Ne,Identical,Different,Lt,Le,Gt,Ge,Or,And,Bor,Band,Bxor,Shl,Shr,Func
+};
+struct Expr {
+    Code op{};
+    Id a{},b{},c{};
+    float value{};
+};
+enum class Op : unsigned char {
+    Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
+    Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced
+};
+struct Instruction {
+    Op op;
+    Id a{},b{},c{};
+};
+struct Address { Id name{}, index{}, offset{}, length{}; };
+struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
+struct List {
+    std::vector<Instruction> code;
+    fs::path shader;
+    fs::path vertex,pixel;
+    u32 limit{},lastFrame{},executions{};
+    bool custom{},core{},textLayout{},textDraw{};
+};
+struct Decl {
+    fs::path path;
+    string fmt,initial;
+    uint16_t viewFormat{};
+    Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
+    bool image{},structured{};
+};
+struct Pool {
+    std::unordered_map<int,float> values;
+    std::unordered_map<int,View> resources;
+    enum Mode { Ring, Fifo, Spatial } mode=Ring;
+    Id sizeExpr{},radiusExpr{},expireExpr{},initialExpr{},refreshExpr{},resetExpr{},allocateExpr{};
+    float initial{};
+    int capacity=-1,radius=1;
+    u32 expiry=UINT32_MAX,checked{};
+    bool refresh{},reset=true,allocate{};
+    struct Entry { u32 key{},frame{};bool used{}; };
+    std::vector<Entry> objects;
+    size_t next{};
+};
+struct DrawRange {
+    int first,base;
+    bool operator==(const DrawRange &) const=default;
+    bool matches(u32 index,int vertex) const {
+        return (first<0 || u32(first)==index) && (base==INT_MIN || base==vertex);
+    }
+};
+struct Trigger {
+    Id command{}, post{};
+    u32 count{};
+    bool indexRule{};
+    u32 format{};
+    int first=-1, base=INT_MIN, priority{};
+    bool accepts(u32 indices,u32 start,int vertex) const {
+        return indexRule && (!count || count==indices) && DrawRange{first,base}.matches(start,vertex);
+    }
+    std::optional<float> filter;
+};
+struct MaterialRule {
+    float filter{};
+    std::array<int,3> sources{-1,-1,-1};
+    int when=-1;
+    Id before{},after{};
+    bool shadow{};
+};
+struct Key {
+    std::vector<string> chords;
+    Id condition{},down{},up{};
+    std::vector<std::pair<Id,std::vector<Id>>> options;
+    std::vector<float> saved;
+    bool hold{},pressed{},toggle{},on{};
+};
+struct Symbol {
+    string name;
+    float val{},persistBase{};
+    Id alias{};
+    View resource;
+    bool assigned{},persist{};
+    bool savedValue{},savedBinding{};
+};
+
+// Compiled command lists, lookups and the symbols they reference. The
+// compiler's per-file scope and parser are released before the first draw.
+struct Program {
+    Statistics stats;
+    std::unordered_map<string,Id> names;
+    std::deque<Symbol> symbols{Symbol{}};
+    std::vector<Expr> exprs{Expr{}};
+    std::vector<Transfer> transfers;
+    std::unordered_set<uint64_t> computeExtents;
+    std::vector<std::array<Id,5>> args;
+    std::unordered_map<Id,List> lists;
+    std::vector<Id> constants,afterConstants,present,post;
+    std::unordered_map<Id,Decl> declarations;
+    std::unordered_map<Id,Pool> pools;
+    std::unordered_map<u32,std::vector<Trigger>> triggers;
+    std::unordered_map<u32,std::vector<DrawRange>> ranges;
+    std::vector<DrawRange> anyCount;
+    std::vector<Key> keys;
+    std::map<string,size_t> failures;
+    std::vector<ShaderRule> patches;
+    std::vector<MaterialRule> materials;
+
+    Id intern(string n) {
+        auto [it,added]=names.try_emplace(n,Id(symbols.size()));
+        if (added) symbols.push_back({std::move(n)});
+        return it->second;
+    }
+    Id expr(Expr e) { exprs.push_back(e); return Id(exprs.size()-1); }
+};
+} // namespace ef::script

@@ -1,0 +1,180 @@
+#include "machine.h"
+#include <algorithm>
+
+namespace ef::script {
+// If a single, newly allocated image cannot be populated because
+// its game source disappeared, keep the geometry and the original
+// material. Do not commit a script's "already processed" marker.
+bool Machine::omit_unavailable_texture() {
+    if (!out || imageCopies.empty()) return false;
+    const Data *output=nullptr;
+    for (auto &v:cs.uav) if (v.data) {
+        if (output && output!=v.data.get()) return false;
+        output=v.data.get();
+    }
+    for (auto &copy:imageCopies) {
+        if (copy.target.get()!=output || copy.missing || copy.source->gamePixels(nullptr)) continue;
+        if (std::none_of(cs.inputs.begin(),cs.inputs.end(),[&](const auto &v){return v.data==copy.source;})) continue;
+        copy.missing=true;
+        out->missingTexture=true;
+        ++program.stats.missingTextures;
+        return true;
+    }
+    return false;
+}
+
+void Machine::remember_value(Id id) {
+    auto &s=program.symbols[id];
+    if (!out || s.savedValue) return;
+    savedValues.push_back({id,s.alias,s.val,s.persist && changedValues.contains(id)});
+    s.savedValue=true;
+}
+
+void Machine::finish_draw(bool failed) {
+    for (const auto &previous:savedValues) {
+        auto &s=program.symbols[previous.id];
+        s.savedValue=false;
+        if (failed) {
+            s.val=previous.value;
+            s.alias=previous.alias;
+            if (s.persist && !previous.dirty) changedValues.erase(previous.id);
+        }
+    }
+    for (auto &previous:savedBindings) {
+        auto &s=*previous.symbol;
+        s.savedBinding=false;
+        if (failed) {
+            s.resource=std::move(previous.view);
+            s.assigned=previous.assigned;
+        }
+    }
+    if (failed) {
+        if (paramsSaved) cs.params=savedParams;
+        cs.inputs={};cs.uav={};cs.cb={};
+        slots={};targets={};snapshots.clear();
+        textureSlot=-1;material=nullptr;
+    }
+    paramsSaved=false;
+    imageCopies.clear();
+    savedValues.clear();
+    savedBindings.clear();
+    input=nullptr;out=nullptr;
+}
+
+void Machine::capture(Packet &packet) {
+    if (!program.patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
+        packet.params=std::make_shared<std::array<float,1024>>(cs.params);
+    if (!material || !cs.params[material->when]) return;
+    for (size_t i=0;i<input->materials.size();++i) {
+        const int src=material->sources[i],dst=input->materials[i];
+        // A real shader register takes precedence over a virtual material input.
+        if (src<0 || u32(src)<input->pixelViews || dst<0 || dst>=128 || !slots.ps[src].data) continue;
+        packet.slots.bind(DrawSlots::PixelViews,dst,slots.ps[src]);
+    }
+}
+void Machine::emit(const Instruction &cmd) {
+    if (cmd.op==Op::Caller && !input) return;
+    if (!out || !input) throw Fault{"draw outside a render pass"};
+    if (out->draws.size()>=1024) throw Fault{"draw count"};
+    Draw d{};
+    u32 instances=1,start=0;
+    if (cmd.op==Op::Caller) {
+        // Replaying a caller with a different shader also requires its
+        // custom graphics pipeline. Do not substitute the game's shader.
+        if (drawing && (!drawing->pixel.empty() || !drawing->vertex.empty())) throw Fault{"custom graphics replay"};
+        d={input->count,input->first,input->base};
+        instances=input->instances;start=input->start;
+    } else if (cmd.op==Op::AutoIndexed || cmd.op==Op::AutoInstanced) {
+        const auto &ib=view(program.intern("ib"));
+        const auto width=ib.index_width();
+        if (!width || ib.size()/width>UINT32_MAX) throw Fault{"automatic index count"};
+        d.count=u32(ib.size()/width);
+        if (cmd.op==Op::AutoInstanced) {instances=input->instances;start=input->start;}
+    } else {
+        const auto &a=program.args[cmd.a];
+        const bool instanced=cmd.op==Op::Instanced;
+        d={positive(eval(a[0])),positive(eval(a[instanced?2:1])),integer(eval(a[instanced?3:2]))};
+        if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
+    }
+    if (instances && d.count) {
+        auto &packet=out->draws.emplace_back(slots,d,instances,start);
+        capture(packet);
+    }
+}
+
+static bool changed_bindings(const Slots &slots) {
+    const auto changed=[](const auto &registers,DrawSlots::Stage stage) {
+        for (u32 i=0;i<registers.size();++i)
+            if (DrawSlots::changed(registers[i],stage,i)) return true;
+        return false;
+    };
+    if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) return true;
+    for (size_t i=0;i<slots.vb.size();++i) {
+        const auto &v=slots.vb[i];
+        if (v.data && (v.original!=int(i) || v.offset)) return true;
+    }
+    return changed(slots.vsCB,DrawSlots::VertexConstants) || changed(slots.psCB,DrawSlots::PixelConstants)
+        || changed(slots.vs,DrawSlots::VertexViews) || changed(slots.ps,DrawSlots::PixelViews);
+}
+
+Output Machine::execute(const Input &draw) {
+    Output result;
+    auto it=program.triggers.find(draw.hash);
+    if (it==program.triggers.end()) return result;
+    // Clear the registers materialized by the last draw. Avoid building
+    // temporary arrays of empty views for every unused shader slot.
+    auto unbind=[](auto &range) {
+        for (auto &v:range) if (v.data || v.original!=-1) v={};
+    };
+    slots.ib={};slots.wideBlend=false;
+    unbind(slots.vb);unbind(slots.vsCB);unbind(slots.psCB);
+    unbind(slots.vs);unbind(slots.ps);unbind(targets);
+    snapshots.clear();
+    unbind(cs.inputs);unbind(cs.uav);unbind(cs.cb);
+    // A mapped buffer can change between two calls even in one frame.
+    instance.source.reset();
+    input=&draw;
+    auto enabled=program.names.find("$\\efmiv1\\enable_mods");
+    if (enabled!=program.names.end() && !program.symbols[enabled->second].val) { input=nullptr; return result; }
+    textureSlot=-1;
+    out=&result;
+    struct DrawScope {
+        Machine &vm;
+        bool failed=true;
+        ~DrawScope(){vm.finish_draw(failed);}
+    } scope{*this};
+    budget=500000;
+    if (draw.number) serial=draw.number; else ++serial;
+    try {
+        material=nullptr;
+        for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
+            material=&rule;
+            run(rule.before);
+            break;
+        }
+        for (const auto &t:it->second) {
+            if (!t.accepts(draw.count,draw.first,draw.base)) continue;
+            result.matched=true;
+            ++program.stats.matches;
+            run(t.command);
+        }
+        if (result.matched && result.draws.empty() && !result.skip) {
+            // Height and material helpers may replace a binding and rely on
+            // the caller's original draw. Capture it before post restores.
+            if (changed_bindings(slots)) {
+                auto &packet=result.draws.emplace_back(slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
+                capture(packet);
+                result.skip=true;
+            }
+        }
+        for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) run(t.post);
+        if (material) run(material->after);
+    } catch (const Fault &e) {
+        record_fault(e.what);
+        result.draws.clear();
+        result.skip=false;
+    }
+    scope.failed=result.failed || result.missingTexture;
+    return result;
+}
+} // namespace ef::script

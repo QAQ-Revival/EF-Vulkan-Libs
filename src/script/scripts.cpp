@@ -1,0 +1,92 @@
+#include "vm/machine.h"
+#include "compiler/compiler.h"
+#include <algorithm>
+#include <set>
+#include <sstream>
+
+namespace ef {
+namespace fs = std::filesystem;
+using std::string;
+
+Scripts::Scripts() : impl(std::make_unique<script::Machine>()) {}
+Scripts::~Scripts()=default;
+Scripts::Scripts(Scripts &&) noexcept=default;
+Scripts &Scripts::operator=(Scripts &&) noexcept=default;
+void Scripts::load(const fs::path &mods) {
+    auto next=std::make_unique<script::Machine>();
+    next->dispatch=impl->dispatch;
+    script::Compiler(next->program).load(mods);
+    next->initialize(fs::absolute(mods).parent_path());
+    impl=std::move(next);
+}
+void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
+bool Scripts::reads_game_texture(u32 width,u32 height) const {
+    return impl->program.computeExtents.contains((uint64_t(width)<<32)|height);
+}
+std::vector<fs::path> Scripts::compute_files() const {
+    std::set<fs::path> files;
+    for (const auto &[id,list]:impl->program.lists) {
+        if (list.custom && !list.shader.empty() && (!list.core || list.textLayout) &&
+            std::any_of(list.code.begin(),list.code.end(),[](const auto &i){return i.op==script::Op::Dispatch;}))
+            files.insert(list.shader);
+    }
+    return {files.begin(),files.end()};
+}
+void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
+const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
+const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->program.patches;}
+bool Scripts::wants_draw(u32 count,u32 first,int base) const {
+    // An index count alone can match hundreds of unrelated scene draws.
+    // Test the remaining known arguments before reading any device memory.
+    for (auto &range:impl->program.anyCount) if (range.matches(first,base)) return true;
+    auto it=impl->program.ranges.find(count);
+    if (it==impl->program.ranges.end()) return false;
+    for (auto &range:it->second) if (range.matches(first,base)) return true;
+    return false;
+}
+float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
+    int priority=INT_MIN;
+    float index=0;
+    bool matched=false;
+    for (u32 id:{hash,0u}) {
+        auto found=impl->program.triggers.find(id);
+        if (found==impl->program.triggers.end()) continue;
+        for(const auto &t:found->second) {
+            if ((t.count && t.count!=count) || (t.first>=0 && u32(t.first)!=first) ||
+                (t.format && t.format!=format) || t.priority<priority) continue;
+            matched=true;
+            if (t.filter) {index=*t.filter;priority=t.priority;}
+        }
+        if (!hash) break;
+    }
+    return matched && priority==INT_MIN?1.f:index;
+}
+float Scripts::material_filter(bool shadow) const {
+    for (auto &rule:impl->program.materials) if (rule.shadow==shadow) return rule.filter;
+    return -1;
+}
+bool Scripts::interested(u32 hash,u32 count,u32 first,int base) const {
+    auto it=impl->program.triggers.find(hash);
+    if (it==impl->program.triggers.end()) return false;
+    for (auto &t:it->second) if (t.accepts(count,first,base)) return true;
+    return false;
+}
+Output Scripts::execute(const Input &draw) { return impl->execute(draw); }
+const Statistics &Scripts::stats() const { return impl->program.stats; }
+bool Scripts::defined(string n) const {return impl->program.names.contains(script::lower(n));}
+float Scripts::value(string n) const {
+    auto pos=impl->program.names.find(script::lower(n));
+    return pos==impl->program.names.end()?0:impl->program.symbols[pos->second].val;
+}
+string Scripts::diagnostics(size_t limit) const {
+    std::vector<std::pair<size_t,string>> notes;
+    for (auto &[name,n]:impl->program.failures) notes.emplace_back(n,name);
+    std::sort(notes.rbegin(),notes.rend());
+    std::ostringstream s;
+    for (auto &[n,name]:notes) {
+        if (!limit--) break;
+        s << n << " x " << name << '\n';
+    }
+    return s.str();
+}
+} // namespace ef

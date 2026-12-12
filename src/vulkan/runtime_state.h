@@ -1,0 +1,68 @@
+#pragma once
+#include "api.h"
+#include "compute/kernels.h"
+#include "draw/mesh_cache.h"
+#include "draw/state.h"
+#include "frame/activity.h"
+#include "frame/frame_clock.h"
+#include "frame/frame_trace.h"
+#include "frame/metrics.h"
+#include "frame/surface.h"
+#include "recording.h"
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <mutex>
+#include <shared_mutex>
+
+namespace ef::vk {
+namespace fs = std::filesystem;
+
+// One active game device. The registry lock also protects borrowed mappings
+// and script execution. Driver calls that may block on submission happen outside it.
+struct Runtime {
+    std::shared_mutex guard;
+    VkDevice device{};
+    VkPhysicalDeviceMemoryProperties memory{};
+    ef::Scripts scripts;
+    ef::Activity activity;
+    ef::Kernels kernels;
+    std::map<fs::path, std::shared_ptr<Upload>> uploads;
+    ef::MeshCache<Upload> meshes;
+    std::unordered_map<VkBuffer, Region> buffers;
+    std::unordered_map<VkDeviceMemory, Mapping> mapped;
+    std::unordered_map<VkCommandBuffer, CommandState> commands;
+    std::unordered_map<VkCommandBuffer,Recording> recordings;
+    std::chrono::steady_clock::time_point saved;
+    u32 windowW=1,windowH=1;
+    std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
+    std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
+    DescriptorState desc;
+    VkDescriptorSetLayout fxLayout{};
+    u32 maxSets{};
+    ef::View transparent,opaque;
+    std::unordered_map<VkSwapchainKHR,Surface> surfaces;
+    std::unordered_map<VkQueue,u32> queues;
+    std::vector<VkQueueFamilyProperties> families;
+    std::atomic_bool reloadUI{};
+    uint64_t nextResource{};
+    u32 frame=1,lastFrame=1;
+    std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;
+    fs::path base;
+    std::ofstream log;
+    std::chrono::steady_clock::time_point last;
+    std::chrono::steady_clock::time_point started;
+    ef::FrameClock clock;
+    ef::FrameTrace transitions;
+    ef::FrameTimes frameTimes;
+    ef::MenuKey slash;
+    uint64_t lastKeySample{};
+    u32 traceMenu{};
+    bool reloadKey{}, paintedOnce{},replayedOnce{};
+    Metrics metrics;
+};
+
+extern Runtime *rt;
+extern std::atomic<VkDevice> active;
+extern std::atomic_bool track_meshes;
+} // namespace ef::vk

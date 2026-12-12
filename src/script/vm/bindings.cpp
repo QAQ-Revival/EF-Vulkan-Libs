@@ -1,0 +1,142 @@
+#include "machine.h"
+#include <algorithm>
+#include <cstring>
+
+namespace ef::script {
+// Resolve bracketed pipeline operands at execution time. Pool indices
+// retain their own allocation, wrapping and expiration rules.
+Id Machine::indexed_slot(Id id,Id index) {
+    if (!index) return id;
+    const auto &name=program.symbols[id].name;
+    unsigned limit;
+    if (name=="ps-t" || name=="vs-t" || name=="cs-t" || name=="gs-t") limit=128;
+    else if (name=="vb" || name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") limit=16;
+    else if (name=="o") limit=8;
+    else return id;
+    auto value=eval(index);
+    if (!(value>=0 && value<limit)) return none;
+    return program.intern(name+std::to_string(unsigned(value)));
+}
+
+View &Machine::view(Id id,Id index,bool assign) {
+    id=target(id);
+    const auto &name=program.symbols[id].name;
+    if (!id) return program.symbols[0].resource;
+    if (index) {
+        auto resolved=indexed_slot(id,index);
+        if (resolved!=id) return view(resolved,0,assign);
+        auto n=pool_index(id,eval(index),assign);
+        // A keyed read miss resolves to the pool's resource template. It
+        // can itself be a declared RW buffer, even before any slot is assigned.
+        auto &items=program.pools[id].resources;
+        if (!items.contains(n) && program.declarations.contains(id) && program.declarations[id].array) {
+            init_view(id);
+            items[n]=std::move(program.symbols[id].resource);
+        }
+        return items[n];
+    }
+    if (name.starts_with("resource")) {
+        if (!program.symbols[id].assigned) init_view(id);
+        return program.symbols[id].resource;
+    }
+    if (name=="this" && textureSlot>=0) return slots.ps[textureSlot];
+    if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
+    if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
+    if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
+    View *result=nullptr;
+    if (name=="ib") result=&slots.ib;
+    else if (auto i=slot(name,"vb",16);i>=0) result=&slots.vb[i];
+    else if (auto i=slot(name,"vs-cb",16);i>=0) result=&slots.vsCB[i];
+    else if (auto i=slot(name,"ps-cb",16);i>=0) result=&slots.psCB[i];
+    else if (auto i=slot(name,"vs-t",128);i>=0) result=&slots.vs[i];
+    else if (auto i=slot(name,"ps-t",128);i>=0) result=&slots.ps[i];
+    else if (name=="od") result=&targets[8];
+    else if (auto i=slot(name,"o",8);i>=0) result=&targets[i];
+    if (!result) return program.symbols[id].resource;
+    if (result->original==-1 && !result->data) {
+        if (input && input->resolve) *result=input->resolve(name);
+        if (!*result) result->original=-2;
+    }
+    return *result;
+}
+View Machine::source(const Address &a) {
+    auto v=view(a.name,a.index);
+    if (v.data && v.data->image)
+        for (const auto &copy:imageCopies) if (copy.missing && copy.target==v.data) return {};
+    if (a.offset && v) {
+        const auto pos=positive(eval(a.offset)), size=positive(eval(a.length));
+        if (!size || pos<v.offset || pos-v.offset>=v.size()) return {};
+        v.length=std::min<size_t>(size,v.size()-(pos-v.offset));
+        v.offset=pos;
+    }
+    return v;
+}
+
+void Machine::bind(const Transfer &transfer) {
+    const auto &to=transfer.to;
+    auto value=source(transfer.from);
+    if (!value && transfer.unlessNull) return;
+    if (transfer.description && value.data) {
+        auto d=std::make_shared<Data>();
+        auto &src=*value.data;
+        src.dimensions();
+        d->width=src.width;d->height=src.height;d->image=src.image;
+        d->stride=src.stride;d->sourceStride=src.sourceStride;
+        d->format=src.format;d->mips=src.mips;
+        auto decl=program.declarations.find(target(to.name));
+        if (decl!=program.declarations.end()) {
+            if (d->image) texture_desc(*d,decl->second);
+            if (!decl->second.fmt.empty()) d->format=decl->second.fmt;
+            if (decl->second.stride) d->stride=positive(eval(decl->second.stride));
+        }
+        if (!d->image) {
+            auto size=value.size();
+            if (!size || size>256ull*1024*1024) throw Fault{"copy_desc bounds"};
+            d->bytes=std::make_shared<Bytes>(size);
+            d->zeroFrom=0;
+        }
+        if (out && d->image && src.gamePixels) imageCopies.push_back({value.data,d});
+        value=View{std::move(d)};
+    }
+    if (!value && transfer.from.name && (program.symbols[to.name].name=="ib" ||
+        program.symbols[to.name].name.starts_with("vb")) && program.symbols[transfer.from.name].name.starts_with("resource") &&
+        !program.declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
+    View &dst=view(to.name,to.index,true);
+    if (&dst==&program.symbols[none].resource) return;
+    // REF aliases storage, but each declared resource may have its
+    // own interpretation of those bytes, including a sampled sRGB view.
+    if (value.data && value.data->image) {
+        auto it=program.declarations.find(target(to.name));
+        if (it!=program.declarations.end() && it->second.viewFormat)
+            value.viewFormat=it->second.viewFormat;
+    }
+    if (transfer.copy && value) {
+        value=value.copy();
+        if (!value) throw Fault{"unreadable copy"};
+        auto it=program.declarations.find(target(to.name));
+        if (it!=program.declarations.end()) {
+            if (!it->second.fmt.empty()) value.data->format=it->second.fmt;
+            if (it->second.stride) value.data->stride=positive(eval(it->second.stride));
+        }
+    }
+    if (to.offset) {
+        size_t start=positive(eval(to.offset)), count=positive(eval(to.length));
+        const auto src=value.read();
+        if (!dst.data || dst.data->mapped || start>dst.size() || count>dst.size()-start || count>src.size()) throw Fault{"copy range"};
+        auto bytes=dst.write();
+        if (bytes.size()<start+count) throw Fault{"copy destination"};
+        memmove(bytes.data()+start,src.data(),count);
+    } else {
+        if (!value) value.original=-2;
+        if (out && !to.index) {
+            auto &s=program.symbols[target(to.name)];
+            if (&s.resource==&dst && !s.savedBinding) {
+                savedBindings.push_back({&s,std::move(dst),s.assigned});
+                s.savedBinding=true;
+            }
+        }
+        dst=std::move(value);
+        if (!to.index && program.symbols[to.name].name.starts_with("resource")) program.symbols[to.name].assigned=true;
+    }
+}
+} // namespace ef::script

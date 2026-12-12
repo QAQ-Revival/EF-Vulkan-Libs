@@ -1,0 +1,129 @@
+#include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
+#include <algorithm>
+
+namespace ef::vk {
+// Present UI work on the same queue that the application uses. Each image
+// owns its semaphore, recording, and pinned textures until reacquisition.
+void VKAPI_CALL onGetDeviceQueue(VkDevice d,u32 family,u32 index,VkQueue *q) {
+    api.GetDeviceQueue(d,family,index,q);
+    if (d==active.load() && *q) {
+        std::unique_lock lock(rt->guard);
+        rt->queues[*q]=family;
+    }
+}
+void VKAPI_CALL onGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2 *info,VkQueue *q) {
+    api.GetDeviceQueue2(d,info,q);
+    if (d==active.load() && *q) {
+        std::unique_lock lock(rt->guard);
+        rt->queues[*q]=info->queueFamilyIndex;
+    }
+}
+VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *a,VkSwapchainKHR *out) {
+    auto result=api.CreateSwapchainKHR(d,ci,a,out);
+    if (result==VK_SUCCESS && d==active.load() && (ci->imageUsage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+        && ci->imageArrayLayers==1) {
+        std::unique_lock lock(rt->guard);
+        auto &surface=rt->surfaces[*out];
+        surface.format=ci->imageFormat;
+        surface.extent=ci->imageExtent;
+        rt->windowW=ci->imageExtent.width;rt->windowH=ci->imageExtent.height;
+        rt->log<<"Vulkan target "<<rt->windowW<<"x"<<rt->windowH<<" format="<<ci->imageFormat<<std::endl;
+    }
+    return result;
+}
+void close_surface(Surface &sc) {
+    auto d=rt->device;
+    for (auto &slot:sc.slots) {
+        if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);
+        if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);
+        if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
+        if (slot.command) reset_recording(slot.command,true);
+        if (slot.ready) api.DestroySemaphore(d,slot.ready,nullptr);
+        if (slot.complete) api.DestroyFence(d,slot.complete,nullptr);
+        if (slot.framebuffer) api.DestroyFramebuffer(d,slot.framebuffer,nullptr);
+        if (slot.view) api.DestroyImageView(d,slot.view,nullptr);
+    }
+    for (auto &[_,p]:sc.pipelines) if (p) api.DestroyPipeline(d,p,nullptr);
+    if (sc.layout) api.DestroyPipelineLayout(d,sc.layout,nullptr);
+    if (sc.descriptors) api.DestroyDescriptorSetLayout(d,sc.descriptors,nullptr);
+    if (sc.sampler) api.DestroySampler(d,sc.sampler,nullptr);
+    if (sc.pass) api.DestroyRenderPass(d,sc.pass,nullptr);
+}
+void VKAPI_CALL onDestroySwapchainKHR(VkDevice d,VkSwapchainKHR chain,const VkAllocationCallbacks *a) {
+    if (active.load()==d) {
+        std::unique_lock lock(rt->guard);
+        auto it=rt->surfaces.find(chain);
+        if (it!=rt->surfaces.end()) {
+            close_surface(it->second);
+            rt->surfaces.erase(it);
+        }
+    }
+    api.DestroySwapchainKHR(d,chain,a);
+}
+
+bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
+    auto d=rt->device;
+    sc.family=family;
+    u32 n=0;
+    if (api.GetSwapchainImagesKHR(d,chain,&n,nullptr)!=VK_SUCCESS || !n) return false;
+    std::vector<VkImage> images(n);
+    if (api.GetSwapchainImagesKHR(d,chain,&n,images.data())!=VK_SUCCESS) return false;
+    VkAttachmentDescription color{};
+    color.format=sc.format;color.samples=VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;color.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout=color.finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount=1;subpass.pColorAttachments=&ref;
+    VkSubpassDependency dep{};
+    dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;
+    dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rp.attachmentCount=1;rp.pAttachments=&color;rp.subpassCount=1;rp.pSubpasses=&subpass;rp.dependencyCount=1;rp.pDependencies=&dep;
+    if (api.CreateRenderPass(d,&rp,nullptr,&sc.pass)!=VK_SUCCESS) return false;
+    const VkDescriptorSetLayoutBinding bindings[]={
+        {15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
+        {132,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
+        {224,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT}
+    };
+    VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    di.bindingCount=3;di.pBindings=bindings;
+    if (api.CreateDescriptorSetLayout(d,&di,nullptr,&sc.descriptors)!=VK_SUCCESS) return false;
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount=1;pi.pSetLayouts=&sc.descriptors;
+    if (api.CreatePipelineLayout(d,&pi,nullptr,&sc.layout)!=VK_SUCCESS) return false;
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter=sampler.minFilter=VK_FILTER_LINEAR;
+    sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sampler.maxLod=VK_LOD_CLAMP_NONE;
+    sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (api.CreateSampler(d,&sampler,nullptr,&sc.sampler)!=VK_SUCCESS) return false;
+    sc.slots.resize(n);
+    for(u32 i=0;i<n;++i) {
+        auto &slot=sc.slots[i];slot.image=images[i];
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=slot.image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=sc.format;
+        vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        if(api.CreateImageView(d,&vi,nullptr,&slot.view)!=VK_SUCCESS) return false;
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fi.attachmentCount=1;fi.pAttachments=&slot.view;fi.renderPass=sc.pass;
+        fi.width=sc.extent.width;fi.height=sc.extent.height;fi.layers=1;
+        if(api.CreateFramebuffer(d,&fi,nullptr,&slot.framebuffer)!=VK_SUCCESS) return false;
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool.queueFamilyIndex=family;
+        if (api.CreateCommandPool(d,&pool,nullptr,&slot.pool)!=VK_SUCCESS) return false;
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool=slot.pool;ai.commandBufferCount=1;
+        if (api.AllocateCommandBuffers(d,&ai,&slot.command)!=VK_SUCCESS) return false;
+        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (api.CreateSemaphore(d,&si,nullptr,&slot.ready)!=VK_SUCCESS ||
+            api.CreateFence(d,&ci,nullptr,&slot.complete)!=VK_SUCCESS) return false;
+    }
+    return true;
+}
+} // namespace ef::vk

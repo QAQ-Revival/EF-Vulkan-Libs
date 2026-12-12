@@ -1,5 +1,5 @@
-#include "script.h"
-#include "activity.h"
+#include "script/scripts.h"
+#include "vulkan/frame/activity.h"
 #include <fstream>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)

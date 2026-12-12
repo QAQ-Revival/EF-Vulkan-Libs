@@ -1,12 +1,13 @@
-#include "script.h"
-#include "small_kernels.h"
-#include "frame_clock.h"
-#include "frame_trace.h"
-#include "depth_probe.h"
-#include "pose_sample.h"
-#include "mesh_cache.h"
-#include "upload_ranges.h"
-#include "index_uploads.h"
+#include "efmi/core_kernels.h"
+#include "script/scripts.h"
+#include "efmi/small_kernels.h"
+#include "vulkan/frame/frame_clock.h"
+#include "vulkan/frame/frame_trace.h"
+#include "vulkan/draw/depth_probe.h"
+#include "vulkan/draw/pose_sample.h"
+#include "vulkan/draw/mesh_cache.h"
+#include "vulkan/resources/upload_ranges.h"
+#include "vulkan/resources/index_uploads.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)

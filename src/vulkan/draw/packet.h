@@ -1,0 +1,29 @@
+#pragma once
+#include "state.h"
+#include "script/scripts.h"
+
+namespace ef::vk {
+struct BatchDraw {
+    int64_t maxVertex=-1;
+    Bound ib{};
+    VkIndexType type{};
+    std::array<Bound,16> vb{};
+    std::array<VkDeviceSize,16> stride{};
+    VkPipeline pipeline{};
+    VkDescriptorSet extra{};
+    ef::Draw draw{};
+    u32 instances{},start{};
+    struct Set { u32 slot; VkDescriptorSet original, replacement; std::vector<u32> offsets; };
+    std::vector<Set> sets;
+};
+
+ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::string_view name);
+void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::Input &input);
+bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,BatchDraw &draw);
+void prepare_fx(VkCommandBuffer cmd,const GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw);
+bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,
+    const ef::Input &in,const ef::Packet &packet,BatchDraw &draw);
+void record_packet(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const BatchDraw &draw);
+void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input &in,const ef::Output &out,
+    std::span<const BatchDraw> batch={});
+} // namespace ef::vk

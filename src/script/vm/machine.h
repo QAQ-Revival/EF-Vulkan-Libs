@@ -1,0 +1,77 @@
+#pragma once
+#include "script/program.h"
+
+namespace ef::script {
+struct Machine {
+    Program program;
+    Frame frame;
+    u32 frameNo=1,serial{},nextResource{};
+    size_t budget{};
+    const Input *input{};
+    Output *out{};
+    Slots slots;
+    std::array<View,9> targets{};
+    std::vector<OverlayItem> menu;
+    const MaterialRule *material{};
+    const List *drawing{};
+    std::vector<std::array<View,128>> snapshots;
+    Compute cs;
+    InstanceWindow instance;
+    Dispatch dispatch;
+    int textureSlot=-1;
+    float frameScale=1;
+    std::map<string,float> saved;
+    std::unordered_set<Id> changedValues;
+    bool loadedValues{};
+    // Commands can abort before their matching unbind and post commands.
+    // Save the first value of each modified symbol for this draw only.
+    struct SavedValue { Id id,alias; float value; bool dirty; };
+    struct SavedBinding { Symbol *symbol; View view; bool assigned; };
+    std::vector<SavedValue> savedValues;
+    std::vector<SavedBinding> savedBindings;
+    struct ImageCopy {
+        std::shared_ptr<Data> source,target;
+        bool missing{};
+    };
+    std::vector<ImageCopy> imageCopies;
+    std::array<float,1024> savedParams;
+    bool paramsSaved{};
+
+    void initialize(const fs::path &root);
+    bool omit_unavailable_texture();
+    void remember_value(Id id);
+    void finish_draw(bool failed);
+    Id target(Id id) const {
+        for (int n=0;n<24 && id;++n) {
+            if (!program.symbols[id].alias) return id;
+            id=program.symbols[id].alias;
+        }
+        if (id) throw Fault{"reference cycle"};
+        return id;
+    }
+    Output execute(const Input &draw);
+    void run(Id id, unsigned depth=0);
+    void bind(const Transfer &transfer);
+    void dispatch_shader(const List &list,Id arguments);
+    void present_frame(const Frame &f);
+    float eval(Id id);
+    float read(Id id);
+    float query(const Expr &e);
+    void set(Id id,float value);
+    Id indexed_slot(Id id,Id index);
+    View &view(Id id,Id index=0,bool assign=false);
+    View source(const Address &a);
+    int pool_index(Id id,float key,bool assign=false);
+    void init_view(Id id);
+    void texture_desc(Data &data,const Decl &decl);
+    void emit(const Instruction &cmd);
+    void capture(Packet &packet);
+    void draw_text(u32 count,u32 start);
+    void check_texture(int i,unsigned depth);
+    void record_fault(const string &reason) {
+        ++program.stats.errors;
+        if (program.failures.size()<512 || program.failures.contains(reason)) ++program.failures[reason];
+        if (out) { out->failed=true; if (out->reason.empty()) out->reason=reason; }
+    }
+};
+} // namespace ef::script

@@ -1,0 +1,252 @@
+#include "machine.h"
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+namespace ef::script {
+float Machine::read(Id id) {
+    auto &s=program.symbols[id];
+    const auto &n=s.name;
+    // The resource filter convention reserves negative zero for an
+    // unbound slot. Numeric equality still treats both zeros as equal.
+    if (n.empty() || n=="null") return -0.0f;
+    if (n=="false" || n=="iniparams") return 0;
+    if (n.front()=='$' || n.front()=='#') return s.val;
+    if (n=="true") return 1;
+    if (n=="frame_number") return float(frameNo);
+    if (n=="vs") return input?input->vertexFilter:-1;
+    if (n=="ps") return input?input->pixelFilter:-1;
+    if (n=="od") return input && input->depth?0.f:-0.f;
+    if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i))?0.f:-0.f;
+    if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
+    if (n=="draw_number") return float(serial);
+    if (n=="draw_type") return input?4.f:0.f;
+    if (n=="index_count") return input?float(input->count):0;
+    if (n=="first_index") return input?float(input->first):0;
+    if (n=="first_vertex") return input?float(input->base):0;
+    if (n=="instance_count") return input?float(input->instances):0;
+    if (n=="first_instance") return input?float(input->start):0;
+    if (n=="time") return frame.time;
+    if (n=="effective_dpi") return frame.dpi;
+    if (n=="rt_width" && input && input->targetWidth) return float(input->targetWidth);
+    if (n=="rt_height" && input && input->targetHeight) return float(input->targetHeight);
+    if (n=="res_width" || n=="window_width" || n=="rt_width") return float(input?input->width:frame.width);
+    if (n=="res_height" || n=="window_height" || n=="rt_height") return float(input?input->height:frame.height);
+    if (n=="cursor_x") return frame.cursorX;
+    if (n=="cursor_y") return frame.cursorY;
+    if (n=="cursor_window_x" || n=="cursor_screen_x") return frame.cursorX*frame.width;
+    if (n=="cursor_window_y" || n=="cursor_screen_y") return frame.cursorY*frame.height;
+    auto i=param_index(n);
+    if (i>=0) return cs.params[i];
+    if (n=="ib" || n=="this" || n.starts_with("resource") || n.starts_with("vb") ||
+        n.starts_with("ps-") || n.starts_with("vs-") || n.starts_with("cs-") || n.starts_with("gs-t")) {
+        auto &v=view(id);
+        if (!v) return -0.f;
+        if (v.data && v.data->filterLookup) {
+            v.filter=v.data->filterLookup();
+            v.data->filterLookup={};
+        }
+        return v.filter;
+    }
+    if (n=="nan") return NAN;
+    if (n=="inf") return INFINITY;
+    throw Fault{"unknown operand "+n.substr(0,48)};
+}
+void Machine::set(Id id,float value) {
+    auto &s=program.symbols[id];
+    int k=param_index(s.name);
+    if (k>=0) {
+        if (std::bit_cast<u32>(cs.params[k])==std::bit_cast<u32>(value)) return;
+        if (out && !paramsSaved) {savedParams=cs.params;paramsSaved=true;}
+        cs.params[k]=value;
+    }
+    else {
+        if (std::bit_cast<u32>(s.val)==std::bit_cast<u32>(value)) return;
+        remember_value(id);
+        if (s.persist && loadedValues && s.val!=value) changedValues.insert(id);
+        s.val=value;
+    }
+}
+
+float Machine::query(const Expr &e) {
+    auto &n=program.symbols[e.a].name;
+    auto &method=program.symbols[e.b].name;
+    auto &a=program.args[e.c];
+    auto arg=[&](int k){return eval(a[k]);};
+    if (e.op==Code::Func) {
+        float v=arg(0);
+        if (n=="min") return std::min(v,arg(1));
+        if (n=="max") return std::max(v,arg(1));
+        if (n=="abs") return std::fabs(v);
+        if (n=="ceil") return std::ceil(v);
+        if (n=="floor") return std::floor(v);
+        if (n=="round") return std::round(v);
+        if (n=="sqrt") return std::sqrt(v);
+        if (n=="log2") return std::log2(v);
+        if (n=="sin") return std::sin(v);
+        if (n=="cos") return std::cos(v);
+        if (n=="frac") return v-std::floor(v);
+        if (n=="countbits") return float(std::popcount(u32(integer(v))));
+        if (n=="clamp") return std::max(arg(1),std::min(v,arg(2)));
+        throw Fault{"function "+n};
+    }
+    if (n=="vs" || n=="ps") {
+        if (!input) return 0;
+        u32 index=positive(arg(0));
+        if (method=="cb_size") return index<16?float((n=="vs"?input->vsSize:input->psSize)[index]):0;
+        const auto &stage=n=="vs"?input->vertex:input->pixel;
+        if (method=="cb_type") return index<16?float(stage.cbType[index]):0;
+        if (method=="srv_stride" || method=="srv_type" || method=="srv_dimension") {
+            if (index>=128) return 0;
+            if (stage.type[index]) {
+                if (method=="srv_type") return float(stage.type[index]);
+                if (method=="srv_dimension") return float(stage.dimension[index]);
+                return float(stage.stride[index]);
+            }
+            auto &v=view(program.intern(n+"-t"+std::to_string(index)));
+            if (method=="srv_stride") return v.data?float(v.data->stride):0;
+            if (method=="srv_dimension") return v.data?(v.data->image?4.f:1.f):0.f;
+            return v ? 1.f : 0.f;
+        }
+        if (method=="srv_first_slot" || method=="srv_last_slot") {
+            for (int i=0;i<128;++i) {
+                int k=method=="srv_first_slot"?i:127-i;
+                if (view(program.intern(n+"-t"+std::to_string(k)))) return float(k);
+            }
+            return -1;
+        }
+    }
+    if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
+    auto &v=view(e.a,Id(e.value));
+    // The command-list property API distinguishes missing resources,
+    // unknown metadata and requests for the wrong kind of resource.
+    constexpr float unknown=-1,missing=-2,notBuffer=-3,notTexture=-4;
+    const bool constant=n.starts_with("vs-cb") || n.starts_with("ps-cb") || n.starts_with("cs-cb");
+    if (method=="size") {
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        const auto bytes=v.size();
+        return bytes?float(bytes):unknown;
+    }
+    if (method=="stride") {
+        if (constant) return 16;
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        return v.data->stride?float(v.data->stride):unknown;
+    }
+    if (method=="sourcestride") return v.data?float(v.data->sourceStride?v.data->sourceStride:v.data->stride):-1.f;
+    if (method=="mips" || method=="width" || method=="height") {
+        if (!v.data) return missing;
+        if (!v.data->image) return notTexture;
+        v.data->dimensions();
+        const auto size=method=="width"?v.data->width:method=="height"?v.data->height:v.data->mips;
+        return size?float(size):unknown;
+    }
+    if (method=="offset") {
+        // Offset queries include the caller's first element. Region and
+        // copy still address the start of the bound buffer.
+        if (!v.data) return missing;
+        if (v.data->image) return notBuffer;
+        if (input) {
+            if (n=="ib") return float(v.offset+uint64_t(input->first)*v.data->stride);
+            if (n=="vb" || slot(n,"vb",16)>=0) return float(int64_t(v.offset)+int64_t(input->base)*v.data->stride);
+        }
+        return constant || n=="ib" || n.starts_with("vb")?float(v.offset):unknown;
+    }
+    if (method=="format") {
+        if (!v.data) {
+            auto it=program.declarations.find(target(e.a));
+            return it!=program.declarations.end() && it->second.viewFormat?float(it->second.viewFormat):missing;
+        }
+        if (v.viewFormat) return float(v.viewFormat);
+        if (v.data->format.empty()) v.data->dimensions();
+        const auto format=v.data->format.starts_with("dxgi")?number(SV(v.data->format).substr(4),0):format_code(v.data->format);
+        return format?float(format):unknown;
+    }
+    if (method=="spatialhash") {
+        const float scale=arg(3);
+        std::array<int,3> cell{};
+        if (!(scale>0)) throw Fault{"spatial scale"};
+        std::array<size_t,3> at;
+        for (int i=0;i<3;++i) at[i]=positive(arg(i))*4ull;
+        auto region=v;
+        const auto base=at[0]/InstanceWindow::size*InstanceWindow::size;
+        if (input && v.data && v.data->mapped && base+InstanceWindow::size<=v.size() &&
+            std::all_of(at.begin(),at.end(),[&](size_t p){return p>=base && p<base+InstanceWindow::size;})) {
+            region.offset+=base;
+            region.length=InstanceWindow::size;
+            for (auto &pos:at) pos-=base;
+        }
+        auto bytes=input?instance.read(region):region.read();
+        for (int i=0;i<3;++i) {
+            const auto pos=at[i];
+            if (pos+4>bytes.size()) throw Fault{"missing instance constants"};
+            float coord;
+            memcpy(&coord,bytes.data()+pos,4);
+            cell[i]=integer(std::floor(coord/scale));
+        }
+        const auto key=((u32(cell[0])&4095)<<20)|((u32(cell[1])&255)<<12)|(u32(cell[2])&4095);
+        return std::bit_cast<float>(key);
+    }
+    throw Fault{"query "+method};
+}
+
+float Machine::eval(Id id) {
+    const auto &e=program.exprs[id];
+    switch(e.op) {
+    case Code::Num: return e.value;
+    case Code::Value: return read(e.a);
+    case Code::Identity: {
+        if (program.symbols[e.a].name.starts_with("commandlist")) return target(e.a)!=e.a || (program.lists.contains(e.a) && !program.lists.at(e.a).code.empty());
+        auto &v=view(e.a,e.b);
+        if (!v.data) return bool(v);
+        // REF shares an identity. COPY gets a new one even when its bytes
+        // are shared. Encode 30 bits as a positive, normal float for INIs.
+        // Some scripts form cache keys from log2(@Resource). Permute the
+        // low 29 bits so neighbouring IDs stay distinct after rounding.
+        if (!v.data->identity) v.data->identity=(((nextResource++%0x1fffffffu)+1)*0x9e3779b1u)&0x1fffffffu;
+        return std::bit_cast<float>(0x00800000u+v.data->identity);
+    }
+    case Code::Query: case Code::Func: return query(e);
+    case Code::Index: {
+        if (auto resolved=indexed_slot(e.a,e.b);resolved!=e.a) return read(resolved);
+        Id pool=target(e.a); int i=pool_index(pool,eval(e.b));
+        auto &p=program.pools[pool];
+        auto it=p.values.find(i);
+        return it==p.values.end()?p.initial:it->second;
+    }
+    default: break;
+    }
+    const auto x=eval(e.a);
+    if (e.op==Code::Not) return !x;
+    if (e.op==Code::Neg) return -x;
+    if (e.op==Code::Inv) return float(~integer(x));
+    if (e.op==Code::And && !x) return 0;
+    if (e.op==Code::Or && x) return 1;
+    const auto y=eval(e.b);
+    switch(e.op) {
+    case Code::And: case Code::Or: return !!y;
+    case Code::Add: return x+y;
+    case Code::Sub: return x-y;
+    case Code::Mul: return x*y;
+    case Code::Div: return x/y;
+    case Code::FloorDiv: return std::floor(x/y);
+    case Code::Rem: return std::fmod(x,y);
+    case Code::Pow: return std::pow(x,y);
+    case Code::Eq: return x==y;
+    case Code::Ne: return x!=y;
+    case Code::Identical: return std::bit_cast<u32>(x)==std::bit_cast<u32>(y);
+    case Code::Different: return std::bit_cast<u32>(x)!=std::bit_cast<u32>(y);
+    case Code::Le: return x<=y;
+    case Code::Lt: return x<y;
+    case Code::Ge: return x>=y;
+    case Code::Gt: return x>y;
+    case Code::Bor: return float(integer(x)|integer(y));
+    case Code::Band: return float(integer(x)&integer(y));
+    case Code::Bxor: return float(integer(x)^integer(y));
+    case Code::Shl: return float(u32(integer(x))<<(integer(y)&31));
+    case Code::Shr: return float(u32(integer(x))>>(integer(y)&31));
+    default: throw Fault{"bad expression"};
+    }
+}
+} // namespace ef::script

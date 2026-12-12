@@ -1,0 +1,86 @@
+#include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
+#include "frame/frame.h"
+#include <algorithm>
+#include <type_traits>
+
+namespace ef::vk {
+template<class Submit> void note_submission(VkQueue queue,u32 n,const Submit *submits,std::optional<IndexBatch> &batch) {
+    if (!active.load()) return;
+    std::unique_lock lock(rt->guard);
+    u32 draws=0;
+    uint64_t lastScript=0;
+    bool signals=false;
+    for (u32 i=0;i<n;++i) {
+        const auto &s=submits[i];
+        if constexpr (std::is_same_v<Submit,VkSubmitInfo>) signals|=s.signalSemaphoreCount!=0;
+        else signals|=s.signalSemaphoreInfoCount!=0;
+        auto note=[&](VkCommandBuffer cmd) {
+            auto it=rt->commands.find(cmd);
+            if (it==rt->commands.end()) return;
+            if (auto &indices=it->second.indices) {
+                if (!batch) batch.emplace();
+                for (auto &write:indices->writes) apply_index_write(*batch,write);
+                indices->local.clear();
+                indices->applied=0;
+            }
+            draws+=it->second.indexed;
+            lastScript=std::max(lastScript,it->second.lastScript);
+            for (const auto &check:it->second.instances) {
+                const auto bytes=check.window.read();
+                if (bytes.empty()) {++rt->metrics.unavailableWindows;continue;}
+                ++rt->metrics.checkedWindows;
+                if (ef::mapped_crc(bytes.data(),bytes.size())!=check.digest && ++rt->metrics.changedWindows<=8)
+                    rt->log<<"instance changed before submit ib="<<std::hex<<check.hash<<std::dec<<" frame="<<rt->frame<<'\n';
+            }
+            it->second.instances.clear();
+        };
+        if constexpr (std::is_same_v<Submit,VkSubmitInfo>) {
+            for (u32 j=0;j<s.commandBufferCount;++j) note(s.pCommandBuffers[j]);
+        } else {
+            for (u32 j=0;j<s.commandBufferInfoCount;++j) note(s.pCommandBufferInfos[j].commandBuffer);
+        }
+    }
+    const auto now=GetTickCount64();
+    sample_menu_key(now);
+    if (lastScript) rt->transitions.submit(signals);
+    rt->clock.submission(GetCurrentThreadId(),draws,now,lastScript!=0,signals,reinterpret_cast<uintptr_t>(queue),lastScript);
+}
+VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
+    std::optional<IndexBatch> batch;
+    note_submission(q,n,submits,batch);
+    return publish_indices(batch,api.QueueSubmit(q,n,submits,fence));
+}
+VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
+    std::optional<IndexBatch> batch;
+    note_submission(q,n,submits,batch);
+    return publish_indices(batch,next(q,n,submits,fence));
+}
+VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
+    ++rt->metrics.presents;
+    VkPresentInfoKHR display=*info;
+    VkSemaphore done{};
+    {
+        std::unique_lock lock(rt->guard);
+        if (active.load()) sample_menu_key(GetTickCount64());
+        if (active.load()) {
+            rt->transitions.present(rt->clock.recording);
+            if (rt->clock.present(GetTickCount64())) end_frame('P');
+        }
+        if (active.load() && info->swapchainCount==1) {
+            try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
+            if (done) {
+                display.waitSemaphoreCount=1;
+                display.pWaitSemaphores=&done;
+                ++rt->metrics.painted;
+                if (!rt->paintedOnce) {
+                    rt->paintedOnce=true;
+                    rt->log<<"Menu submitted"<<std::endl;
+                }
+            }
+        }
+        log_frame();
+    }
+    return api.QueuePresentKHR(queue, &display);
+}
+} // namespace ef::vk

@@ -1,0 +1,106 @@
+#include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
+
+namespace ef::vk {
+VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
+        const VkAllocationCallbacks *allocator, VkDevice *device) {
+    VkPhysicalDeviceProperties p;
+    api.GetPhysicalDeviceProperties(gpu, &p);
+    if (active.load() || p.vendorID != 0x10de || p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        return api.CreateDevice(gpu,info,allocator,device);
+    auto request=*info;
+    ef::ComputeQueue queue;
+    bool reserved=queue.reserve(gpu,request,api.GetPhysicalDeviceQueueFamilyProperties);
+    auto result=api.CreateDevice(gpu,&request,allocator,device);
+    if (result!=VK_SUCCESS && reserved) {
+        queue.family=UINT32_MAX;
+        result=api.CreateDevice(gpu,info,allocator,device);
+    }
+    if (result!=VK_SUCCESS) return result;
+    std::unique_lock lock(rt->guard);
+    if (rt->device) return result;
+    rt->device = *device;
+    rt->clock={};rt->transitions={};rt->frameTimes={};rt->frame=rt->lastFrame=1;
+    rt->metrics.samples.clear();rt->metrics.sampleStart=0;
+    rt->slash={};rt->traceMenu=0;
+    rt->maxSets=p.limits.maxBoundDescriptorSets;
+    VkDescriptorSetLayoutBinding extras[]={
+        {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}
+    };
+    VkDescriptorSetLayoutCreateInfo fx{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    fx.bindingCount=3;fx.pBindings=extras;
+    if (api.CreateDescriptorSetLayout(*device,&fx,nullptr,&rt->fxLayout)!=VK_SUCCESS) rt->fxLayout=nullptr;
+    rt->transparent.data=std::make_shared<ef::Data>();
+    rt->transparent.data->image=true;
+    rt->transparent.data->width=rt->transparent.data->height=1;
+    rt->opaque.data=std::make_shared<ef::Data>(*rt->transparent.data);
+    rt->opaque.data->opaqueBlank=true;
+    api.GetPhysicalDeviceMemoryProperties(gpu, &rt->memory);
+    u32 familyCount=0;
+    api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,nullptr);
+    rt->families.resize(familyCount);
+    api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,rt->families.data());
+    queue.timestampPeriod=p.limits.timestampPeriod;
+    try {
+        rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
+        rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
+            Timing::Measure measure{rt->metrics.gpuCost};
+            const auto result=rt->kernels.execute(path,cs);
+            auto u8=path.filename().u8string();
+            auto &cost=rt->metrics.costs[std::string(u8.begin(),u8.end())];
+            cost.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-measure.start).count();
+            ++cost.calls;
+            return result;
+        });
+        rt->scripts.load(rt->base / "Mods");
+        rt->kernels.prewarm(rt->scripts.compute_files());
+        rt->activity.configure(rt->scripts);
+        const auto &stats=rt->scripts.stats();
+        rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
+               <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family<<std::endl;
+        rt->log << p.deviceName << std::endl;
+    } catch (...) {
+        rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
+        rt->scripts=ef::Scripts{};
+    }
+    rt->started=rt->last = std::chrono::steady_clock::now();
+    track_meshes.store(true);
+    active.store(*device);
+    return result;
+}
+void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
+    if (d && d == active.load()) {
+        std::unique_lock lock(rt->guard);
+        active.store(nullptr);
+        track_meshes.store(false);
+        for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
+        rt->surfaces.clear();rt->queues.clear();rt->families.clear();
+        rt->activity.close();
+        if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini"))
+            rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
+        rt->scripts=ef::Scripts{};
+        while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        rt->kernels.stop();
+        rt->uploads.clear();
+        rt->meshes={};
+        rt->buffers.clear();
+        rt->mapped.clear();
+        rt->commands.clear();
+        rt->pools.clear();
+        for(auto &[_,p]:rt->pipelines)
+            for (auto extra:{p.wide,p.fx,p.wideFx}) if (extra) api.DestroyPipeline(d,extra,nullptr);
+        for(auto &[_,shader]:rt->desc.fragments)
+            for (auto &[_,module]:shader.variants) if (module) api.DestroyShaderModule(d,module,nullptr);
+        rt->pipelines.clear();
+        rt->layouts.clear();
+        rt->desc={};
+        rt->transparent={};rt->opaque={};
+        if (rt->fxLayout) api.DestroyDescriptorSetLayout(d,rt->fxLayout,nullptr);
+        rt->fxLayout=nullptr;
+        rt->device = nullptr;
+    }
+    api.DestroyDevice(d, a);
+}
+} // namespace ef::vk

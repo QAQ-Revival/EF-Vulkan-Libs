@@ -7,7 +7,7 @@
 #include <vector>
 #include <algorithm>
 
-bool start_runtime(HMODULE,const std::filesystem::path &);
+#include "vulkan/runtime.h"
 namespace fs=std::filesystem;
 #define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
 #define VK(x) CHECK((x)==VK_SUCCESS)
@@ -53,7 +53,7 @@ void main(V v,out float4 c:SV_Target0){
     HINSTANCE appHandle=GetModuleHandleW(nullptr);
     HWND window=CreateWindowExW(0,L"STATIC",L"EF Vulkan presentation test",WS_POPUP,0,0,128,128,nullptr,nullptr,appHandle,nullptr);
     CHECK(window);
-    CHECK(start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
+    CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.apiVersion=VK_API_VERSION_1_2;
     const char *instanceExtensions[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};

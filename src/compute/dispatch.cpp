@@ -1,0 +1,237 @@
+#include "context.h"
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <ostream>
+#include <sstream>
+
+namespace ef {
+namespace {
+struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; bool mapped{}; };
+struct OutputRange { View target; size_t offset, size; u32 padded{}; };
+
+// Preserve the number of records seen by GetDimensions and the unused
+// bytes in each record, in both directions. Typed views use their VkFormat.
+void copy_records(unsigned char *dst,u32 dstStride,const unsigned char *src,u32 srcStride,size_t count) {
+    const auto width=std::min(dstStride,srcStride);
+    for (size_t i=0;i<count;++i) {
+        memcpy(dst,src,width);
+        if (dstStride>width) memset(dst+width,0,dstStride-width);
+        dst+=dstStride;src+=srcStride;
+    }
+}
+VkFormat format(const Data &d) {
+    static const std::map<std::string,VkFormat> map={
+        {"r32_uint",VK_FORMAT_R32_UINT},{"r32_sint",VK_FORMAT_R32_SINT},{"r32_float",VK_FORMAT_R32_SFLOAT},
+        {"r16_uint",VK_FORMAT_R16_UINT},{"r16_float",VK_FORMAT_R16_SFLOAT},{"r8_uint",VK_FORMAT_R8_UINT},
+        {"r32g32_float",VK_FORMAT_R32G32_SFLOAT},{"r32g32_uint",VK_FORMAT_R32G32_UINT},
+        {"r32g32b32_float",VK_FORMAT_R32G32B32_SFLOAT},{"r32g32b32a32_float",VK_FORMAT_R32G32B32A32_SFLOAT},
+        {"r32g32b32a32_uint",VK_FORMAT_R32G32B32A32_UINT},{"r16g16b16a16_uint",VK_FORMAT_R16G16B16A16_UINT},
+        {"r16g16b16a16_unorm",VK_FORMAT_R16G16B16A16_UNORM},{"r8g8b8a8_unorm",VK_FORMAT_R8G8B8A8_UNORM},
+        {"r16g16b16a16_float",VK_FORMAT_R16G16B16A16_SFLOAT}
+    };
+    auto it=map.find(d.format);
+    return it==map.end()?VK_FORMAT_UNDEFINED:it->second;
+}
+static bool texture_type(VkDescriptorType type) {
+    return type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+           type==VK_DESCRIPTOR_TYPE_SAMPLER;
+}
+}
+
+bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
+    if (lost || !queue || path.empty()) return false;
+    for (auto n:cs.groups) if (n>65535) return false;
+    auto [it,created]=paths.try_emplace(path);
+    if (created) {
+        const auto firstUse=Clock::now();
+        std::string source;
+        if (!include_file(path,source,0)) {
+            *log<<"Could not read compute shader "<<path.filename().string()<<std::endl;
+            return false;
+        }
+        auto &compiled=program(std::move(source),false);
+        stats.firstUseNs+=elapsed(firstUse);
+        if (!compiled.pipeline) {
+            *log<<"Could not make compute pipeline "<<path.filename().string()<<" "<<compiled.error<<std::endl;
+            return false;
+        }
+        it->second=&compiled;
+    }
+    if (!it->second || !it->second->pipeline) return false;
+    auto &k=*it->second;
+    if (k.small!=SmallKernel::None && run_small(k.small,cs)) {++stats.small;return true;}
+    const auto &bindings=k.slots.bindings;
+    std::vector<VkDescriptorImageInfo> images(bindings.size());
+    for (size_t i=0;i<bindings.size();++i)
+        if (texture_type(bindings[i].type) && !image_binding(bindings[i],cs,images[i])) {
+            if (reported.emplace(path,bindings[i].binding).second)
+                *log<<"Image binding failed: "<<path.filename().string()<<" "<<bindings[i].binding<<std::endl;
+            return false;
+        }
+    std::vector<VkDescriptorBufferInfo> infos;
+    std::vector<InputRange> inputs;
+    std::vector<OutputRange> outputs;
+    ++serial;
+    size_t cursor=0;
+    for (auto &r:bindings) {
+        if (texture_type(r.type)) {infos.emplace_back();inputs.emplace_back();continue;}
+        View v;
+        if (r.binding>=192 && r.binding<208) v=cs.uav[r.binding-192];
+        else if (r.binding>=32 && r.binding<160) v=cs.inputs[r.binding-32];
+        else if (r.binding<16) v=cs.cb[r.binding];
+        else return false;
+        auto data=r.binding==15?std::span<const unsigned char>(reinterpret_cast<const unsigned char *>(cs.params.data()),sizeof(cs.params)):v.read();
+        if (r.binding>=192 && (data.empty() || v.data->mapped)) return false;
+        // A constant block can occupy a small window in a much larger
+        // resource. A separate SRV of that resource still sees its full range.
+        if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size && data.size()>r.size) {
+            stats.trimmedBytes+=data.size()-r.size;
+            data=data.first(r.size);
+        }
+        size_t length=std::max<size_t>(data.size(),r.size);
+        u32 packed=0;
+        if (r.packedStride && v.data && v.data->stride==r.packedStride && data.size()>=r.packedStride) {
+            packed=r.packedStride;
+            length=data.size()/packed*r.stride;
+            ++stats.repacked;
+        }
+        if (!length) length=std::max<size_t>(16,r.stride);
+        if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && length>65536) return false;
+        if (!packed && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.binding>=32 && r.binding<160 &&
+            length==data.size()) {
+            auto buffer=resident(v,data);
+            if (!buffer) buffer=sparse_input(v,data);
+            if (buffer) {
+                infos.push_back({buffer,0,length});
+                inputs.emplace_back();
+                continue;
+            }
+        }
+        infos.push_back({nullptr,cursor,length});
+        inputs.push_back({data,packed,v.data && v.data->mapped});
+        stats.inputBytes+=data.size();
+        if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
+        cursor+=(length+255)&~size_t(255);
+    }
+    if (cursor && !allocate(cursor)) return false;
+    clear_views();
+    views.resize(bindings.size());
+    std::vector<VkWriteDescriptorSet> writes;
+    for (size_t i=0;i<bindings.size();++i) {
+        auto &r=bindings[i];
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet=k.set;w.dstBinding=r.binding;w.descriptorCount=1;w.descriptorType=r.type;
+        if (texture_type(r.type)) {
+            w.pImageInfo=&images[i];writes.push_back(w);continue;
+        }
+        auto &info=infos[i];
+        if (info.buffer) {
+            w.pBufferInfo=&info;
+            writes.push_back(w);
+            continue;
+        }
+        info.buffer=scratch;
+        auto *dst=mapped+info.offset;
+        const auto &[bytes,packed,deviceMapped]=inputs[i];
+        if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed);
+        else {
+            if (deviceMapped && !bytes.empty()) copy_mapped(dst,bytes.data(),bytes.size());
+            else if (!bytes.empty()) memcpy(dst,bytes.data(),bytes.size());
+            if (info.range>bytes.size()) memset(dst+bytes.size(),0,info.range-bytes.size());
+        }
+        if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
+            if (r.binding<32 || (r.binding>=160 && r.binding<192)) return false;
+            const auto &v=r.binding>=192?cs.uav[r.binding-192]:cs.inputs[r.binding-32];
+            if (!v.data) return false;
+            VkBufferViewCreateInfo vi{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
+            vi.buffer=scratch;vi.offset=info.offset;vi.range=info.range;
+            vi.format=format(*v.data);
+            if (r.uintImage && vi.format==VK_FORMAT_R32_SFLOAT) vi.format=VK_FORMAT_R32_UINT;
+            if (r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_SFLOAT) vi.format=VK_FORMAT_R32G32B32A32_UINT;
+            if (!r.uintImage && vi.format==VK_FORMAT_R32_UINT) vi.format=VK_FORMAT_R32_SFLOAT;
+            if (!r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_UINT) vi.format=VK_FORMAT_R32G32B32A32_SFLOAT;
+            if (vi.format==VK_FORMAT_UNDEFINED || CreateBufferView(d,&vi,nullptr,&views[i])!=VK_SUCCESS) return false;
+            w.pTexelBufferView=&views[i];
+        } else w.pBufferInfo=&info;
+        writes.push_back(w);
+    }
+    const bool remember=k.slots.replayable && outputs.size()==1 && cursor<=(1u<<20);
+    bool reused=false;
+    if (remember) {
+        const auto output=std::find_if(bindings.begin(),bindings.end(),[](const auto &b){return b.binding>=192;});
+        ++stats.comparisons;
+        reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,output-bindings.begin());
+    }
+    if (reused) ++stats.replays;
+    else {
+        if (!submit(k,cs,writes)) return false;
+        if (remember) recent.complete(k.pipeline,mapped);
+    }
+    if (outputs.empty()) return true;
+    const auto readback=Clock::now();
+    for (auto &o:outputs) {
+        auto dst=o.target.write();
+        if (dst.size()!=o.size) return false;
+        if (o.padded) {
+            const auto stride=o.target.data->stride;
+            copy_records(dst.data(),stride,mapped+o.offset,o.padded,o.size/stride);
+        } else memcpy(dst.data(),mapped+o.offset,o.size);
+        stats.readbackBytes+=o.size;
+    }
+    stats.readbackNs+=elapsed(readback);
+    return true;
+}
+
+bool Kernels::Impl::begin() {
+    if (lost || !queue || ResetCommandPool(d,pool,0)!=VK_SUCCESS) return false;
+    VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    return BeginCommandBuffer(cmd,&info)==VK_SUCCESS;
+}
+bool Kernels::Impl::finish(uint64_t &waitNs) {
+    if (EndCommandBuffer(cmd)!=VK_SUCCESS || ResetFences(d,1,&fence)!=VK_SUCCESS) return false;
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+    const auto start=Clock::now();
+    if (QueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS) {lost=true;return false;}
+    stats.submitNs+=elapsed(start);
+    const auto waiting=Clock::now();
+    const auto result=WaitForFences(d,1,&fence,VK_TRUE,UINT64_MAX);
+    waitNs+=elapsed(waiting);
+    if (result!=VK_SUCCESS) lost=true;
+    return !lost;
+}
+
+bool Kernels::Impl::submit(Kernel &k,const Compute &cs,const std::vector<VkWriteDescriptorSet> &writes) {
+    UpdateDescriptorSets(d,u32(writes.size()),writes.data(),0,nullptr);
+    if (!begin()) return false;
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.pipeline);
+    CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,k.layout,0,1,&k.set,0,nullptr);
+    const bool sample=timestamps && (k.dispatches++%64)==0;
+    if (sample) {
+        resetQueries(cmd,timestamps,0,2);
+        stamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
+    }
+    CmdDispatch(cmd,cs.groups[0],cs.groups[1],cs.groups[2]);
+    if (sample) stamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+    CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+    const auto previousWait=stats.waitNs;
+    if (!finish(stats.waitNs)) return false;
+    if (sample) {
+        // The normal readback fence has already completed. Never wait
+        // again for profiling, or touch the game's query pools.
+        uint64_t ticks[2]{};
+        if (queryResults(d,timestamps,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
+            ++stats.samples;
+            stats.sampledWaitNs+=stats.waitNs-previousWait;
+            stats.sampledGpuNs+=double((ticks[1]-ticks[0])&timestampMask)*nsPerTick;
+        }
+    }
+    ++stats.dispatches;
+    return true;
+}
+} // namespace ef

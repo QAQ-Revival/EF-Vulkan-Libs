@@ -1,0 +1,108 @@
+#pragma once
+#include "rules.h"
+#include <array>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace ef {
+using Bytes = std::vector<unsigned char>;
+struct Texture;
+struct ImagePixels;
+
+// Views of game data live only for the current draw. A reference retained
+// by a script owns its bytes, including snapshots used by a later draw.
+struct Data {
+    std::shared_ptr<Texture> texture;
+    std::filesystem::path file;
+    // Script aliases follow this object. Draws pin one snapshot per version,
+    // sharing its backing storage until the next write through any alias.
+    std::shared_ptr<Bytes> bytes;
+    // Bytes from this point to the end are known to be zero. Arbitrary
+    // writes and file loads have no such guarantee.
+    size_t zeroFrom=SIZE_MAX;
+    std::shared_ptr<Data> recorded;
+    std::string format;
+    // Borrow mapped bytes under the recording registry lock. No pointer
+    // to game memory is retained when that lock is released.
+    std::function<std::span<const unsigned char>()> mapped;
+    // A null destination only checks whether this game view is current.
+    std::function<bool(ImagePixels *)> gamePixels;
+    std::function<float()> filterLookup;
+    u32 identity{};
+    uint64_t imageViewSerial{};
+    uint64_t bufferSerial{},bindingOffset{};
+    void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
+    u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
+    uint64_t revision{};
+    std::unordered_map<u32,std::shared_ptr<Data>> converted;
+    bool image{},opaqueBlank{},fileInspected{};
+    bool load();
+    void dimensions();
+    void before_write();
+};
+struct View {
+    std::shared_ptr<Data> data;
+    size_t offset{}, length{};
+    int16_t original = -1;
+    uint16_t viewFormat{};
+    float filter{};
+    explicit operator bool() const { return data || original >= 0; }
+    size_t size() const;
+    u32 index_width() const {
+        if (!data) return 0;
+        if (data->format=="r16_uint") return 2;
+        if (data->format=="r32_uint") return 4;
+        return data->stride==2 || data->stride==4?data->stride:0;
+    }
+    std::span<const unsigned char> read() const;
+    std::span<unsigned char> write() const;
+    View copy() const;
+    View record() const;
+    View repack(u32 stride) const;
+    bool operator==(const View &) const = default;
+};
+// The EFMI instance record is queried for position, bone indices and
+// finally copied to a replacement CB during the same indexed draw.
+struct InstanceWindow {
+    static constexpr size_t size=256;
+    std::shared_ptr<Data> source;
+    size_t offset{};
+    std::array<unsigned char,size> bytes;
+    std::span<const unsigned char> read(const View &region);
+};
+struct Slots {
+    View ib;
+    std::array<View, 16> vb{}, vsCB{}, psCB{};
+    std::array<View, 128> vs{}, ps{};
+    bool wideBlend{};
+};
+// Scripts address a dense register file. An emitted draw only needs the
+// resources actually referenced by that draw.
+struct DrawSlots {
+    enum Stage { VertexConstants, PixelConstants, VertexViews, PixelViews };
+    static int16_t source_slot(Stage stage,u32 slot) {
+        constexpr int16_t bases[]{32,48,64,192};
+        return int16_t(bases[stage]+slot);
+    }
+    static bool changed(const View &v,Stage stage,u32 slot) {
+        return v.data && (v.original!=source_slot(stage,slot) || v.offset);
+    }
+    struct Binding { Stage stage; u32 slot; View view; };
+    View ib;
+    std::array<View,16> vb{};
+    std::vector<Binding> bindings;
+    bool wideBlend{};
+    DrawSlots(const Slots &slots);
+    void bind(Stage stage,u32 slot,const View &value);
+    const View &get(Stage stage,u32 slot) const;
+};
+struct Compute {
+    std::array<View, 16> cb{}, uav{};
+    std::array<View, 128> inputs{};
+    std::array<float, 256*4> params{};
+    std::array<u32,3> groups{};
+};
+}

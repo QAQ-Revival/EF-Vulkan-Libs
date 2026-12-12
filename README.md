@@ -2,6 +2,30 @@
 
 Independent NVIDIA Vulkan runtime for Endfield EFMI on Windows x64. Choose **Vulkan** in the EFMI component card. The existing **Vulkan over DX12** and **DX11** packages remain separate. Changing a runtime requires restarting the game.
 
+## Source map
+
+| Area | Start here | Responsibility |
+| --- | --- | --- |
+| DLL | [bootstrap](src/bootstrap/entry.cpp) | Importer entry, Qt login forwarding, exports and version resources |
+| CPU data | [efmi](src/efmi/resources.h) | Resource views, index matching, image decoding and reference kernels |
+| Scripts | [compiler](src/script/compiler/loader.cpp) → [program](src/script/program.h) → [VM](src/script/vm/interpreter.cpp) | INI selection and compilation, command execution, variables and saved state |
+| Shaders | [shader](src/shader/shader.h) | HLSL compilation, SPIR-V reflection and fragment rules |
+| Compute | [compute](src/compute/kernels.h) | Private queue, kernel compilation, input reuse, image uploads and dispatch |
+| Device | [vulkan](src/vulkan/loader.cpp) | Procedure routing, device and command buffer lifetime, queue submission |
+| Game resources | [resources](src/vulkan/resources) | Buffer mappings, index transfers, image tracking and descriptor sets |
+| Rendering | [draw](src/vulkan/draw/indexed_draw.cpp) | Pass selection, material bindings, replacement packets and game state restoration |
+| Frame and UI | [frame](src/vulkan/frame/frame.cpp) | Frame boundaries, input, swapchain surfaces, menu rendering and diagnostics |
+
+To follow one replacement, start in [indexed_draw.cpp](src/vulkan/draw/indexed_draw.cpp).
+It builds an input for [the script VM](src/script/vm/draw.cpp), which captures a packet for each emitted draw.
+[packet.cpp](src/vulkan/draw/packet.cpp) prepares and records those draws.
+[recording.cpp](src/vulkan/recording.cpp) keeps uploads alive until the command buffer can release them.
+
+The compiler discards its parsing state after loading. The VM communicates with the renderer through
+[scripts.h](src/script/scripts.h) and an injected compute callback. Both script layers and the CPU
+kernels build in `efrules` without Vulkan. Keep new implementations in their owning module and
+list their source files in [CMakeLists.txt](CMakeLists.txt) so they compile independently.
+
 ## Runtime
 
 The launcher loads `d3d11.dll` from the importer directory. The Windows graphics entry points used by the Qt login UI forward to the system library. Mod draws, buffer and texture replacements, compute pipelines and menus use the game's NVIDIA Vulkan device. The runtime does not require DXGI presentation.

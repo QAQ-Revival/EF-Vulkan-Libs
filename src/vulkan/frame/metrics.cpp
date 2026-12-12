@@ -1,0 +1,116 @@
+#include "vulkan/runtime_state.h"
+#include "frame.h"
+#include <iomanip>
+#include <algorithm>
+#include <utility>
+
+namespace ef::vk {
+void log_frame() {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    if (now - rt->last < seconds(10)) return;
+    auto frames=rt->frame-rt->lastFrame;
+    rt->lastFrame=rt->frame;
+    const auto secondsElapsed=duration<double>(now-rt->last).count();
+    const auto presented=rt->metrics.presents.exchange(0);
+    const auto [median,p95,p99]=rt->frameTimes.report();
+    rt->log<<"game fps="<<frames/secondsElapsed<<" presents/s="<<presented/secondsElapsed
+           <<" game frame ms p50="<<median<<" p95="<<p95<<" p99="<<p99<<std::endl;
+    rt->log<<"game frames="<<frames<<" clock="<<(rt->clock.markerSeen?"reflex":rt->clock.submitSeen?"submit":"present")
+           <<" seconds="<<secondsElapsed
+           <<" ms/frame hash="<<rt->metrics.hashCost.per(frames)<<" script="<<rt->metrics.scriptCost.per(frames)
+           <<" binding="<<rt->metrics.bindCost.per(frames)<<" shader(included)="<<rt->metrics.gpuCost.per(frames)
+           <<" UI="<<rt->metrics.uiCost.per(frames)<<" hashKB="<<std::exchange(rt->metrics.hashBytes,0ull)/1024/std::max(1u,frames)
+           <<" uploadKB="<<std::exchange(rt->metrics.streamBytes,0ull)/1024/std::max(1u,frames)
+           <<" constantKB="<<std::exchange(rt->metrics.constantBytes,0ull)/1024/std::max(1u,frames)
+           <<" storageKB="<<std::exchange(rt->metrics.storageBytes,0ull)/1024/std::max(1u,frames)
+           <<" reusedZeroKB="<<std::exchange(rt->metrics.reusedZeros,0ull)/1024/std::max(1u,frames)
+           <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
+           <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)<<std::endl;
+    rt->last = now;
+    rt->log << "scripts=" << rt->metrics.scripted.exchange(0) << " fallback="<<rt->metrics.fallback.exchange(0)
+        <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
+    rt->log << "unavailableTextures="<<rt->scripts.stats().missingTextures<<" presents=" << presented << " indexed=" << rt->metrics.draws.exchange(0)
+        << " hashed=" << rt->metrics.tested.exchange(0) << " skipped=" << rt->metrics.skipped.exchange(0)
+        << " replaced=" << rt->metrics.replaced.exchange(0) << " unavailable=" << rt->metrics.unavailable.exchange(0)
+        << " unmapped=" << rt->metrics.unmapped.exchange(0) << std::endl;
+    rt->log<<rt->scripts.diagnostics(5);
+    const auto compute=rt->kernels.take_stats();
+    const auto perFrame=1.0/std::max(1u,frames);
+    if (compute.compiled || compute.shared || compute.precompiled || compute.decoded || rt->metrics.graphicsSetup.ns) {
+        rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled
+               <<" shared="<<compute.shared<<" computePipelines="<<compute.pipelineNs/1e6
+               <<" firstUse="<<compute.firstUseNs/1e6<<" precompiled="<<compute.precompiled
+               <<" background="<<compute.backgroundNs/1e6
+               <<" graphicsSetup="<<rt->metrics.graphicsSetup.per(1)<<" patch(included)="<<rt->metrics.patchCost.per(1)
+               <<" textureDecode="<<compute.decodeNs/1e6<<" images="<<compute.decoded<<std::endl;
+    }
+    rt->log<<"draw lock waits="<<std::exchange(rt->metrics.lockStalls,0ull)<<" ms/frame="<<rt->metrics.lockWait.per(frames)
+           <<" longestMs="<<std::exchange(rt->metrics.longestLockNs,0ull)/1e6<<std::endl;
+    if (compute.samples) rt->log<<"compute samples="<<compute.samples
+        <<" GPU us/sample="<<compute.sampledGpuNs/compute.samples/1000
+        <<" CPU fence us/sample="<<double(compute.sampledWaitNs)/compute.samples/1000<<std::endl;
+    auto &mesh=rt->meshes;
+    rt->log<<"mesh hits="<<std::exchange(mesh.hits,0ull)<<" residentKB="<<mesh.bytes/1024
+           <<" residentUploadKB/frame="<<std::exchange(mesh.uploaded,0ull)*perFrame/1024
+           <<" streamedKB/frame="<<std::exchange(mesh.streamed,0ull)*perFrame/1024
+           <<" indexHits="<<std::exchange(mesh.indexHits,0ull)<<" scans="<<std::exchange(mesh.indexChecks,0ull)<<std::endl;
+    const auto coreNs=rt->scripts.stats().coreNs;
+    const auto previous=std::exchange(rt->metrics.lastCoreNs,coreNs);
+    rt->log<<"compute CPU ms/frame submit="<<compute.submitNs*perFrame/1e6
+           <<" fence="<<compute.waitNs*perFrame/1e6<<" imageFence="<<compute.imageWaitNs*perFrame/1e6
+           <<" core="<<(coreNs-std::min(coreNs,previous))*perFrame/1e6
+           <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
+           <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
+           <<" repacked="<<compute.repacked<<" reusedDispatches="<<compute.replays<<"/"<<compute.comparisons
+           <<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
+           <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024
+           <<" sparseUploads="<<compute.sparseUploads<<" sparseHits="<<compute.sparseHits
+           <<" sparseSavedKB/frame="<<compute.sparseBytesSaved*perFrame/1024
+           <<" inputKB/frame="<<compute.inputBytes*perFrame/1024<<" trimmedKB/frame="<<compute.trimmedBytes*perFrame/1024<<std::endl;
+    std::vector<std::pair<uint64_t,std::string>> costs;
+    for (auto &[name,c]:rt->metrics.costs) costs.emplace_back(c.ns,name);
+    std::sort(costs.rbegin(),costs.rend());
+    rt->log<<"snapshot hits="<<std::exchange(rt->metrics.cacheHits,0ull)<<" vertexAliases="<<std::exchange(rt->metrics.aliasBindings,0ull)
+           <<" sharedConstants="<<std::exchange(rt->metrics.sharedConstants,0ull)<<" patched="<<rt->metrics.patched
+           <<" patch failures="<<rt->metrics.patchFailed<<"; shader CPU ms/frame and interval calls:";
+    for (size_t i=0;i<std::min<size_t>(costs.size(),6);++i) {
+        auto &[ns,name]=costs[i];
+        rt->log<<" "<<name<<" "<<double(ns)/1e6/std::max(1u,frames)<<"ms/"<<rt->metrics.costs[name].calls;
+    }
+    rt->metrics.costs.clear();
+    rt->log<<std::endl;
+    std::vector<std::pair<u32,std::string>> reasons;
+    for(auto &[why,n]:rt->metrics.reasons) reasons.emplace_back(n,why);
+    std::sort(reasons.rbegin(),reasons.rend());
+    for(size_t i=0;i<std::min<size_t>(reasons.size(),10);++i)
+        rt->log<<"fallback "<<reasons[i].first<<" x "<<reasons[i].second<<std::endl;
+    rt->metrics.reasons.clear();
+    if (rt->metrics.setsBuilt || rt->metrics.effectsBuilt)
+        rt->log<<"graphics sets built="<<std::exchange(rt->metrics.setsBuilt,0ull)
+            <<" reused="<<std::exchange(rt->metrics.setsReused,0ull)<<" FX built="<<std::exchange(rt->metrics.effectsBuilt,0ull)
+            <<" reused="<<std::exchange(rt->metrics.effectsReused,0ull)<<'\n';
+    if (rt->desc.spanningWrites || rt->desc.spanningCopies || rt->desc.spanningTemplates)
+        rt->log<<"cross-binding updates writes="<<std::exchange(rt->desc.spanningWrites,0u)
+            <<" copies="<<std::exchange(rt->desc.spanningCopies,0u)
+            <<" templates="<<std::exchange(rt->desc.spanningTemplates,0u)<<'\n';
+    if (rt->metrics.textureHashBytes || rt->metrics.gameImagesRead)
+        rt->log<<"texture uploads KB="<<std::exchange(rt->metrics.textureHashBytes,0ull)/1024
+               <<" hash ms="<<rt->metrics.textureHashCost.per(1)<<" restored views="<<std::exchange(rt->metrics.gameImagesRead,0ull)<<'\n';
+    if (rt->desc.retainedUploads || rt->desc.retainedHits || rt->desc.staleUploads)
+        rt->log<<"texture sources retainedKB="<<rt->desc.retainedBytes/1024
+               <<" saved="<<std::exchange(rt->desc.retainedUploads,0ull)
+               <<" hits="<<std::exchange(rt->desc.retainedHits,0ull)
+               <<" stale="<<std::exchange(rt->desc.staleUploads,0ull)<<'\n';
+    if (rt->metrics.checkedWindows || rt->metrics.unavailableWindows)
+        rt->log<<"instance windows checked="<<std::exchange(rt->metrics.checkedWindows,0u)
+            <<" changed="<<std::exchange(rt->metrics.changedWindows,0u)<<" unavailable="<<std::exchange(rt->metrics.unavailableWindows,0u)<<'\n';
+    auto &clock=rt->clock;
+    rt->log<<"frame submissions scripts="<<std::exchange(clock.batches,0u)
+           <<" signalled="<<std::exchange(clock.signalled,0u)
+           <<" beforeNextDraw="<<std::exchange(clock.handoffs,0u)
+           <<" presentsDuringRecording="<<std::exchange(clock.duringRecording,0u)
+           <<" earlierBatches="<<std::exchange(clock.late,0u)<<'\n';
+    if (!rt->metrics.sampleStart) rt->metrics.sampleStart=rt->frame+1;
+}
+} // namespace ef::vk

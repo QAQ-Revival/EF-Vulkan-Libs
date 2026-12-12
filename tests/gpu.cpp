@@ -4,8 +4,8 @@
 #include <iostream>
 #include <iomanip>
 #include <stdexcept>
-#include "rules.h"
-bool start_runtime(HMODULE loader, const std::filesystem::path &base);
+#include "efmi/rules.h"
+#include "vulkan/runtime.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -212,7 +212,7 @@ OpKill\n
 ${end} = OpLabel\n
 @zz_entry
 )";
-    CHECK(start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
+    CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.apiVersion=VK_API_VERSION_1_2;

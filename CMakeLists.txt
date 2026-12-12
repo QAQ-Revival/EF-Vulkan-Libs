@@ -7,25 +7,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-add_library(efrules STATIC src/rules.cpp src/core.cpp src/script.cpp src/small_kernels.cpp src/image_file.cpp)
-target_link_libraries(efrules PRIVATE windowscodecs ole32)
-target_include_directories(efrules PUBLIC src)
-enable_testing()
-add_executable(rule_tests tests/rules.cpp)
-target_link_libraries(rule_tests PRIVATE efrules)
-add_test(NAME rules COMMAND rule_tests)
-add_executable(core_tests tests/core.cpp)
-target_link_libraries(core_tests PRIVATE efrules)
-add_test(NAME core COMMAND core_tests)
-add_executable(script_tests tests/script.cpp)
-target_link_libraries(script_tests PRIVATE efrules)
-add_test(NAME script COMMAND script_tests)
-add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp)
-target_link_libraries(ef_audit PRIVATE efrules)
 
 set(REVISION 0 CACHE STRING "Number of commits on main")
 set(REV_COMMIT local CACHE STRING "Build revision")
-configure_file(src/version.rc.in version.rc @ONLY)
+configure_file(src/bootstrap/version.rc.in version.rc @ONLY)
 add_subdirectory(vendor/minhook EXCLUDE_FROM_ALL)
 set(PCRE2_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "" FORCE)
@@ -49,16 +34,137 @@ foreach(lib IN ITEMS SPIRV-Tools-static SPIRV-Tools-opt glslang)
 endforeach()
 add_library(reflect STATIC vendor/spirv-reflect/spirv_reflect.c)
 target_include_directories(reflect PUBLIC vendor/spirv-reflect)
-add_library(efruntime STATIC src/runtime.cpp src/shader.cpp src/compute.cpp src/images.cpp src/patch.cpp)
+
+# The script interpreter and reference kernels also run without Vulkan.
+add_library(efrules STATIC
+  src/efmi/core_kernels.cpp src/efmi/core_kernels.h
+  src/efmi/image_file.cpp src/efmi/image_file.h
+  src/efmi/resources.h
+  src/efmi/rules.cpp src/efmi/rules.h
+  src/efmi/shader_rule.h
+  src/efmi/small_kernels.cpp src/efmi/small_kernels.h
+  src/efmi/views.cpp
+
+  src/script/program.h
+  src/script/scripts.cpp src/script/scripts.h
+  src/script/syntax.h
+
+  src/script/compiler/compile_commands.cpp
+  src/script/compiler/compiler.h
+  src/script/compiler/loader.cpp
+  src/script/compiler/parser.cpp
+  src/script/compiler/sections.cpp
+  src/script/compiler/shader_rules.cpp
+
+  src/script/vm/bindings.cpp
+  src/script/vm/draw.cpp
+  src/script/vm/evaluate.cpp
+  src/script/vm/interpreter.cpp
+  src/script/vm/machine.h
+  src/script/vm/overlay.cpp
+  src/script/vm/persistence.cpp
+  src/script/vm/pools.cpp
+  src/script/vm/resources.cpp
+)
+target_link_libraries(efrules PRIVATE windowscodecs ole32)
+target_include_directories(efrules PUBLIC src)
+
+add_library(efruntime STATIC
+  src/shader/hlsl.cpp
+  src/shader/patch.cpp src/shader/patch.h
+  src/shader/reflection.cpp
+  src/shader/shader.h
+
+  src/compute/context.h
+  src/compute/dispatch.cpp
+  src/compute/dispatch_cache.h
+  src/compute/image_upload.cpp
+  src/compute/input_buffers.cpp
+  src/compute/kernels.cpp src/compute/kernels.h
+  src/compute/programs.cpp
+
+  src/vulkan/api.h
+  src/vulkan/command_buffers.cpp
+  src/vulkan/device.cpp
+  src/vulkan/hooks.h
+  src/vulkan/loader.cpp
+  src/vulkan/recording.cpp src/vulkan/recording.h
+  src/vulkan/runtime.h
+  src/vulkan/runtime_state.h
+  src/vulkan/slot.h
+  src/vulkan/submission.cpp
+
+  src/vulkan/resources/buffers.cpp src/vulkan/resources/buffers.h
+  src/vulkan/resources/descriptors.cpp src/vulkan/resources/descriptors.h
+  src/vulkan/resources/images.cpp src/vulkan/resources/images.h
+  src/vulkan/resources/index_tracking.cpp src/vulkan/resources/index_tracking.h
+  src/vulkan/resources/index_uploads.h
+  src/vulkan/resources/textures.cpp src/vulkan/resources/textures.h
+  src/vulkan/resources/upload_ranges.h
+
+  src/vulkan/draw/bindings.cpp
+  src/vulkan/draw/depth_probe.h
+  src/vulkan/draw/indexed_draw.cpp
+  src/vulkan/draw/materials.cpp
+  src/vulkan/draw/mesh_cache.h
+  src/vulkan/draw/packet.cpp src/vulkan/draw/packet.h
+  src/vulkan/draw/pipelines.cpp
+  src/vulkan/draw/pose_sample.h
+  src/vulkan/draw/render_targets.cpp
+  src/vulkan/draw/sampling.cpp
+  src/vulkan/draw/state.h
+
+  src/vulkan/frame/activity.h
+  src/vulkan/frame/frame.cpp src/vulkan/frame/frame.h
+  src/vulkan/frame/frame_clock.h
+  src/vulkan/frame/frame_trace.h
+  src/vulkan/frame/menu_renderer.cpp
+  src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
+  src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
+  src/vulkan/frame/text_shader.h
+)
 string(SUBSTRING "${REV_COMMIT}" 0 12 REV_SHORT)
-set_source_files_properties(src/runtime.cpp PROPERTIES COMPILE_DEFINITIONS "EF_BUILD=\"0.1.0.${REVISION} ${REV_SHORT}\"")
-target_compile_definitions(efruntime PRIVATE ENABLE_HLSL)
-target_include_directories(efruntime PRIVATE vendor/glslang)
+set_source_files_properties(src/vulkan/loader.cpp PROPERTIES COMPILE_DEFINITIONS "EF_BUILD=\"0.1.0.${REVISION} ${REV_SHORT}\"")
+target_compile_definitions(efruntime PRIVATE ENABLE_HLSL VK_NO_PROTOTYPES)
+target_include_directories(efruntime PRIVATE vendor/glslang vendor/SPIRV-Headers/include)
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
-target_link_libraries(efruntime PUBLIC efrules minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static)
-add_library(efvulkan SHARED src/entry.cpp src/host_graphics.cpp src/exports.def "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
+target_link_libraries(efruntime
+  PUBLIC efrules
+  PRIVATE minhook reflect glslang glslang-default-resource-limits SPIRV SPIRV-Tools-opt pcre2-8-static
+)
+
+if(MSVC)
+  target_compile_options(efrules PRIVATE /MP4)
+  target_compile_options(efruntime PRIVATE /MP4)
+endif()
+
+add_library(efvulkan SHARED
+  src/bootstrap/entry.cpp
+  src/bootstrap/host_graphics.cpp
+  src/bootstrap/exports.def
+  "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
+)
 set_target_properties(efvulkan PROPERTIES OUTPUT_NAME d3d11)
 target_link_libraries(efvulkan PRIVATE efruntime user32)
+
+foreach(lib IN ITEMS efrules efruntime efvulkan)
+  get_target_property(files ${lib} SOURCES)
+  list(FILTER files INCLUDE REGEX "^src/")
+  source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${files})
+endforeach()
+
+enable_testing()
+add_executable(rule_tests tests/rules.cpp)
+target_link_libraries(rule_tests PRIVATE efrules)
+add_test(NAME rules COMMAND rule_tests)
+add_executable(core_tests tests/core.cpp)
+target_link_libraries(core_tests PRIVATE efrules)
+add_test(NAME core COMMAND core_tests)
+add_executable(script_tests tests/script.cpp)
+target_link_libraries(script_tests PRIVATE efrules)
+add_test(NAME script COMMAND script_tests)
+add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp)
+target_link_libraries(ef_audit PRIVATE efrules)
 add_executable(host_graphics_tests tests/host_graphics.cpp)
 add_dependencies(host_graphics_tests efvulkan)
 add_test(NAME login_graphics COMMAND host_graphics_tests $<TARGET_FILE:efvulkan>)

@@ -1,0 +1,162 @@
+#include "compiler.h"
+
+namespace ef::script {
+static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter"};
+static string qualify(SV space, SV name) {
+    if (name.empty()) return {};
+    SV kind;
+    if (name.front()=='$') kind="$";
+    else for (auto k:kinds) if (name.starts_with(k)) {kind=k;break;}
+    if (kind.empty() || name.substr(kind.size()).starts_with('\\')) return string(name);
+    return string(kind)+"\\"+string(space)+"\\"+string(name.substr(kind.size()));
+}
+struct Operator { SV token; int priority; Code code; };
+constexpr Operator ops[]={
+    {"||",1,Code::Or},{"&&",2,Code::And},{"===",6,Code::Identical},{"!==",6,Code::Different},
+    {"==",6,Code::Eq},{"!=",6,Code::Ne},{"<=",7,Code::Le},{">=",7,Code::Ge},
+    {"<<",8,Code::Shl},{">>",8,Code::Shr},{"**",11,Code::Pow},
+    {"|",3,Code::Bor},{"^",4,Code::Bxor},{"&",5,Code::Band},
+    {"<",7,Code::Lt},{">",7,Code::Gt},{"+",9,Code::Add},{"-",9,Code::Sub},
+    {"*",10,Code::Mul},{"//",10,Code::FloorDiv},{"/",10,Code::Div},{"%",10,Code::Rem}
+};
+
+struct Compiler::Parser {
+    Compiler &compiler;
+    SV s;
+    unsigned depth{};
+    void ws() { while(!s.empty() && (s[0]==' ' || s[0]=='\t')) s.remove_prefix(1); }
+    bool eat(SV text) {
+        ws();
+        if (!s.starts_with(text)) return false;
+        s.remove_prefix(text.size());
+        return true;
+    }
+    string name() {
+        ws();
+        size_t len=0;
+        while (len<s.size()) {
+            char c=s[len];
+            if (c=='-' && len==2 && !s.substr(2).starts_with("->") &&
+                (s.starts_with("vs-") || s.starts_with("ps-") || s.starts_with("cs-") || s.starts_with("gs-"))) { ++len; continue; }
+            if (SV(" \t!+-*/%<>|&^=,()[]~").find(c)!=SV::npos) break;
+            ++len;
+        }
+        if (!len) throw Fault{"expected identifier"};
+        string token(s.substr(0,len)); s.remove_prefix(len);
+        return token;
+    }
+    Id primary() {
+        if (eat("(")) {
+            auto v=parse(); if (!eat(")")) throw Fault{"parentheses"}; return v;
+        }
+        if (eat("-")) return compiler.program.expr({Code::Neg,parse(12)});
+        if (eat("+")) return parse(12);
+        if (eat("!")) return compiler.program.expr({Code::Not,parse(12)});
+        if (eat("~")) return compiler.program.expr({Code::Inv,parse(12)});
+        if (!s.empty() && ((s.front()>='0' && s.front()<='9') || s.front()=='.')) {
+            float value{};
+            if (s.starts_with("0x") || s.starts_with("0b")) {
+                int radix=s[1]=='x'?16:2; s.remove_prefix(2);
+                u32 bits;
+                auto r=std::from_chars(s.data(),s.data()+s.size(),bits,radix);
+                if (r.ec!=std::errc{}) throw Fault{"number"};
+                value=float(bits); s.remove_prefix(r.ptr-s.data());
+            } else {
+                auto r=std::from_chars(s.data(),s.data()+s.size(),value);
+                if (r.ec!=std::errc{}) throw Fault{"float"};
+                s.remove_prefix(r.ptr-s.data());
+                if (s.starts_with('f')) s.remove_prefix(1);
+            }
+            return compiler.program.expr({Code::Num,0,0,0,value});
+        }
+        bool exists=eat("@");
+        string n=name();
+        Id index=0;
+        if (eat("[")) {
+            index=parse();
+            if (!eat("]")) throw Fault{"index"};
+            if (n.starts_with("$pool")) n.erase(0,1);
+            else if (n.starts_with("$\\") && n.find_last_of('\\')!=string::npos) {
+                n.erase(0,1);
+                auto last=n.find_last_of('\\');
+                if (n.substr(last+1).starts_with("pool")) n.erase(last+1,4);
+                n="pool"+n;
+            }
+        }
+        const Id id=compiler.resolve(n);
+        if (exists) return compiler.program.expr({Code::Identity,id,index});
+        const bool property=eat("->");
+        const auto method=property?compiler.program.intern(name()):id;
+        if (property || s.starts_with('(')) {
+            std::array<Id,5> a{};
+            if (eat("(") && !eat(")")) {
+                size_t i=0;
+                do {
+                    if (i==a.size()) throw Fault{"too many arguments"};
+                    a[i++]=parse();
+                } while (eat(","));
+                if (!eat(")")) throw Fault{"arguments"};
+            }
+            compiler.program.args.push_back(a);
+            return compiler.program.expr({property?Code::Query:Code::Func,id,method,Id(compiler.program.args.size()-1),float(index)});
+        }
+        return compiler.program.expr({index?Code::Index:Code::Value,id,index});
+    }
+    Id parse(int priority=1) {
+        if (++depth>64) throw Fault{"expression depth"};
+        auto left=primary();
+        while(true) {
+            ws();
+            const Operator *op=nullptr;
+            for (auto &candidate:ops) if (s.starts_with(candidate.token)) {op=&candidate;break;}
+            if (!op || op->priority<priority) break;
+            s.remove_prefix(op->token.size());
+            auto right=parse(op->priority+(op->code==Code::Pow?0:1));
+            left=compiler.program.expr({op->code,left,right});
+        }
+        --depth;
+        return left;
+    }
+};
+
+Id Compiler::resolve(const string &n) {
+    if (n.empty() || n=="null") return none;
+    if (auto it=locals.find(n);it!=locals.end()) return it->second;
+    return program.intern(qualify(space,n));
+}
+Id Compiler::expression(SV text) {
+    if (text.empty()) return none;
+    Parser p{*this,text};
+    auto id=p.parse(); p.ws();
+    if (!p.s.empty()) throw Fault{"expression suffix"};
+    return id;
+}
+Address Compiler::address(string text) {
+    Address a;
+    if (auto pos=text.find("->region(");pos!=string::npos && text.back()==')') {
+        auto v=split(SV(text).substr(pos+9,text.size()-pos-10));
+        if (v.size()!=2) throw Fault{"region"};
+        a.offset=expression(v[0]); a.length=expression(v[1]); text.resize(pos);
+    }
+    if (auto pos=text.find('[');pos!=string::npos && text.back()==']') {
+        a.index=expression(SV(text).substr(pos+1,text.size()-pos-2));
+        text.resize(pos);
+        if (text.starts_with("$pool")) text.erase(0,1);
+        else if (text.starts_with("$\\")) {
+            auto k=text.find_last_of('\\');
+            if (text.substr(k+1).starts_with("pool")) text.erase(k+1,4);
+            text="pool"+text.substr(1);
+        }
+    }
+    a.name=resolve(text);
+    return a;
+}
+Id Compiler::arguments(SV text) {
+    auto parts=split(text);
+    if (parts.size()>5) throw Fault{"argument count"};
+    std::array<Id,5> a{};
+    for (size_t i=0;i<parts.size();++i) a[i]=expression(parts[i]);
+    program.args.push_back(a);
+    return Id(program.args.size()-1);
+}
+} // namespace ef::script

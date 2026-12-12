@@ -1,0 +1,150 @@
+#include "compiler.h"
+#include <algorithm>
+#include <cstdlib>
+
+namespace ef::script {
+static bool command_section(SV name) {
+    return name.starts_with("commandlist") || name.starts_with("customshader") ||
+        name=="present" || name=="constants" || name.starts_with("textureoverride");
+}
+
+static bool has_post(const Section &s) {
+    return std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");});
+}
+
+void Compiler::load_resource(const Section &s,const fs::path &dir) {
+    auto &d=program.declarations[resolve(s.name)];
+    for (auto &line:s.lines) {
+        auto [k,raw]=pair_of(line);
+        auto v=lower(raw);
+        try {
+            if (k=="filename") d.path=asset(root,dir,raw);
+            else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;d.viewFormat=format_code(v);}
+            else if (k=="type") {
+                d.image=v.find("texture")!=string::npos;
+                d.structured=v.find("structured")!=string::npos;
+            }
+            else if (k=="data") d.initial=raw;
+            else if (k=="array") d.array=expression(v);
+            else if (k=="stride") d.stride=expression(v);
+            else if (k=="width") d.width=expression(v);
+            else if (k=="height") d.height=expression(v);
+            else if (k=="mips") d.mips=expression(v);
+            else if (k=="width_multiply") d.widthMultiplier=expression(v);
+            else if (k=="height_multiply") d.heightMultiplier=expression(v);
+        } catch (const Fault &) { ++program.stats.invalid; }
+    }
+}
+
+void Compiler::load_pool(const Section &s) {
+    const auto id=resolve(s.name);
+    auto &p=program.pools[id];
+    for (auto &line:s.lines) {
+        auto [k,v]=pair_of(lower(line));
+        if (k=="pool_index_type") p.mode=v=="spatial"?Pool::Spatial:v=="fifo"?Pool::Fifo:Pool::Ring;
+        else if (k=="pool_size") p.sizeExpr=expression(v);
+        else if (k=="pool_spatial_radius") p.radiusExpr=expression(v);
+        else if (k=="pool_expiration_timeout_frames") p.expireExpr=expression(v);
+        else if (k=="pool_expiration_refresh_on_read") p.refreshExpr=expression(v);
+        else if (k=="pool_expiration_reset_elements") p.resetExpr=expression(v);
+        else if (k=="pool_allocate_slot_on_missing") p.allocateExpr=expression(v);
+        else if (k=="pool_variable_default_value") p.initialExpr=expression(v);
+        else if (k=="format") {take(v,"dxgi_format_");program.declarations[id].fmt=v;}
+        else if (k=="array") program.declarations[id].array=expression(v);
+    }
+}
+
+void Compiler::load_key(const Section &s,Id key,const fs::path &dir) {
+    Key binding;
+    Section cmd{"key"},up{"key"};
+    for (auto &raw:s.lines) {
+        auto [k,v]=pair_of(lower(raw));
+        try {
+            if (k=="key" || k=="back") binding.chords.push_back(v);
+            else if (k=="condition") binding.condition=expression(v);
+            else if (k=="type") { binding.hold=v=="hold"; binding.toggle=v=="toggle"; }
+            else if (k.starts_with('$')) {
+                auto &values=binding.options.emplace_back(resolve(k),std::vector<Id>{}).second;
+                for (auto &token:split(v)) values.push_back(expression(token));
+            } else if (k=="run") cmd.lines.push_back(raw);
+            else if (k=="post run") up.lines.push_back(raw.substr(5));
+        } catch(const Fault &) { binding.chords.clear(); break; }
+    }
+    if (binding.chords.empty()) return;
+    binding.down=key; binding.up=program.intern("#keyup"+std::to_string(program.stats.sections));
+    compile(binding.down,cmd,dir); compile(binding.up,up,dir);
+    program.keys.push_back(std::move(binding)); ++program.stats.keys;
+}
+
+void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
+    u32 hash=0;
+    Trigger t{key};
+    for (auto &l:s.lines) {
+        auto [k,v]=pair_of(lower(l));
+        if (k=="hash") {
+            if (v.size()!=8 || std::from_chars(v.data(),v.data()+v.size(),hash,16).ptr!=v.data()+v.size()) hash=0;
+        } else if (k=="match_index_count") t.count=u32(std::max(0,number(v,0)));
+        else if (k=="match_first_index") t.first=number(v);
+        else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
+        else if (k=="match_priority") t.priority=number(v,0);
+        else if (k=="match_format") {
+            take(v,"dxgi_format_");
+            t.format=format_code(v);
+        }
+        else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
+        else if (k=="handling" && v=="skip") t.indexRule=true;
+        else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++program.stats.callbacks;
+    }
+    if (!hash && (!t.format || !t.filter)) return;
+    ++program.stats.overrides;
+    if (t.count) { ++program.stats.selectors; t.indexRule=true; }
+    if (t.indexRule) {
+        auto &options=t.count?program.ranges[t.count]:program.anyCount;
+        const DrawRange range{t.first,t.base};
+        if (std::find(options.begin(),options.end(),range)==options.end()) options.push_back(range);
+    }
+    compile(key,s,dir);
+    if (has_post(s)) {
+        t.post=program.intern("#drawpost"+std::to_string(program.stats.sections));
+        compile(t.post,s,dir,true);
+    }
+    program.triggers[hash].push_back(t);
+}
+
+void Compiler::load_file(const File &f) {
+    ++program.stats.files;
+    space=f.ns;
+    load_shader_rules(f);
+    for (const auto &s:f.sections) {
+        ++program.stats.sections;
+        locals.clear();
+        if (s.name.starts_with("resource")) { load_resource(s,f.dir); continue; }
+        if (s.name.starts_with("pool")) { load_pool(s); continue; }
+        const auto key=program.intern("#section"+std::to_string(program.stats.sections));
+        if (s.name.starts_with("key")) { load_key(s,key,f.dir); continue; }
+        if (!command_section(s.name)) continue;
+        if (s.name=="present" || s.name=="constants") {
+            compile(key,s,f.dir);
+            (s.name=="constants"?program.constants:program.present).push_back(key);
+            if (has_post(s)) {
+                auto id=program.intern("#post"+std::to_string(program.stats.sections));
+                compile(id,s,f.dir,true);
+                (s.name=="constants"?program.afterConstants:program.post).push_back(id);
+            }
+        } else if (s.name.starts_with("textureoverride")) {
+            load_override(s,key,f.dir);
+        } else {
+            const auto id=resolve(s.name);
+            compile(id,s,f.dir);
+            if (s.name.starts_with("customshader")) {
+                ++program.stats.shaders;
+                // Both phases run inside this invocation. Appending the
+                // post phase keeps the shader, local values and nested calls
+                // in scope until all explicit restores have completed.
+                if (has_post(s))
+                    compile(id,s,f.dir,true);
+            }
+        }
+    }
+}
+} // namespace ef::script
