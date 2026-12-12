@@ -160,6 +160,13 @@ std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits sta
     static const std::regex params(R"(Texture1D\s*<\s*float4\s*>\s*IniParams\s*:\s*register\s*\(\s*t120\s*\)\s*;)",std::regex::icase);
     std::string src=std::regex_replace(std::string(source),params,
         "cbuffer EFParameters : register(b15) { float4 IniParams[256]; };");
+    // D3D accepts an explicit zero semantic index for position. glslang
+    // otherwise assigns it an ordinary varying location, leaving the
+    // vertex stage without a Position output. Match both sides of the link.
+    if (stage!=VK_SHADER_STAGE_COMPUTE_BIT) {
+        static const std::regex position(R"(:\s*SV_Position0\b)",std::regex::icase);
+        src=std::regex_replace(src,position,": SV_Position");
+    }
     const char *text=src.c_str();
     glslang::TShader shader(lang);
     shader.setStrings(&text,1);

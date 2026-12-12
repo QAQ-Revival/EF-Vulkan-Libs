@@ -29,7 +29,7 @@ filename=icon.dds
 )";
     std::ofstream(root/"Mods/ui.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
-struct V { float4 pos:SV_Position; float2 uv:TEXCOORD0; };
+struct V { float4 pos:SV_Position0; float2 uv:TEXCOORD1; };
 #ifdef VERTEX_SHADER
 void main(out V o,uint i:SV_VertexID) {
     o.uv=float2(i & 1, i >> 1);
@@ -98,12 +98,18 @@ void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;
     VK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&n,nullptr));
     std::vector<VkSurfaceFormatKHR> formats(n);
     VK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&n,formats.data()));
-    auto format=formats.front();
+    auto rgba=std::find_if(formats.begin(),formats.end(),[](const auto &f){
+        return f.format==VK_FORMAT_R8G8B8A8_UNORM || f.format==VK_FORMAT_B8G8R8A8_UNORM;
+    });
+    CHECK(rgba!=formats.end());
+    auto format=*rgba;
     VkSwapchainCreateInfoKHR si{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     si.surface=surface;si.minImageCount=caps.minImageCount;si.imageFormat=format.format;si.imageColorSpace=format.colorSpace;
-    si.imageExtent=caps.currentExtent;si.imageArrayLayers=1;si.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    si.imageExtent=caps.currentExtent;si.imageArrayLayers=1;
+    si.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    CHECK((caps.supportedUsageFlags&si.imageUsage)==si.imageUsage);
     si.preTransform=caps.currentTransform;si.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    si.presentMode=VK_PRESENT_MODE_FIFO_KHR;si.clipped=VK_TRUE;
+    si.presentMode=VK_PRESENT_MODE_FIFO_KHR;si.clipped=VK_FALSE;
     VkSwapchainKHR swap;
     VK(CreateSwapchainKHR(device,&si,nullptr,&swap));
     VK(vkGetSwapchainImagesKHR(device,swap,&n,nullptr));
@@ -120,6 +126,28 @@ void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;
     VkSemaphoreCreateInfo createSem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkSemaphore acquire{},ready{};
     VK(vkCreateSemaphore(device,&createSem,nullptr,&acquire)); VK(vkCreateSemaphore(device,&createSem,nullptr,&ready));
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size=4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer pixel;
+    VK(vkCreateBuffer(device,&bi,nullptr,&pixel));
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(device,pixel,&requirements);
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
+    VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ma.allocationSize=requirements.size;
+    const auto flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (;ma.memoryTypeIndex<memory.memoryTypeCount;++ma.memoryTypeIndex)
+        if ((requirements.memoryTypeBits&(1u<<ma.memoryTypeIndex)) &&
+            (memory.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags) break;
+    CHECK(ma.memoryTypeIndex<memory.memoryTypeCount);
+    VkDeviceMemory allocation;
+    VK(vkAllocateMemory(device,&ma,nullptr,&allocation));
+    VK(vkBindBufferMemory(device,pixel,allocation,0));
+    void *mapped{};
+    VK(vkMapMemory(device,allocation,0,4,0,&mapped));
+    std::vector<bool> shown(n);
+    u32 checked=0;
     for(u32 i=0;i<n+3;++i) {
         u32 index=0;
         VK(vkAcquireNextImageKHR(device,swap,5000000000ull,acquire,nullptr,&index));
@@ -128,9 +156,28 @@ void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;
         VK(vkBeginCommandBuffer(cmd,&begin));
         VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-        b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         b.image=images[index];b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+        // Reacquire the image before reading the result of the previous
+        // present. The runtime draws after the application's last submit.
+        if (shown[index]) {
+            b.oldLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+            VkBufferImageCopy region{};
+            region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+            region.imageOffset={int(si.imageExtent.width/2),int(si.imageExtent.height/2),0};
+            region.imageExtent={1,1,1};
+            vkCmdCopyImageToBuffer(cmd,images[index],b.newLayout,pixel,1,&region);
+            b.oldLayout=b.newLayout;b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+        }
+        b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        VkClearColorValue black{};
+        vkCmdClearColorImage(cmd,images[index],b.newLayout,&black,1,&b.subresourceRange);
+        b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=0;
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
         VK(vkEndCommandBuffer(cmd));
         VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -142,7 +189,18 @@ void main(V v,out float4 c:SV_Target0){c=tex.Load(int3(v.uv,0))*IniParams[87].x;
         pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ready;
         VK(QueuePresentKHR(q,&pi));
         VK(vkQueueWaitIdle(q));
+        if (shown[index]) {
+            auto c=static_cast<const unsigned char *>(mapped);
+            std::cout<<"Menu center pixel: "<<int(c[0])<<" "<<int(c[1])<<" "<<int(c[2])<<" "<<int(c[3])<<"\n";
+            CHECK(c[1]>=120 && c[1]<=128 && c[0]<24 && c[2]<24);
+            ++checked;
+        }
+        shown[index]=true;
     }
+    CHECK(checked);
+    vkUnmapMemory(device,allocation);
+    vkDestroyBuffer(device,pixel,nullptr);
+    vkFreeMemory(device,allocation,nullptr);
     std::ifstream log(root/"ef-vulkan.log");
     std::string lines{std::istreambuf_iterator<char>(log),{}};
     std::cout<<lines;
