@@ -45,6 +45,7 @@ struct SkeletonLayout {
 struct SkeletonImport {
     Id layout{},component{},lod{},slot{},instance{},scale{};
     Address config,matrices,identityConfig;
+    bool identityOnly{};
 };
 struct Shape {
     Id destination{},base{};

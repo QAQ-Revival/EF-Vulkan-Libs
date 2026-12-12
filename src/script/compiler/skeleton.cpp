@@ -78,7 +78,10 @@ Instruction Compiler::import_skeleton(SV value) {
     s.instance=expression(fields[4]);
     s.config=address(fields[5]);
     if (!s.config.name) throw Fault{"missing skeleton config"};
-    if (fields[6]!="constant") {
+    if (fields[6]=="identify") {
+        if (s.slot || fields.size()!=7) throw Fault{"identity lookup requires auto and an instance source"};
+        s.identityOnly=program.stats.features.identityOnly=true;
+    } else if (fields[6]!="constant") {
         s.matrices=address(fields[6]);
         if (!s.matrices.name) throw Fault{"missing rolling matrices"};
     }

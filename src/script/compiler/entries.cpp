@@ -41,6 +41,7 @@ struct Manifest {
                     else if (feature=="skeleton" && !features.skeleton) features.skeleton=true;
                     else if (feature=="spatial-identity" && !features.identity) features.identity=true;
                     else if (feature=="identity-config" && !features.identityConfig) features.identityConfig=true;
+                    else if (feature=="identity-only" && !features.identityOnly) features.identityOnly=true;
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;
                     else if (feature=="menu" && !features.menu) features.menu=true;

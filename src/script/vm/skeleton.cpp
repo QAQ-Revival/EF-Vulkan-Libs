@@ -20,9 +20,23 @@ void Machine::import_skeleton(Id command) {
     event.drawIndex=index(op.instance);
     event.scale=eval(op.scale);
     event.config=source(op.config);
-    event.source=op.matrices.name?rig::Source::Rolling:rig::Source::Constant;
+    event.source=(op.matrices.name || op.identityOnly)?rig::Source::Rolling:rig::Source::Constant;
     if (op.matrices.name) event.matrices=source(op.matrices);
 
+    if (!op.slot) {
+        event.slot=identify(op,event);
+        if (!event.slot) {
+            ++program.stats.identityOriginal;
+            throw KeepOriginal{};
+        }
+    }
+    poseSlot=event.slot;
+    if (op.identityOnly) {
+        // A rigid part can use its actor's outfit without a matrix stream.
+        // It must not see the pose of a previous actor in this same draw.
+        palette={};poseConfig={};poseSource={};pose={};
+        return;
+    }
     auto it=rigs.find(op.layout);
     if (it==rigs.end()) {
         auto decl=program.skeletons.find(op.layout);
@@ -42,14 +56,6 @@ void Machine::import_skeleton(Id command) {
         if (!rig.reset(std::move(layout))) throw Fault{"invalid skeleton layout"};
         it=rigs.emplace(op.layout,std::move(rig)).first;
     }
-    if (!op.slot) {
-        event.slot=identify(op,event,it->second);
-        if (!event.slot) {
-            ++program.stats.identityOriginal;
-            throw KeepOriginal{};
-        }
-    }
-    poseSlot=*event.slot;
     pose=it->second.update(event);
     if (pose.status==rig::Status::Fallback) {
         ++program.stats.skeletonFallbacks;

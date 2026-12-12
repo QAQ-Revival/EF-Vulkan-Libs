@@ -2,7 +2,7 @@
 #include <algorithm>
 
 namespace ef::script {
-std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event,rig::Skeleton &skeleton) {
+std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event) {
     const auto id=op.layout;
     const auto &layout=program.skeletons.at(id);
     const auto count=input->instances;
@@ -54,7 +54,7 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
         const auto &item=results[i];
         auto &generation=state.generations[*item.slot];
         if (generation && generation!=item.generation) {
-            skeleton.clear_slot(*item.slot);
+            if (auto rig=rigs.find(id);rig!=rigs.end()) rig->second.clear_slot(*item.slot);
             ++program.stats.identityRecycled;
         }
         generation=item.generation;

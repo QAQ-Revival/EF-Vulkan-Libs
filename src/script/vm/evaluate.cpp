@@ -13,11 +13,11 @@ float Machine::read(Id id) {
     if (n=="false" || n=="iniparams") return 0;
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n.starts_with("skeleton.")) {
+        if (n=="skeleton.slot" && input && poseSlot) return float(*poseSlot);
         if (!input || !palette) throw Fault{"missing native pose"};
         if (n=="skeleton.current") return float(pose.currentRow);
         if (n=="skeleton.history") return float(pose.historyRow);
         if (n=="skeleton.lod") return float(pose.lod);
-        if (n=="skeleton.slot") return float(poseSlot);
         throw Fault{"expected native pose value"};
     }
     if (n.starts_with(materialPrefix)) {

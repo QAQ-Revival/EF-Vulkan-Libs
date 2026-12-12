@@ -50,6 +50,17 @@ vs-cb4=ref skeleton.config
 
 This reads the three position coordinates at byte 48 of each 256-byte record relative to the selected view. The matrix buffer retains its own header. A missing or truncated identity view keeps the original draw. Omitting the ninth field keeps the existing single-source behaviour.
 
+### Identifying an actor without a pose
+
+Rigid components can declare `identity-only` in addition to `skeleton` and `spatial-identity`. Use `identify` in place of the matrix source. The lookup shares the layout's instance pool with the parts that supply poses.
+
+```ini
+skeleton=NativeSkeletonBody,0,0,auto,0,vs-cb2,identify
+$outfit_slot=skeleton.slot
+```
+
+Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
+
 ## Position shape keys
 
 Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.
