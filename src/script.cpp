@@ -120,12 +120,22 @@ struct Pool {
     std::vector<Entry> objects;
     size_t next{};
 };
+struct DrawRange {
+    int first,base;
+    bool operator==(const DrawRange &) const=default;
+    bool matches(u32 index,int vertex) const {
+        return (first<0 || u32(first)==index) && (base==INT_MIN || base==vertex);
+    }
+};
 struct Trigger {
     Id command{}, post{};
     u32 count{};
     bool indexRule{};
     u32 format{};
     int first=-1, base=INT_MIN, priority{};
+    bool accepts(u32 indices,u32 start,int vertex) const {
+        return indexRule && (!count || count==indices) && DrawRange{first,base}.matches(start,vertex);
+    }
     std::optional<float> filter;
 };
 struct MaterialRule {
@@ -200,8 +210,8 @@ struct Scripts::Impl {
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;
-    std::unordered_set<u32> counts;
-    bool anyCount{};
+    std::unordered_map<u32,std::vector<DrawRange>> ranges;
+    std::vector<DrawRange> anyCount;
     std::vector<Key> keys;
     std::map<string,size_t> failures;
     std::unordered_map<string,Id> locals;
@@ -753,8 +763,12 @@ void Scripts::Impl::load_file(const File &f) {
             }
             if (!hash && (!t.format || !t.filter)) continue;
             ++stats.overrides;
-            if (t.count) { counts.insert(t.count); ++stats.selectors; t.indexRule=true; }
-            else if (t.indexRule) anyCount=true;
+            if (t.count) { ++stats.selectors; t.indexRule=true; }
+            if (t.indexRule) {
+                auto &options=t.count?ranges[t.count]:anyCount;
+                const DrawRange range{t.first,t.base};
+                if (std::find(options.begin(),options.end(),range)==options.end()) options.push_back(range);
+            }
             compile(key,s,f.dir);
             if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
                 t.post=intern("#drawpost"+std::to_string(stats.sections));
@@ -1675,7 +1689,15 @@ bool Scripts::persist(const fs::path &path) {
     impl->changedValues.clear();
     return true;
 }
-bool Scripts::wants_count(u32 count) const { return impl->anyCount || impl->counts.contains(count); }
+bool Scripts::wants_draw(u32 count,u32 first,int base) const {
+    // An index count alone can match hundreds of unrelated scene draws.
+    // Test the remaining known arguments before reading any device memory.
+    for (auto &range:impl->anyCount) if (range.matches(first,base)) return true;
+    auto it=impl->ranges.find(count);
+    if (it==impl->ranges.end()) return false;
+    for (auto &range:it->second) if (range.matches(first,base)) return true;
+    return false;
+}
 float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
     int priority=INT_MIN;
     float index=0;
@@ -1697,11 +1719,10 @@ float Scripts::material_filter(bool shadow) const {
     for (auto &rule:impl->materials) if (rule.shadow==shadow) return rule.filter;
     return -1;
 }
-bool Scripts::interested(u32 hash,u32 count,u32 first) const {
+bool Scripts::interested(u32 hash,u32 count,u32 first,int base) const {
     auto it=impl->triggers.find(hash);
     if (it==impl->triggers.end()) return false;
-    for (auto &t:it->second)
-        if (t.indexRule && (!t.count || t.count==count) && (t.first<0 || u32(t.first)==first)) return true;
+    for (auto &t:it->second) if (t.accepts(count,first,base)) return true;
     return false;
 }
 Output Scripts::execute(const Input &draw) {
@@ -1730,8 +1751,7 @@ Output Scripts::execute(const Input &draw) {
             break;
         }
         for (const auto &t:it->second) {
-            if (!t.indexRule || (t.count && t.count!=draw.count) || (t.first>=0 && u32(t.first)!=draw.first) ||
-                (t.base!=INT_MIN && t.base!=draw.base)) continue;
+            if (!t.accepts(draw.count,draw.first,draw.base)) continue;
             result.matched=true;
             ++m.stats.matches;
             m.run(t.command);
@@ -1757,8 +1777,7 @@ Output Scripts::execute(const Input &draw) {
                 result.skip=true;
             }
         }
-        for (const auto &t:it->second) if (t.post && t.indexRule && (!t.count || t.count==draw.count) &&
-            (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
+        for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) m.run(t.post);
         if (m.material) m.run(m.material->after);
     } catch (const Fault &e) {
         m.record_fault(e.what);

@@ -841,7 +841,7 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;
     ++found->second.indexed;
-    if (!rt->scripts.wants_count(count)) return false;
+    if (!rt->scripts.wants_draw(count,first,base)) return false;
     auto &s = found->second;
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
     auto ib = rt->buffers.find(s.ib.buffer);
@@ -851,7 +851,7 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base,
     if (data.size()!=bytes) { ++rt->unmapped;return false; }
     ++rt->tested;
     const auto hash=region_crc(ib->second,offset,data);
-    if (rt->scripts.interested(hash,count,first)) {
+    if (rt->scripts.interested(hash,count,first,base)) {
         if (rt->clock.before_script(GetTickCount64())) end_frame();
         s.scripted=true;
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }

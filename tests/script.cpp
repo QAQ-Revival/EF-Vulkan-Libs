@@ -83,6 +83,21 @@ match_index_count=3
 if asdf ? 1
 handling=skip
 endif
+[TextureOverrideOnlyRegion]
+hash=0fab0fab
+match_index_count=55
+match_first_index=10
+match_first_vertex=-2
+handling=skip
+[TextureOverrideSecondRegion]
+hash=1fab0fab
+match_index_count=55
+match_first_index=22
+handling=skip
+[TextureOverrideVariableSize]
+hash=2fab0fab
+match_first_index=99
+handling=skip
 [ResourceSource]
 type=RWTexture2D
 width=128
@@ -126,6 +141,10 @@ post vs-cb2=null
     ef::Input in{0x12345678,3};
     in.vsSize[1]=4096;
     CHECK(vm.interested(in.hash,3,0));
+    CHECK(vm.wants_draw(3,17,-1) && vm.wants_draw(55,10,-2) && vm.wants_draw(55,22,55));
+    CHECK(!vm.wants_draw(55,11,-2) && !vm.wants_draw(55,10,0));
+    CHECK(vm.wants_draw(56,99,4) && !vm.wants_draw(56,22,4));
+    CHECK(vm.interested(0x0fab0fab,55,10,-2) && !vm.interested(0x0fab0fab,55,10,0));
     auto a=vm.execute(in);
     CHECK(a.matched && !a.skip && !a.failed && a.draws.empty());
     vm.present();

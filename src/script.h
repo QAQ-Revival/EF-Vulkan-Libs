@@ -164,10 +164,10 @@ public:
     const std::vector<OverlayItem> &overlay() const;
     const std::vector<ShaderRule> &shader_rules() const;
     bool persist(const std::filesystem::path &path);
-    bool interested(u32 hash, u32 count, u32 first) const;
+    bool interested(u32 hash, u32 count, u32 first,int base=0) const;
     float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
     float material_filter(bool shadow) const;
-    bool wants_count(u32 count) const;
+    bool wants_draw(u32 count,u32 first,int base) const;
     Output execute(const Input &draw);
     const Statistics &stats() const;
     std::string diagnostics(size_t limit = 6) const;
