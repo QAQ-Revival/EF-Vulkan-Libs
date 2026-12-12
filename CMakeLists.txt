@@ -105,6 +105,8 @@ add_library(efruntime STATIC
   src/compute/programs.cpp
 
   src/vulkan/api.h
+  src/vulkan/analysis/hunting.h src/vulkan/analysis/hunting.cpp
+  src/vulkan/analysis/resources.cpp
   src/vulkan/command_buffers.cpp
   src/vulkan/device.cpp
   src/vulkan/hooks.h
@@ -202,6 +204,10 @@ add_executable(indirect_tests tests/indirect.cpp)
 target_compile_definitions(indirect_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(indirect_tests PRIVATE efruntime user32)
 add_test(NAME indirect COMMAND indirect_tests)
+add_executable(hunting_tests tests/hunting.cpp)
+target_compile_definitions(hunting_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(hunting_tests PRIVATE efruntime user32)
+add_test(NAME hunting COMMAND hunting_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

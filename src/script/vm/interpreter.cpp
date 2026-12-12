@@ -19,9 +19,10 @@ void Machine::dispatch_shader(const List &list,Id arguments) {
     for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
     const auto &path=list.shader;
     ++program.stats.dispatches;
+    std::string_view coreReason;
     if (list.core) {
         const auto start=std::chrono::steady_clock::now();
-        const bool done=core_dispatch(path,cs,input?&instance:nullptr);
+        const bool done=core_dispatch(path,cs,input?&instance:nullptr,&coreReason);
         program.stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
         if (done) return;
     }
@@ -40,8 +41,15 @@ void Machine::dispatch_shader(const List &list,Id arguments) {
         if (ok) return;
         throw Fault{"text layout"};
     }
-    if (!(dispatch && dispatch(path,cs)) && !omit_unavailable_texture())
-        throw Fault{"compute "+utf(path.filename())};
+    if (!(dispatch && dispatch(path,cs)) && !omit_unavailable_texture()) {
+        auto message="compute "+utf(path.filename());
+        if (!coreReason.empty()) {
+            message+=" [CPU ";
+            message+=coreReason;
+            message+=']';
+        }
+        throw Fault{std::move(message)};
+    }
 }
 
 void Machine::run(Id id,unsigned depth) {

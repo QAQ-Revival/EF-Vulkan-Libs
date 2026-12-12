@@ -108,6 +108,7 @@ void onCmdBindVertexBuffers2(PFN_vkCmdBindVertexBuffers2 next,VkCommandBuffer cm
 void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 count,const VkCommandBuffer *children);
 
 // draw/indexed_draw.cpp
+void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start);
 void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start);
 void onCmdDrawIndexedIndirect(PFN_vkCmdDrawIndexedIndirect next,VkCommandBuffer cmd,VkBuffer args,
                               VkDeviceSize offset,u32 count,u32 stride);

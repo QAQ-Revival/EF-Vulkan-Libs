@@ -55,6 +55,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ROUTE(CmdCopyImageToBuffer,"",false)
     ROUTE(CmdCopyQueryPoolResults,"",false)
     ROUTE(CmdDrawIndexedIndirect,"",false)
+    ROUTE(CmdDraw,"",false)
     PROMOTED(CmdDrawIndexedIndirectCount,KHR)
     PROMOTED(CmdCopyImage2,KHR)
     PROMOTED(CmdBlitImage2,KHR)

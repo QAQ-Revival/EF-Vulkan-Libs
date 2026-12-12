@@ -10,6 +10,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
     if (result==VK_SUCCESS && d==active.load()) {
         try {
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
+            reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
             std::unique_lock lock(rt->guard);
             const bool legacy=(reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty();
             const auto &features=rt->scripts.stats().features;

@@ -155,20 +155,25 @@ static bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, in
     if (found == rt->commands.end()) return false;
     ++found->second.indexed;
     if (rt->uiProbe.sampling()) rt->uiProbe.observe(cmd,found->second,count,instances,first,base,start);
-    if (!rt->scripts.wants_draw(count,first,base)) return false;
+    const bool wanted=rt->scripts.wants_draw(count,first,base);
+    if (!wanted && !rt->hunting.candidate(count,first,start)) return false;
     auto &s = found->second;
+    auto inspect=[&](std::optional<u32> hash={}) {
+        return rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash});
+    };
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
     auto ib = rt->buffers.find(s.ib.buffer);
-    if (!width || ib == rt->buffers.end()) return false;
+    if (!width || ib == rt->buffers.end()) return inspect();
     const auto offset=s.ib.offset+uint64_t(first)*width, bytes=uint64_t(count)*width;
-    if (s.indexSize && (uint64_t(first)+count)*width>s.indexSize) return false;
+    if (s.indexSize && (uint64_t(first)+count)*width>s.indexSize) return inspect();
     const auto local=local_indices(s);
     const auto data=local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes);
-    if (data.size()!=bytes) { ++rt->metrics.unmapped;return false; }
-    ++rt->metrics.tested;
+    if (data.size()!=bytes) {if (wanted) ++rt->metrics.unmapped;return inspect();}
+    if (wanted) ++rt->metrics.tested;
     // Unsubmitted contents must never populate the shared per-frame memo.
-    const auto hash=local?ef::crc32c(data.data(),data.size()):region_crc(ib->second,offset,data);
-    if (rt->scripts.interested(hash,count,first,base)) {
+    const auto hash=(local || !wanted)?ef::crc32c(data.data(),data.size()):region_crc(ib->second,offset,data);
+    if (inspect(hash)) return true;
+    if (wanted && rt->scripts.interested(hash,count,first,base)) {
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
         try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }

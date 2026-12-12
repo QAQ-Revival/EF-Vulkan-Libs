@@ -1,5 +1,6 @@
 #pragma once
 #include "api.h"
+#include "analysis/hunting.h"
 #include "compute/kernels.h"
 #include "draw/mesh_cache.h"
 #include "draw/state.h"
@@ -30,6 +31,7 @@ struct Runtime {
     ef::Scripts scripts;
     ef::Activity activity;
     UiProbe uiProbe;
+    Hunting hunting;
     ef::Kernels kernels;
     std::map<fs::path, std::shared_ptr<Upload>> uploads;
     ef::MeshCache<Upload> meshes;

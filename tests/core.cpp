@@ -1,5 +1,5 @@
 #include "efmi/core_kernels.h"
-#include "script/scripts.h"
+#include "script/vm/machine.h"
 #include "efmi/small_kernels.h"
 #include "vulkan/frame/frame_clock.h"
 #include "vulkan/frame/frame_trace.h"
@@ -276,24 +276,88 @@ int main() {
             return out.recorded==before.data && out.bytes==before.data->bytes &&
                    out.revision==before.data->revision && out.zeroFrom==0;
         };
-        CHECK(ef::core_dispatch(shader,pass) && unchanged()); // Both offsets are static.
-        word<unsigned>(pass.cb[0],20)=1536;
+        std::string_view reason="stale";
+        auto rejected=[&](std::string_view expected) {
+            return !ef::core_dispatch(shader,pass,nullptr,&reason) && reason==expected && unchanged();
+        };
+        CHECK(ef::core_dispatch(shader,pass,nullptr,&reason) && reason.empty() && unchanged());
+        pass.cb[0].length=84;
+        CHECK(rejected("config-range"));
+        pass.cb[0].length=0;
         word<unsigned>(pass.cb[0],21)=1599;
-        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // Missing history in the source.
+        CHECK(rejected("history-source-range")); // Static current pose.
+        word<unsigned>(pass.cb[0],20)=1599;
+        CHECK(rejected("current-source-range"));
+        word<unsigned>(pass.cb[0],20)=1536;
+        CHECK(rejected("history-source-range"));
         word<unsigned>(pass.cb[0],21)=1548;
+        pass.uav[0].length=1544*16;
+        CHECK(rejected("current-target-range"));
         pass.uav[0].length=1556*16;
-        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // History would overrun the output.
+        CHECK(rejected("history-target-range"));
         pass.uav[0].length=0;
+        auto missing=pass;
+        missing.uav[0]={};
+        CHECK(!ef::core_dispatch(shader,missing,nullptr,&reason) && reason=="missing-target");
+        pass.inputs[0]=allocate(0);
+        CHECK(rejected("unreadable-source"));
+        pass.inputs[0]={};
+        CHECK(rejected("missing-source"));
+        pass.inputs[0]=cs.inputs[0];
         pass.params[2]=1;
+        pass.inputs[1]={};
+        CHECK(rejected("missing-remap"));
         pass.inputs[1]=allocate(3);
         pass.inputs[1].data->format="r8_uint";
         *pass.inputs[1].data->bytes={1,0,255};
-        CHECK(!ef::core_dispatch(shader,pass) && unchanged()); // Only the last remap is out of range.
+        pass.inputs[1].length=2;
+        CHECK(rejected("remap-range"));
+        pass.inputs[1].length=0;
+        CHECK(rejected("current-remap-range"));
+        pass.inputs[1].data->bytes->back()=17;
+        CHECK(rejected("history-remap-range"));
         pass.inputs[1].data->bytes->back()=2;
-        CHECK(ef::core_dispatch(shader,pass));
+        CHECK(ef::core_dispatch(shader,pass,nullptr,&reason) && reason.empty());
         CHECK(word<float>(pass.uav[0],1536*4)==5 && word<float>(pass.uav[0],1539*4)==17);
         CHECK(word<float>(pass.uav[0],1548*4)==7 && word<float>(pass.uav[0],1551*4)==23);
         CHECK(pass.uav[0].data->zeroFrom==1557*16 && before.read()[1536*16]==0);
+
+        // A reversed 32-bit remap spans more runs than the inline capacity.
+        pass.params={0,65,1,1,5,0,195};
+        word<unsigned>(pass.cb[0],21)=0;
+        pass.inputs[0]=allocate((1539+65*3)*16);
+        pass.inputs[1]=allocate(65*4);
+        pass.inputs[1].data->format="r32_uint";
+        for (unsigned i=0;i<65;++i) {
+            word<unsigned>(pass.inputs[1],i)=64-i;
+            word<unsigned>(pass.inputs[0],(1539+i*3)*4)=i+1;
+        }
+        CHECK(ef::core_dispatch(shader,pass));
+        for (unsigned i=0;i<65;++i) CHECK(word<unsigned>(pass.uav[0],i*12)==65-i);
+    }
+    {
+        // A CPU miss is not a failed draw when the fallback accepts it.
+        ef::script::Machine vm;
+        auto &program=vm.program;
+        const auto id=program.intern("test");
+        auto &list=program.lists[id];
+        list.core=true;
+        list.shader="Core/EFMI/Shaders/MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl";
+        const auto one=program.expr({ef::script::Code::Num,0,0,0,1.f});
+        program.args.push_back({one,one,one});
+        list.code.push_back({ef::script::Op::Dispatch,0});
+        program.triggers[1].push_back({id,0,3,true});
+        vm.cs.params[1]=1;
+        bool accept=true;
+        vm.dispatch=[&](const auto &,auto &){return accept;};
+        CHECK(!vm.execute({1,3}).failed && program.failures.empty() && !program.stats.errors);
+        accept=false;
+        const auto failed=vm.execute({1,3}),retry=vm.execute({1,3});
+        CHECK(failed.failed && failed.reason=="compute MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl [CPU missing-config]");
+        CHECK(retry.reason==failed.reason && program.stats.errors==2 && program.failures.at(failed.reason)==2);
+        vm.cs.params[1]=-1;
+        const auto invalid=vm.execute({1,3});
+        CHECK(invalid.failed && invalid.reason.ends_with("[CPU invalid-parameter]") && program.failures.size()==2);
     }
     cs.uav[0]=allocate(256);
     cs.params={1650,0,0,12};

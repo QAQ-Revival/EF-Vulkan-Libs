@@ -63,6 +63,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
         rt->uiProbe.configure(rt->base,rt->log);
+        rt->hunting.configure(rt->base,rt->log);
         const auto &stats=rt->scripts.stats();
         uid::configure(rt->base,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy

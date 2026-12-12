@@ -25,6 +25,7 @@ struct Interface {
     std::vector<u32> sampled;
     std::vector<Register> bindings;
     VkShaderStageFlags stage{};
+    u32 fingerprint{};
     bool drawIndex{};
 };
 Interface reflect(std::span<const u32> words);

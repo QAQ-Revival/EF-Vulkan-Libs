@@ -129,6 +129,10 @@ static void present_scripts() {
         return true;
     };
     const bool reload=pressed(VK_F10);
+    if (rt->hunting.enabled()) {
+        const bool control=focused && pressed(VK_CONTROL);
+        rt->hunting.advance(rt->frame-1,rt->log,focused,control && pressed(VK_F8),control && pressed(VK_F9));
+    }
     if (reload && !rt->reloadKey && !rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
     } else if (reload && !rt->reloadKey) {
@@ -138,6 +142,7 @@ static void present_scripts() {
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
         rt->uiProbe.configure(rt->base,rt->log);
+        rt->hunting.configure(rt->base,rt->log);
         // Every buffer already recorded remains pinned to its own command buffer.
         rt->uploads.clear();
         rt->meshes={};

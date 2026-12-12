@@ -6,7 +6,7 @@
 
 namespace ef {
 namespace {
-struct Invalid {};
+struct Invalid { const char *reason=nullptr; };
 struct Buffer {
     const View &v;
     std::span<const unsigned char> bytes;
@@ -43,58 +43,92 @@ struct Buffer {
     }
 };
 
-u32 positive(float x) {
-    if (!(x >= 0 && x < 4294967296.0f)) throw Invalid{};
+u32 positive(float x,const char *reason=nullptr) {
+    if (!(x >= 0 && x < 4294967296.0f)) throw Invalid{reason};
     return static_cast<u32>(x);
 }
 
 // Validate both poses and the entire remap before acquiring the writable
 // view. The compute fallback and subsequent draws share this palette.
-bool import_bones(Compute &c,InstanceWindow *window,bool rolling) {
+std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling) {
     constexpr size_t row=16,matrix=3*row;
-    auto param=[&](size_t i){return size_t(positive(c.params[i]));};
+    auto param=[&](size_t i){return size_t(positive(c.params[i],"invalid-parameter"));};
     const auto n=std::min(param(1),size_t(c.groups[0])*64);
-    if (!n) return true;
+    if (!n) return {};
 
+    if (!c.cb[0].data) return "missing-config";
     Buffer config(c.cb[0],rolling?window:nullptr);
     const size_t index=param(4)*4;
-    struct Pose {size_t input,output;};
+    if (config.bytes.empty()) return "unreadable-config";
+    if (index+(rolling?2:3)>config.bytes.size()/sizeof(u32)) return "config-range";
+    struct Pose {size_t input,output;bool history;};
     std::array<Pose,2> poses;
     size_t count=0;
     for (size_t side=0;side<2;++side) {
-        const auto from=rolling?config.at<u32>(index+side):positive(config.at<float>(index+side+1));
+        const auto from=rolling?config.at<u32>(index+side):
+            positive(config.at<float>(index+side+1),side?"history-offset":"current-offset");
         if (rolling && from<1536) continue;
         const auto input=(size_t(from)+(rolling?3:4))*row;
         if (!rolling && side && input==poses[0].input) continue;
-        poses[count++]={input,(param(5)+side*param(6)+param(0)*3)*row};
+        poses[count++]={input,(param(5)+side*param(6)+param(0)*3)*row,side!=0};
     }
-    if (!count) return true;
+    if (!count) return {};
     const auto &dst=c.uav[0];
+    if (!dst.data) return "missing-target";
+    if (dst.data->mapped) return "read-only-target";
+    const auto capacity=dst.read().size();
+    if (!capacity) return "unavailable-target";
+    // The output is laid out current then history, but the two source
+    // offsets can be in either order. Only separate them on a failed check.
     const auto end=poses[count-1].output+n*matrix;
-    if (!dst.data || dst.data->mapped || end>dst.read().size()) return false;
+    if (end>capacity) {
+        const bool current=!poses[0].history && poses[0].output+n*matrix>capacity;
+        return current?"current-target-range":"history-target-range";
+    }
+    if (rolling && !c.inputs[0].data) return "missing-source";
     const auto src=rolling?c.inputs[0].read():config.bytes;
+    if (src.empty()) return "unreadable-source";
+    const bool remapped=param(2)!=0;
     const auto base=std::max(poses[0].input,poses[count-1].input);
-    if (base>src.size()) return false;
-    const auto available=(src.size()-base)/matrix;
+    const auto required=(remapped?1:n)*matrix;
+    if (base+required>src.size()) {
+        const bool current=!poses[0].history && poses[0].input+required>src.size();
+        return current?"current-source-range":"history-source-range";
+    }
 
-    // Resolve adjacent runs once for both sides. The ordinary sequential
-    // case needs no allocation or access to an unbound remap.
+    // Keep one thread group's worth of runs inline. Only larger fragmented
+    // remaps need an allocation, shared by the current and previous pose.
     struct Run {size_t start,length;};
-    Run direct{0,n*matrix};
-    std::span<const Run> runs(&direct,1);
-    std::vector<Run> mapped;
-    if (param(2)) {
+    std::array<Run,64> local;
+    std::span<Run> runs=local;
+    std::unique_ptr<Run[]> extra;
+    size_t used=0;
+    if (remapped) {
+        if (!c.inputs[1].data) return "missing-remap";
         Buffer remap(c.inputs[1]);
-        const bool bytes=remap.v.data && remap.v.data->format=="r8_uint";
+        if (remap.bytes.empty()) return "unreadable-remap";
+        const bool small=remap.v.data->format=="r8_uint";
+        const bool half=remap.v.data->format=="r16_uint" || remap.v.data->stride==2;
+        if (n>remap.bytes.size()/(small?1:half?2:4)) return "remap-range";
+        const auto available=(src.size()-base)/matrix;
         for (size_t i=0;i<n;++i) {
-            const size_t bone=bytes?remap.at<uint8_t>(i):remap.index(i);
-            if (bone>=available) return false;
-            if (!mapped.empty() && mapped.back().start+mapped.back().length==bone*matrix)
-                mapped.back().length+=matrix;
-            else mapped.push_back({bone*matrix,matrix});
+            const size_t bone=small?remap.at<uint8_t>(i):half?remap.at<uint16_t>(i):remap.at<u32>(i);
+            if (bone>=available) {
+                const bool current=!poses[0].history && poses[0].input+(bone+1)*matrix>src.size();
+                return current?"current-remap-range":"history-remap-range";
+            }
+            if (used && runs[used-1].start+runs[used-1].length==bone*matrix) {
+                runs[used-1].length+=matrix;
+                continue;
+            }
+            if (used==runs.size()) {
+                extra=std::make_unique_for_overwrite<Run[]>(n);
+                std::copy_n(runs.data(),used,extra.get());
+                runs={extra.get(),n};
+            }
+            runs[used++]={bone*matrix,matrix};
         }
-        runs=mapped;
-    } else if (n>available) return false;
+    } else runs[used++]={0,n*matrix};
 
     const auto written=std::max(dst.data->zeroFrom,dst.offset+end);
     auto output=dst.write();
@@ -102,7 +136,7 @@ bool import_bones(Compute &c,InstanceWindow *window,bool rolling) {
         const auto pose=poses[side];
         auto *target=output.data()+pose.output;
         size_t copied=0;
-        for (const auto &run:runs) {
+        for (const auto &run:runs.first(used)) {
             copy_mapped(target+copied,src.data()+pose.input+run.start,run.length);
             copied+=run.length;
         }
@@ -114,13 +148,14 @@ bool import_bones(Compute &c,InstanceWindow *window,bool rolling) {
         }
     }
     dst.data->zeroFrom=written;
-    return true;
+    return {};
 }
 }
 
 // Execute the small EFMI reference kernels directly on the mapped source
 // data. The same byte layouts are used when publishing Vulkan buffers.
-bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindow *window) {
+bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindow *window,std::string_view *reason) {
+    if (reason) *reason={};
     auto name = source.filename().wstring();
     std::transform(name.begin(),name.end(),name.begin(),::towlower);
     const auto &p = c.params;
@@ -135,7 +170,9 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindo
             if (n) out.v.data->zeroFrom=std::max(prior,out.v.offset+n*48);
         } else if (name == L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
-            return import_bones(c,window,name.find(L"rollingbuffer")!=std::wstring::npos);
+            const auto issue=import_bones(c,window,name.find(L"rollingbuffer")!=std::wstring::npos);
+            if (reason) *reason=issue;
+            return issue.empty();
         } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
                    name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
             const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
@@ -183,6 +220,9 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindo
             }
         } else return false;
         return true;
-    } catch (Invalid) { return false; }
+    } catch (Invalid invalid) {
+        if (reason && invalid.reason) *reason=invalid.reason;
+        return false;
+    }
 }
 } // namespace ef
