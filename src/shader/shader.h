@@ -1,6 +1,8 @@
 #pragma once
 #include "efmi/rules.h"
 #include <span>
+#include <array>
+#include <filesystem>
 #include <string_view>
 #include <vulkan/vulkan.h>
 
@@ -15,6 +17,7 @@ struct Register {
     u32 used{};
     bool indexed{};
     u32 packedStride{};
+    u32 descriptors=1,id{};
 };
 struct Interface {
     u32 outputs{};
@@ -27,7 +30,10 @@ struct Interface {
     VkShaderStageFlags stage{};
     u32 fingerprint{};
     bool drawIndex{};
+    std::array<VkFormat,16> inputFormat{},outputFormat{};
+    bool complexIO{};
 };
+bool include_file(const std::filesystem::path &path,std::string &out,unsigned nesting=0);
 Interface reflect(std::span<const u32> words);
 std::vector<u32> compile_hlsl(std::string_view src, VkShaderStageFlagBits stage, std::string &error);
 } // namespace ef

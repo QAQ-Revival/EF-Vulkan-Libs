@@ -35,6 +35,7 @@ struct List {
     std::vector<Instruction> code;
     fs::path shader;
     fs::path vertex,pixel;
+    std::shared_ptr<GraphicsPass> graphics;
     u32 limit{},lastFrame{},executions{};
     bool custom{},core{},textLayout{},textDraw{};
 };

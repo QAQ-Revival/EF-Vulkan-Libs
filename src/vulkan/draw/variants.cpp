@@ -1,5 +1,6 @@
 #include "variants.h"
 #include "pipeline_snapshot.h"
+#include "custom_state.h"
 #include "vulkan/runtime_state.h"
 #include "shader/patch.h"
 #include <algorithm>
@@ -63,14 +64,28 @@ std::shared_ptr<PipelineRecipe> capture(const VkGraphicsPipelineCreateInfo &info
     return recipe;
 }
 
+struct Overrides {
+    VkShaderModule vs{},ps{};
+    u32 extra{};
+    ~Overrides() {
+        if (vs) api.DestroyShaderModule(rt->device,vs,nullptr);
+        if (ps) api.DestroyShaderModule(rt->device,ps,nullptr);
+    }
+};
+
 VkPipeline build(GraphicsPipeline &layout,const VkGraphicsPipelineCreateInfo &original,VkPipelineCache cache,
-                 bool wide,const GraphicsPipeline::Variant *effect,bool rain) {
+                 bool wide,const GraphicsPipeline::Variant *effect,bool rain,const Overrides *custom=nullptr) {
     auto info=original;
     std::vector<VkPipelineShaderStageCreateInfo> stages(original.pStages,original.pStages+original.stageCount);
     info.pStages=stages.data();
     for (u32 i=0;i<stages.size();++i) {
         auto &stage=stages[i];
-        if (effect && stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT) {
+        const auto replacement=custom?(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT?custom->ps:custom->vs):nullptr;
+        if (replacement) {
+            stage.module=replacement;
+            stage.pName="main";
+            stage.pSpecializationInfo=nullptr;
+        } else if (effect && stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT) {
             auto shader=layout.recipe?layout.recipe->sources[i]:source(stage.module);
             if (!shader) return nullptr;
             stage.module=fragment_module(*shader,layout,effect->mode,rain);
@@ -81,7 +96,7 @@ VkPipeline build(GraphicsPipeline &layout,const VkGraphicsPipelineCreateInfo &or
         }
         if (!stage.module) return nullptr;
     }
-    if (effect) info.layout=layout.layout->extended;
+    if (effect || (custom && custom->extra)) info.layout=layout.layout->extended;
     else if (layout.recipe) info.layout=layout.layout->layout;
     auto input=*original.pVertexInputState;
     std::vector<VkVertexInputBindingDescription> bindings;
@@ -104,7 +119,8 @@ VkPipeline build(GraphicsPipeline &layout,const VkGraphicsPipelineCreateInfo &or
     m.variantCost.ns+=ns;
     m.longestVariantNs=std::max(m.longestVariantNs,ns);
     if (result!=VK_SUCCESS || !out) {++m.failedVariants;return nullptr;}
-    ++m.builtVariants;
+    if (custom) ++m.customBuilt;
+    else ++m.builtVariants;
     return out;
 }
 
@@ -144,9 +160,10 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
     u32 candidates=wide?1:0;
     for (auto effect:effects) for (bool enabled:effect->enabled)
         if (enabled) candidates+=wide?2:1;
-    if (!candidates) return;
+    if (!candidates && !(rt->scripts.stats().graphicsPasses && layout.perVertex[0])) return;
     rt->metrics.possibleVariants+=candidates;
     layout.recipe=capture(info,layout,pass);
+    if (!candidates) return;
     if (layout.recipe) {++rt->metrics.deferred;return;}
     ++rt->metrics.immediate;
     if (wide) layout.wide=build(layout,info,cache,true,nullptr,false);
@@ -172,5 +189,39 @@ VkPipeline effect_pipeline(GraphicsPipeline &layout,GraphicsPipeline::Variant &e
         effect.pipeline[wide][rain]=build(layout,layout.recipe->snapshot.info,nullptr,wide,&effect,rain);
     }
     return effect.get(wide,rain);
+}
+
+std::shared_ptr<CustomPipeline> custom_pipeline(GraphicsPipeline &layout,const std::shared_ptr<const GraphicsPass> &pass,bool wide) {
+    if (!pass) return {};
+    auto [it,created]=layout.custom.try_emplace(std::pair{pass,wide});
+    if (!created) return it->second;
+    ++rt->metrics.customRejected;
+    if (!layout.recipe) return {};
+    Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
+    const auto set=layout.layout->extended?layout.layout->extras:0;
+    Overrides edits;
+    const Interface *vs=&layout.vs,*ps=&layout.ps;
+    auto link=[&](const fs::path &file,VkShaderStageFlagBits stage,const Interface *&io,VkShaderModule &out) {
+        if (file.empty()) return true;
+        const auto &compiled=graphics_source(rt->graphicsSources,file,stage);
+        std::vector<u32> words;
+        if (!link_graphics(compiled,*io,set,words,edits.extra)) return false;
+        io=&compiled.reflection;
+        out=module(words);
+        return out!=nullptr;
+    };
+    if (!link(pass->vertex,VK_SHADER_STAGE_VERTEX_BIT,vs,edits.vs) ||
+        !link(pass->pixel,VK_SHADER_STAGE_FRAGMENT_BIT,ps,edits.ps)) return {};
+    if ((edits.vs || edits.ps) && ps->stage && !graphics_varyings(*vs,*ps)) return {};
+    auto info=layout.recipe->snapshot.info;
+    CustomState state;
+    if (!state.apply(info,*pass,*ps,rt->independentBlend)) return {};
+    auto pipeline=std::make_shared<CustomPipeline>();
+    pipeline->device=rt->device;
+    pipeline->extra=edits.extra;
+    pipeline->pipeline=build(layout,info,nullptr,wide,nullptr,false,&edits);
+    if (!pipeline->pipeline) return {};
+    --rt->metrics.customRejected;
+    return it->second=std::move(pipeline);
 }
 } // namespace ef::vk

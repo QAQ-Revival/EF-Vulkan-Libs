@@ -30,12 +30,18 @@ struct Glow {
     View texture;
     std::array<float,4> shift{0,0,0,1};
 };
+struct GraphicsPass {
+    std::filesystem::path vertex,pixel;
+    std::vector<std::pair<std::string,std::string>> states;
+    bool redirected{},unsupported{};
+};
 struct Packet {
     DrawSlots slots;
     Draw draw;
     u32 instances{}, start{};
     std::shared_ptr<std::array<float,1024>> params;
     std::shared_ptr<const Glow> glow;
+    std::shared_ptr<const GraphicsPass> graphics;
     View cutout,rainSample;
     bool namedMaterial{};
 };
@@ -51,7 +57,7 @@ struct MaterialFeatures {
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
-    size_t nativeEntries{},fallbackPacks{};
+    size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t uidLegacy{},uidConflicts{};
     MaterialFeatures features;
     uint64_t instructions{}, dispatches{}, matches{}, errors{}, keyActivations{},coreNs{},missingTextures{};

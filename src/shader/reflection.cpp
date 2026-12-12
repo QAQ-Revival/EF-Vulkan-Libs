@@ -71,6 +71,17 @@ Interface reflect(std::span<const u32> words) {
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
     out.stage=VkShaderStageFlags(module.shader_stage);
+    auto io=[&](const SpvReflectInterfaceVariable &var,auto &formats) {
+        if (var.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN) return;
+        if (var.location>=formats.size() || var.array.dims_count || var.member_count ||
+            var.numeric.matrix.column_count || var.format==SPV_REFLECT_FORMAT_UNDEFINED) {
+            out.complexIO=true;
+            return;
+        }
+        formats[var.location]=VkFormat(var.format);
+    };
+    for (u32 i=0;i<module.input_variable_count;++i) io(*module.input_variables[i],out.inputFormat);
+    for (u32 i=0;i<module.output_variable_count;++i) io(*module.output_variables[i],out.outputFormat);
     bool deterministic=module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT;
     if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT) {
         for (u32 i=0;i<module.input_variable_count;++i) {
@@ -131,6 +142,7 @@ Interface reflect(std::span<const u32> words) {
     std::unordered_map<u32,u32> indices;
     for (auto *b:bindings) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
+        r.descriptors=b->count;r.id=b->spirv_id;
         r.uintImage=unsignedType[b->spirv_id];
         r.sampled2D=b->image.dim==SpvDim2D && !b->image.arrayed &&
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);

@@ -120,7 +120,13 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         if (s.sized[j]) available=std::min(available,s.sizes[j]);
         if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
     }
-    if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
+    if (packet.graphics) {
+        auto variant=custom_pipeline(layout,packet.graphics,draw.wide);
+        if (!variant || !variant->pipeline) return false;
+        draw.pipeline=variant->pipeline;
+        if (variant->extra && !bind_custom_parameters(cmd,layout,packet,draw,variant->extra)) return false;
+        rt->recordings[cmd].pins.push_back(std::move(variant));
+    } else if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
         prepare_fx(cmd,layout,packet,draw);
     // An effect variant already carries the right vertex format.
     if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;

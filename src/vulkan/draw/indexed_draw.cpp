@@ -133,7 +133,10 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
     if (in.discardSlot>=0)
         for (const auto &packet:result.draws)
             if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.discardSlot).data) ++rt->metrics.discardMaps;
-    for(auto &item:batch) record_packet(cmd,s,layout,item);
+    for (size_t i=0;i<batch.size();++i) {
+        record_packet(cmd,s,layout,batch[i]);
+        if (result.draws[i].graphics) ++rt->metrics.customDraws;
+    }
     ++rt->metrics.replaced;
     return result.skip;
 }

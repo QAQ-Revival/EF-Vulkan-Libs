@@ -1,5 +1,6 @@
 #pragma once
 #include "api.h"
+#include "shader/graphics.h"
 #include "analysis/hunting.h"
 #include "compute/kernels.h"
 #include "draw/mesh_cache.h"
@@ -45,6 +46,8 @@ struct Runtime {
     std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
     DescriptorState desc;
     VkDescriptorSetLayout fxLayout{};
+    bool independentBlend{};
+    GraphicsSources graphicsSources;
     u32 maxSets{};
     ef::View transparent,opaque;
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;

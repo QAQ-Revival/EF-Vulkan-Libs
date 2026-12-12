@@ -64,6 +64,13 @@ void Machine::finish_draw(bool failed) {
 }
 
 void Machine::capture(Packet &packet) {
+    if (drawing && drawing->graphics) {
+        if (drawing->graphics->redirected) throw Fault{"custom render target"};
+        if (drawing->graphics->unsupported) throw Fault{"unsupported graphics stage"};
+        packet.graphics=drawing->graphics;
+        packet.params=std::make_shared<std::array<float,1024>>(cs.params);
+        return;
+    }
     if (native && native->applied) {
         native->capture(*input,packet);
         return;
@@ -86,9 +93,6 @@ void Machine::emit(const Instruction &cmd) {
     Draw d{};
     u32 instances=1,start=0;
     if (cmd.op==Op::Caller) {
-        // Replaying a caller with a different shader also requires its
-        // custom graphics pipeline. Do not substitute the game's shader.
-        if (drawing && (!drawing->pixel.empty() || !drawing->vertex.empty())) throw Fault{"custom graphics replay"};
         d={input->count,input->first,input->base};
         instances=input->instances;start=input->start;
     } else if (cmd.op==Op::AutoIndexed || cmd.op==Op::AutoInstanced) {

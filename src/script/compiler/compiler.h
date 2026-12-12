@@ -4,6 +4,7 @@
 namespace ef::script {
 struct Section { string name; std::vector<string> lines; };
 struct File { string ns; fs::path dir; std::vector<Section> sections; bool native{}; };
+bool graphics_state(SV key);
 
 class Compiler {
 public:
@@ -24,6 +25,7 @@ private:
     Id arguments(SV text);
     Instruction material_command(SV key,string value);
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
+    void graphics_pass(List &list,const Section &section,const fs::path &dir);
     void load_file(const File &file);
     void load_shader_rules(const File &file);
     void load_resource(const Section &section,const fs::path &dir);

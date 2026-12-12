@@ -110,7 +110,6 @@ struct Kernels::Impl {
     void release_input(StaticInput &input);
     VkBuffer sparse_input(const View &v,std::span<const unsigned char> bytes);
     VkBuffer resident(const View &v,std::span<const unsigned char> bytes);
-    static bool include_file(const std::filesystem::path &path,std::string &out,unsigned nesting);
     bool create(Kernel &k,const std::string &source,bool background);
     Kernel &program(std::string source,bool background);
     void cancel_prewarm();

@@ -28,6 +28,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
     const auto first=code.size();
     list.custom=section.name.starts_with("customshader");
     if (!after || !list.custom) locals.clear();
+    if (!after && list.custom) graphics_pass(list,section,dir);
     struct Block { size_t test; std::vector<size_t> ends; };
     std::vector<Block> blocks;
     auto bad=[&](string why) {
@@ -127,9 +128,6 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             } else if (key=="gs" && value!="null" && list.custom) {
                 auto shader=asset(root,dir,pair_of(raw).second);
                 list.textDraw=inside(root/"Core"/"EFMI"/"Shaders",shader) && lower(utf(shader.filename()))=="textprinter.hlsl";
-            } else if ((key=="vs" || key=="ps") && value!="null" && list.custom) {
-                auto &shader=key=="vs"?list.vertex:list.pixel;
-                shader=asset(root,dir,pair_of(raw).second);
             } else if (key=="draw" || key=="drawinstanced") {
                 code.push_back({Op::Render,arguments(value)});
             } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
@@ -156,12 +154,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 program.transfers.push_back({dst,src,copy,description,unlessNull});
                 code.push_back({Op::Bind,Id(program.transfers.size()-1)});
             } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
-                key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
-                key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
-                key=="stencil_enable" || key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" ||
-                key=="front" || key=="back" || key=="mask[0]" || key=="alpha_to_coverage" ||
-                key.starts_with("blend_factor[") || key=="stencil_write_mask" || key=="depth_stencil_state_merge"))
-                continue;
+                                       graphics_state(key))) continue;
             else if (!key.empty()) bad("unsupported "+key.substr(0,50));
         } catch (const Fault &e) {
             if (!blocks.empty() && blocks.back().test==code.size()) {

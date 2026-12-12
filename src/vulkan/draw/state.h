@@ -3,7 +3,14 @@
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
 
+namespace ef {struct GraphicsPass;}
 namespace ef::vk {
+struct CustomPipeline {
+    VkDevice device{};
+    VkPipeline pipeline{};
+    u32 extra{};
+    ~CustomPipeline(){if (pipeline) api.DestroyPipeline(device,pipeline,nullptr);}
+};
 struct CommandState {
     u32 indexed{};
     std::unique_ptr<IndexCommands> indices;
@@ -37,6 +44,7 @@ struct GraphicsPipeline {
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
     std::shared_ptr<PipelineRecipe> recipe;
+    std::map<std::pair<std::shared_ptr<const GraphicsPass>,bool>,std::shared_ptr<CustomPipeline>> custom;
     VkPipeline wide{};
     bool wideTried{};
     u32 blendOffset=UINT32_MAX;

@@ -7,8 +7,9 @@
 namespace ef::vk {
 namespace {
 bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
-                 BatchDraw &draw,bool rain) {
-    const auto pipeline=effect_pipeline(layout,effect,draw.wide,rain);
+                 BatchDraw &draw,bool rain,u32 customMask=0) {
+    const bool custom=bool(packet.graphics);
+    const auto pipeline=custom?draw.pipeline:effect_pipeline(layout,effect,draw.wide,rain);
     if (!pipeline) return false;
     auto d=rt->device;
     auto &recording=rt->recordings[cmd];
@@ -19,17 +20,18 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     // parameter buffer or a dummy emission texture for depth passes.
     const bool uniform=legacy || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;
     const bool mask=legacy || effect.mode==FragmentMode::Cutout || effect.mode==FragmentMode::MaskedGlow;
-    const bool used[]={uniform,uniform,mask,rain};
+    bool used[]={uniform,uniform,mask,rain};
+    if (custom) for (u32 i=0;i<4;++i) used[i]=(customMask&(1u<<i))!=0;
     for (u32 i=0;i<views.size();++i) {
         if (!used[i+1]) continue;
-        const auto &view=legacy?packet.slots.get(ef::DrawSlots::PixelViews,60+i):
+        const auto &view=legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
             i==2?packet.rainSample:i==1?packet.cutout:packet.glow?packet.glow->texture:rt->transparent;
-        textures[i]=rt->kernels.image(view.data?view:(i?rt->opaque:rt->transparent));
+        textures[i]=rt->kernels.image(view.data?view:((i && !custom)?rt->opaque:rt->transparent));
         if (!textures[i] || !(views[i]=textures[i]->sampled(view.viewFormat))) return false;
     }
     const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
     auto &last=recording.effects;
-    if (last.set && last.views==views && (legacy?
+    if (last.set && last.customMask==customMask && last.views==views && (legacy?
         last.params && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params)):
         !last.params && last.shift==shift)) {
         draw.extra=last.set;
@@ -47,7 +49,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         bank.remaining=32;
     }
     VkDescriptorBufferInfo buffer{};
-    if (uniform) {
+    if (used[0]) {
         const auto params=legacy?std::span<const float>(*packet.params):std::span<const float>(shift);
         auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(params.data()),params.size_bytes()});
         if (!data.buffer) return false;
@@ -76,10 +78,14 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     api.UpdateDescriptorSets(d,count,writes,0,nullptr);
     draw.extra=set;
     draw.pipeline=pipeline;
-    last={packet.params,shift,views,set};
+    last={packet.params,shift,views,set,customMask};
     ++rt->metrics.effectsBuilt;
     return true;
 }
+}
+
+bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw,u32 used) {
+    return packet.params && bind_effect(cmd,layout,layout.script,packet,draw,false,used);
 }
 
 void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw) {

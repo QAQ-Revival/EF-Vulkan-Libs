@@ -57,6 +57,7 @@ add_library(efrules STATIC
   src/script/syntax.h
 
   src/script/compiler/compile_commands.cpp
+  src/script/compiler/graphics_pass.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -86,6 +87,7 @@ add_library(efruntime STATIC
   src/shader/cutout.cpp
   src/shader/discard.cpp src/shader/discard.h
   src/shader/fragment.cpp src/shader/fragment.h
+  src/shader/graphics.cpp src/shader/graphics.h
   src/shader/glow.cpp
   src/shader/hlsl.cpp
   src/shader/native_fragment.cpp
@@ -94,6 +96,7 @@ add_library(efruntime STATIC
   src/shader/sample_graph.h
   src/shader/reflection.cpp
   src/shader/shader.h
+  src/shader/source.cpp
 
   src/compute/context.h
   src/compute/file_textures.h
@@ -126,6 +129,7 @@ add_library(efruntime STATIC
   src/vulkan/resources/upload_ranges.h
 
   src/vulkan/draw/bindings.cpp
+  src/vulkan/draw/custom_state.cpp src/vulkan/draw/custom_state.h
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
   src/vulkan/draw/indexed_draw.cpp

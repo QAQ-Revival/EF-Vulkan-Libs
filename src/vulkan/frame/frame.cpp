@@ -137,6 +137,8 @@ static void present_scripts() {
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
     } else if (reload && !rt->reloadKey) {
         rt->kernels.reload();
+        rt->graphicsSources.clear();
+        for (auto &[_,pipeline]:rt->pipelines) pipeline.custom.clear();
         rt->reloadUI.store(true);
         rt->scripts.load(rt->base/"Mods");
         rt->kernels.prewarm(rt->scripts.compute_files());

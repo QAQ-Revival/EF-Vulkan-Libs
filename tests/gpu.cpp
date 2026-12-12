@@ -8,6 +8,7 @@
 #include "vulkan/runtime.h"
 #include "vulkan/runtime_state.h"
 #include "glow_fixture.h"
+#include "custom_graphics_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -216,6 +217,7 @@ ${end} = OpLabel\n
 )";
     GlowFixture glow;
     glow.write(ef::crc32c(indices+9,6),retain);
+    custom_graphics_fixture(ef::crc32c(indices+30,6));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -466,12 +468,12 @@ ${end} = OpLabel\n
     attr[0].location=7;
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries+1;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; constexpr u32 queries=25;qpi.queryCount=queries+5;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,queries+1);
+    vkCmdResetQueryPool(cmd,qp,0,queries+5);
     // Both first-frame triangles straddle an upload boundary. Neither
     // can match by reading the device allocation on the host.
     CmdFillBuffer(cmd,deviceIB,0,4,0);
@@ -564,6 +566,11 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,i);
     }
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    for (u32 i=0;i<4;++i) {
+        vkCmdBeginQuery(cmd,qp,queries+1+i,0);
+        CmdDrawIndexed(cmd,3,1,30,0,10+i);
+        vkCmdEndQuery(cmd,qp,queries+1+i);
+    }
     vkCmdBeginQuery(cmd,qp,queries,0);
     CmdDrawIndexed(cmd,3,1,9,0,4);
     vkCmdEndQuery(cmd,qp,queries);
@@ -582,8 +589,8 @@ ${end} = OpLabel\n
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
              <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);
-    u32 samples[queries+1]{};
-    VK(vkGetQueryPoolResults(d,qp,0,queries+1,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    u32 samples[queries+5]{};
+    VK(vkGetQueryPoolResults(d,qp,0,queries+5,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
     std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
@@ -595,6 +602,10 @@ ${end} = OpLabel\n
     CHECK(samples[21]==samples[0] && samples[22]==(retain?samples[0]:samples[13]));
     CHECK(samples[23]==samples[0] && samples[24]==samples[0]);
     CHECK(samples[queries]*2==samples[0]);
+    CHECK(samples[queries+1]*2==samples[0] && samples[queries+2]==samples[0]);
+    CHECK(samples[queries+3]*4==samples[0] && samples[queries+4]==samples[0]);
+    CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==3);
+    CHECK(metrics.customBuilt==2 && metrics.customRejected==1 && metrics.customDraws==2);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     {
