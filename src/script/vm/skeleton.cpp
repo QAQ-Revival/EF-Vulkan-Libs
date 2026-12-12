@@ -43,7 +43,7 @@ void Machine::import_skeleton(Id command) {
         it=rigs.emplace(op.layout,std::move(rig)).first;
     }
     if (!op.slot) {
-        event.slot=identify(op.layout,event,it->second);
+        event.slot=identify(op,event,it->second);
         if (!event.slot) {
             ++program.stats.identityOriginal;
             throw KeepOriginal{};

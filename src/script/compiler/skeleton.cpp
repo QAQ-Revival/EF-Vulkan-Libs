@@ -68,7 +68,7 @@ void Compiler::load_skeleton(const Section &section) {
 
 Instruction Compiler::import_skeleton(SV value) {
     auto fields=split(value);
-    if ((fields.size()!=7 && fields.size()!=8) || !fields[0].starts_with("nativeskeleton") ||
+    if (fields.size()<7 || fields.size()>9 || !fields[0].starts_with("nativeskeleton") ||
         std::any_of(fields.begin(),fields.end(),[](auto &f){return f.empty();}))
         throw Fault{"invalid skeleton command"};
     SkeletonImport s;
@@ -82,7 +82,12 @@ Instruction Compiler::import_skeleton(SV value) {
         s.matrices=address(fields[6]);
         if (!s.matrices.name) throw Fault{"missing rolling matrices"};
     }
-    s.scale=expression(fields.size()==8?fields[7]:"1");
+    s.scale=expression(fields.size()>=8?fields[7]:"1");
+    if (fields.size()==9) {
+        s.identityConfig=address(fields[8]);
+        if (s.slot || !s.identityConfig.name) throw Fault{"identity config requires auto and a source"};
+        program.stats.features.identityConfig=true;
+    }
     program.stats.features.skeleton=true;
     program.imports.push_back(s);
     return {Op::ImportSkeleton,Id(program.imports.size()-1)};

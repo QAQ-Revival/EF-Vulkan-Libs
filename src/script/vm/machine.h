@@ -16,7 +16,7 @@ struct Machine {
     };
     struct KeepOriginal {};
     std::unordered_map<Id,IdentityState> identities;
-    std::optional<u32> identify(Id id,const rig::Input &event,rig::Skeleton &skeleton);
+    std::optional<u32> identify(const SkeletonImport &op,const rig::Input &event,rig::Skeleton &skeleton);
     u32 poseSlot{};
     rig::Selection pose;
     View palette,poseConfig,poseSource;

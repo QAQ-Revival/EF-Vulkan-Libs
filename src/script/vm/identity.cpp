@@ -2,14 +2,20 @@
 #include <algorithm>
 
 namespace ef::script {
-std::optional<u32> Machine::identify(Id id,const rig::Input &event,rig::Skeleton &skeleton) {
+std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event,rig::Skeleton &skeleton) {
+    const auto id=op.layout;
     const auto &layout=program.skeletons.at(id);
     const auto count=input->instances;
     if (!layout.identification || !count || count>rig::IdentityPool::limit || event.drawIndex>=count ||
         event.component>=layout.parts.size() || (event.source==rig::Source::Constant && count!=1)) return {};
     const auto &part=layout.parts[event.component];
     if (event.lod>=part.maps.size()) return {};
-    auto config=event.config.read();
+    // An inline palette can have its own 64-byte header. Read world positions
+    // from the original instance view without changing the palette source.
+    const auto separate=op.identityConfig.name?source(op.identityConfig):View{};
+    const auto &positions=op.identityConfig.name?separate:event.config;
+    if (!positions.data || positions.data->image) return {};
+    auto config=positions.read();
     constexpr size_t stride=InstanceWindow::size,position=12*sizeof(float);
     const auto needed=(count-1)*stride+position+3*sizeof(float);
     if (config.size()<needed) return {};

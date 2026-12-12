@@ -95,5 +95,50 @@ drawindexed=3,0,0
     CHECK(read(recycled.draws[0],1542)==0 && read(recycled.draws[0],1545)==0);
     CHECK(read(recycled.draws[1],1536)==31 && read(recycled.draws[1],1539)==0);
     CHECK(read(known.draws[1],1539)==12 && !vm.stats().errors);
+
+    // The same actors now supply inline matrices with an unrelated header.
+    // Both headers contain the same coordinate, while CB2 carries their real
+    // positions through an already offset view. Submit them in reverse order.
+    std::ofstream(dir/"body.efvk")<<R"(namespace=Actors
+[NativeSkeletonBody]
+bones=1
+instances=2
+identify=1,0.125,3,1,255
+component=0,1,identity
+[TextureOverrideInline]
+hash=10000001
+handling=skip
+skeleton=NativeSkeletonBody,0,0,auto,0,vs-cb4,constant,1,vs-cb2
+$slot=skeleton.slot
+vs-cb4=ref skeleton.config
+drawindexed=3,0,0
+)";
+    vm.load(mods);
+    CHECK(vm.stats().fallbackPacks==1);
+    std::ofstream(dir/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,skeleton,spatial-identity,identity-config\nentry=body.ini\n";
+    vm.load(mods);
+    CHECK(vm.stats().nativeEntries==1 && vm.stats().features.identityConfig);
+    auto position=make(512),header=make(24*16);
+    put(position,48,-500.f);
+    position.offset=256;position.length=256;
+    put(header,0,99.f);put(header,4,10.f);put(header,8,1.f);put(header,48,900.f);
+    in.instances=1;
+    in.resolve=[&](std::string_view n) {return n=="vs-cb2"?position:n=="vs-cb4"?header:View{};};
+    auto actor=[&](float x) {
+        put(position,48,x);put(header,14*16,x+1);
+        return vm.execute(in);
+    };
+    CHECK(!actor(10).skip && !actor(20).skip);
+    vm.present();
+    auto second=actor(20);
+    CHECK(second.skip && second.draws.size()==1 && vm.value("$\\actors\\slot")==1);
+    auto bones=second.draws[0].slots.get(DrawSlots::VertexConstants,4).read();
+    CHECK(bones.size()==112 && !std::memcmp(bones.data(),header.read().data(),64));
+    CHECK(!std::memcmp(bones.data()+64,header.read().data()+14*16,48));
+    CHECK(actor(10).skip && vm.value("$\\actors\\slot")==0);
+    position.length=59;
+    CHECK(!vm.execute(in).skip);
+    position={};
+    CHECK(!vm.execute(in).skip && !vm.stats().errors);
     return 0;
 }

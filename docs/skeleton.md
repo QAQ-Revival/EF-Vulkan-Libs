@@ -41,6 +41,15 @@ Pass `auto` in place of the explicit slot for every import on this layout. For e
 
 The first observation stays on the original path. Insufficient evidence, overlapping instances, equal-distance matches and full pools also keep the entire original draw. On slot reuse the runtime clears both poses before emitting a new snapshot. No positions are written to the diagnostics log.
 
+When the inline matrix buffer and the instance record are separate, declare `identity-config` alongside `skeleton` and `spatial-identity`. Use `auto` and pass the original instance view after the scale.
+
+```ini
+skeleton=NativeSkeletonBody,0,0,auto,0,vs-cb4,constant,1,vs-cb2
+vs-cb4=ref skeleton.config
+```
+
+This reads the three position coordinates at byte 48 of each 256-byte record relative to the selected view. The matrix buffer retains its own header. A missing or truncated identity view keeps the original draw. Omitting the ninth field keeps the existing single-source behaviour.
+
 ## Position shape keys
 
 Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.

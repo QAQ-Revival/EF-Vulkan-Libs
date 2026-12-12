@@ -47,6 +47,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.discard && !features.discard) return "missing discard capability";
             if (candidate.stats.features.skeleton && !features.skeleton) return "missing skeleton capability";
             if (candidate.stats.features.identity && !features.identity) return "missing spatial-identity capability";
+            if (candidate.stats.features.identityConfig && !features.identityConfig) return "missing identity-config capability";
             if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
             if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
