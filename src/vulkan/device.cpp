@@ -41,6 +41,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->opaque.data=std::make_shared<ef::Data>(*rt->transparent.data);
     rt->opaque.data->opaqueBlank=true;
     api.GetPhysicalDeviceMemoryProperties(gpu, &rt->memory);
+    rt->budget.start(gpu,rt->memory,p.apiVersion);
     u32 familyCount=0;
     api.GetPhysicalDeviceQueueFamilyProperties(gpu,&familyCount,nullptr);
     rt->families.resize(familyCount);
@@ -48,6 +49,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     queue.timestampPeriod=p.limits.timestampPeriod;
     try {
         rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
+        rt->kernels.advance_images(GetTickCount64());
         rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){
             Timing::Measure measure{rt->metrics.gpuCost};
             const auto result=rt->kernels.execute(path,cs);

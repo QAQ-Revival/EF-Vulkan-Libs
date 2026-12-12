@@ -7,6 +7,7 @@
 #include "frame/frame_clock.h"
 #include "frame/frame_trace.h"
 #include "frame/metrics.h"
+#include "frame/memory_budget.h"
 #include "frame/surface.h"
 #include "recording.h"
 #include "ui/probe.h"
@@ -25,6 +26,7 @@ struct Runtime {
     std::shared_mutex guard;
     VkDevice device{};
     VkPhysicalDeviceMemoryProperties memory{};
+    MemoryBudget budget;
     ef::Scripts scripts;
     ef::Activity activity;
     UiProbe uiProbe;

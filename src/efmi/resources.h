@@ -16,6 +16,10 @@ struct ImagePixels;
 // by a script owns its bytes, including snapshots used by a later draw.
 struct Data {
     std::shared_ptr<Texture> texture;
+    // The residency cache can drop a reproducible file image when idle.
+    // Writable images and game snapshots keep strong ownership above.
+    std::weak_ptr<Texture> fileTexture;
+    std::shared_ptr<Texture> uploaded() const {return texture?texture:fileTexture.lock();}
     std::filesystem::path file;
     // Script aliases follow this object. Draws pin one snapshot per version,
     // sharing its backing storage until the next write through any alias.

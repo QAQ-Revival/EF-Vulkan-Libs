@@ -13,6 +13,12 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     if (data->texture && (!write || (data->texture.use_count()==1 &&
         data->texture->format==VK_FORMAT_R8G8B8A8_UNORM))) return data->texture;
     auto old=data->texture;
+    // A write gets a private copy even when it starts from a cached
+    // file. Other views can continue sampling the unmodified source.
+    if (!old && !data->file.empty() && !data->gamePixels) {
+        old=files.get(*data);
+        if (old && !write) return old;
+    }
     ImagePixels pixels;
     const bool fromFile=!old && !data->file.empty();
     const bool fromGame=!old && bool(data->gamePixels);
@@ -67,6 +73,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
         if (AllocateMemory(d,&ai,nullptr,&t->memory)==VK_SUCCESS) break;
     }
     if (!t->memory || BindImageMemory(d,t->image,t->memory,0)!=VK_SUCCESS) return {};
+    t->allocation=requirements.size;
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image=t->image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=t->format;vi.components=t->components;
     vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,t->mips,0,1};
@@ -105,7 +112,11 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if (!finish(stats.imageWaitNs)) return {};
     ++stats.images;
-    data->texture=t;
+    if (fromFile && !write && !fromGame) files.add(*data,t);
+    else {
+        data->fileTexture.reset();
+        data->texture=t;
+    }
     return t;
 }
 bool Kernels::Impl::image_binding(const Register &r,Compute &cs,VkDescriptorImageInfo &image) {

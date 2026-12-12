@@ -60,9 +60,18 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
     ++rt->metrics.presents;
     VkPresentInfoKHR display=*info;
     VkSemaphore done{};
+    MemoryBudget sample;
+    VkDevice measure{};
     {
         std::unique_lock lock(rt->guard);
-        if (active.load()) sample_menu_key(GetTickCount64());
+        if (auto device=active.load()) {
+            const auto ms=GetTickCount64();
+            sample_menu_key(ms);
+            if (rt->budget.due(ms)) {
+                sample=rt->budget;
+                measure=device;
+            }
+        }
         if (active.load()) {
             rt->transitions.present(rt->clock.recording);
             if (rt->clock.present(GetTickCount64())) end_frame('P');
@@ -80,6 +89,16 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
             }
         }
         log_frame();
+    }
+    // Query the driver outside the recording lock. Keep releases separate
+    // from the query, with at most a few idle images retired per game frame.
+    if (measure) {
+        sample.sample();
+        std::unique_lock lock(rt->guard);
+        if (measure==active.load() && sample.next==rt->budget.next) {
+            rt->budget=sample;
+            rt->kernels.image_budget(sample.usage,sample.limit,sample.capacity);
+        }
     }
     return api.QueuePresentKHR(queue, &display);
 }

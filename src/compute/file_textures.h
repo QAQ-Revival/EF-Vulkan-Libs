@@ -1,0 +1,86 @@
+#pragma once
+#include "vulkan/resources/images.h"
+#include <algorithm>
+#include <map>
+#include <vector>
+
+namespace ef {
+// Only file-backed, immutable images have a reproducible source. The
+// cache holds their residency, recordings hold actual GPU lifetime.
+class FileTextures {
+    using Key=std::pair<std::filesystem::path,int>;
+    using Table=std::map<Key,std::shared_ptr<Texture>>;
+    Table files;
+    std::vector<Table::iterator> cold;
+    uint64_t now{},remaining{};
+    static Key key(const Data &d) {
+        // Only these two overrides alter the uploaded format. A view's
+        // linear/sRGB selection is handled separately by Texture::sampled.
+        const int overrideFormat=d.format=="r8g8b8a8_unorm_srgb"?29:d.format=="r8g8b8a8_unorm"?28:0;
+        return {d.file,overrideFormat};
+    }
+    static void link(Data &d,const std::shared_ptr<Texture> &t) {
+        d.fileTexture=t;
+        d.width=t->width;d.height=t->height;d.mips=t->mips;
+        d.image=true;d.fileInspected=true;
+        if (d.format.empty()) d.format="dxgi"+std::to_string(dxgi_format(t->format));
+    }
+public:
+    uint64_t bytes{},peak{},shared{},evicted{},freed{};
+    std::shared_ptr<Texture> get(Data &d) {
+        auto t=d.fileTexture.lock();
+        if (!t) {
+            auto it=files.find(key(d));
+            if (it==files.end()) return {};
+            t=it->second;
+            link(d,t);
+            ++shared;
+        }
+        t->lastSampleMs=now;
+        return t;
+    }
+    void add(Data &d,const std::shared_ptr<Texture> &t) {
+        files.emplace(key(d),t);
+        t->lastSampleMs=now;
+        bytes+=t->allocation;
+        peak=std::max(peak,bytes);
+        link(d,t);
+    }
+    void clear() {
+        cold.clear();
+        files.clear();
+        bytes=remaining=0;
+    }
+    // Re-evaluate once per budget sample. Leave frequently used outfits
+    // alone even when other applications have consumed the available heap.
+    void budget(uint64_t usage,uint64_t limit,uint64_t heap) {
+        constexpr uint64_t MiB=1024*1024;
+        cold.clear();
+        const auto headroom=std::min<uint64_t>(limit/10,1024*MiB);
+        const auto target=limit?limit-headroom:heap/6;
+        const auto used=limit?usage:bytes;
+        remaining=used>target?std::min(used-target,bytes):0;
+        if (!remaining || !target) return;
+        for (auto it=files.begin();it!=files.end();++it)
+            if (it->second.use_count()==1 && now-it->second->lastSampleMs>=2000) cold.push_back(it);
+        std::sort(cold.begin(),cold.end(),[](auto a,auto b){return a->second->lastSampleMs>b->second->lastSampleMs;});
+    }
+    void frame(uint64_t time) {
+        now=time;
+        // Spread driver destruction over multiple frames. A candidate can
+        // have become visible again since the budget sample.
+        for (unsigned n=0;remaining && !cold.empty() && n<4;) {
+            auto it=cold.back();
+            cold.pop_back();
+            auto &t=it->second;
+            if (t.use_count()!=1 || now-t->lastSampleMs<2000) continue;
+            ++evicted;
+            freed+=t->allocation;
+            bytes-=t->allocation;
+            remaining-=std::min(remaining,t->allocation);
+            files.erase(it);
+            ++n;
+        }
+    }
+};
+} // namespace ef

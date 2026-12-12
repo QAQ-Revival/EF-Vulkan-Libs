@@ -63,6 +63,14 @@ def add_line(row, line):
         row.update(("variants_" + k, v) for k, v in numbers(line).items())
     elif line.startswith("slowest frame="):
         row.update(("slowest_" + k, v) for k, v in numbers(line).items())
+    elif line.startswith("memory MiB "):
+        values = numbers(line)
+        if values.get("budget", 0) > 0 and "usage" in values:
+            row["usage_mib"] = values["usage"]
+            row["headroom_mib"] = values["budget"] - values["usage"]
+            row["budget_mib"] = values["budget"]
+        copy_values(row, values, {"capacity": "capacity_mib", "fileImages": "files_mib",
+                    "sharedFiles": "shares", "evictedFiles": "evicted", "released": "released_mib"})
     elif line.startswith("draw lock "):
         copy_values(row, numbers(line), {"waits": "lock_waits", "ms/frame": "lock_ms_f", "longestMs": "lock_max_ms"})
     elif line.startswith("compute CPU ms/frame "):
@@ -206,6 +214,16 @@ def summarize(rows):
     for key in sorted(common):
         if key.endswith("_f") and frames:
             out[key] = sum(r[key] * r["frames"] for r in rows) / frames
+    for key in ("usage_mib", "files_mib", "headroom_mib"):
+        if key in common:
+            values = (r[key] for r in rows)
+            if key == "headroom_mib":
+                out["min_" + key] = min(values)
+            else:
+                out["max_" + key] = max(values)
+    for key in ("shares", "evicted", "released_mib"):
+        if key in common:
+            out[key] = sum(r[key] for r in rows)
     if "graphics_setup_ms" in out:
         out["graphics_ms_s"] = out["graphics_setup_ms"] / seconds
     if "errors" in out:
@@ -259,6 +277,8 @@ def table(report, summary_only):
             columns += ("variants_built", "variants_failed", "variants_createMs", "variants_longestMs")
         if "slowest_intervalMs" in s:
             columns += ("slowest_intervalMs", "slowest_gamePipelineMs", "slowest_setupMs", "slowest_firstDrawMs")
+        if "max_files_mib" in s:
+            columns += ("usage_mib", "budget_mib", "files_mib", "evicted", "released_mib")
         print(" ".join(columns))
         for r in report["windows"]:
             print(" ".join(fmt(r.get(k)) for k in columns))
@@ -274,10 +294,13 @@ def table(report, summary_only):
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
+        ("Memory", "max_usage_mib min_headroom_mib max_files_mib shares evicted released_mib"),
     ):
         if label == "Variants" and "variants_built" not in s:
             continue
         if label == "Slowest" and "slowest_intervalMs" not in s:
+            continue
+        if label == "Memory" and "max_files_mib" not in s:
             continue
         print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
 

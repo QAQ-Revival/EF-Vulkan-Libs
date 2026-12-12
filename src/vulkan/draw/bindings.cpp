@@ -145,7 +145,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         write.descriptorType=b.descriptorType;
         if (next->image.imageView) {
             write.pImageInfo=&next->image;
-            if (!next->gameView) recording.pins.push_back(changes.at(b.binding).view->data->texture);
+            if (!next->gameView) recording.pins.push_back(changes.at(b.binding).view->data->uploaded());
         } else write.pBufferInfo=&next->buffer;
         writes.push_back(write);
         ++next;

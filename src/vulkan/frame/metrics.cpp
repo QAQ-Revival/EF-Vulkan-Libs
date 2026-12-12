@@ -50,6 +50,12 @@ void log_frame() {
                <<" rainSamples="<<std::exchange(rt->metrics.rainSamples,0ull)
                <<" unavailableRain="<<std::exchange(rt->metrics.unavailableRain,0ull)<<'\n';
     const auto compute=rt->kernels.take_stats();
+    constexpr double MiB=1024.0*1024;
+    rt->log<<"memory MiB usage="<<rt->budget.usage/MiB<<" budget="<<rt->budget.limit/MiB
+           <<" peak="<<rt->budget.peak/MiB<<" capacity="<<rt->budget.capacity/MiB
+           <<" fileImages="<<compute.fileBytes/MiB<<" peakFileImages="<<compute.peakFileBytes/MiB
+           <<" sharedFiles="<<compute.fileShares<<" evictedFiles="<<compute.evictedFiles
+           <<" released="<<compute.evictedBytes/MiB<<'\n';
     const auto perFrame=1.0/std::max(1u,frames);
     if (compute.compiled || compute.shared || compute.precompiled || compute.decoded || rt->metrics.graphicsSetup.ns) {
         rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled

@@ -96,6 +96,7 @@ add_library(efruntime STATIC
   src/shader/shader.h
 
   src/compute/context.h
+  src/compute/file_textures.h
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
   src/compute/image_upload.cpp
@@ -142,6 +143,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
+  src/vulkan/frame/memory_budget.cpp src/vulkan/frame/memory_budget.h
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
   src/vulkan/frame/text_shader.h
@@ -191,6 +193,10 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
+add_executable(residency_tests tests/residency.cpp)
+target_compile_definitions(residency_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(residency_tests PRIVATE efruntime user32)
+add_test(NAME residency COMMAND residency_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

@@ -23,6 +23,7 @@ struct ComputeStats {
     uint64_t samples{},sampledWaitNs{};
     uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
     uint64_t precompiled{},backgroundNs{},firstUseNs{};
+    uint64_t fileBytes{},peakFileBytes{},fileShares{},evictedFiles{},evictedBytes{};
     double sampledGpuNs{};
 };
 class Kernels {
@@ -38,6 +39,8 @@ public:
     void prewarm(std::vector<std::filesystem::path> files);
     void finish_prewarm();
     ComputeStats take_stats();
+    void advance_images(uint64_t ms);
+    void image_budget(uint64_t usage,uint64_t budget,uint64_t capacity);
     bool execute(const std::filesystem::path &file, Compute &cs);
     std::shared_ptr<Texture> image(const View &source);
 };

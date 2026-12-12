@@ -30,6 +30,16 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_window_memory_pressure_and_absent_extension(self):
+        first = window(extra="memory MiB usage=1100 budget=1024 fileImages=420 sharedFiles=2 evictedFiles=0 released=0\n")
+        second = window(extra="memory MiB usage=960 budget=1000 fileImages=280 sharedFiles=3 evictedFiles=4 released=140\n")
+        session, = parse(HEADER + first + second)
+        summary = report.summarize(session.windows)
+        self.assertEqual((summary["min_headroom_mib"], summary["max_files_mib"]), (-76, 420))
+        self.assertEqual((summary["shares"], summary["evicted"], summary["released_mib"]), (5, 4, 140))
+        absent, = parse(HEADER + window(extra="memory MiB usage=0 budget=0 fileImages=64\n"))
+        self.assertNotIn("max_usage_mib", report.summarize(absent.windows))
+
     def test_units_and_variable_length_windows(self):
         first = ("setup interval ms graphicsSetup=1333 patch(included)=50 textureDecode=24\n"
                  "variants deferred=4 immediate=1 candidates=8 built=2 failed=0 createMs=99 longestMs=60 firstDrawMs=23 firstPatchMs=2\n"

@@ -591,6 +591,25 @@ ${end} = OpLabel\n
     CHECK(samples[queries]*2==samples[0]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
+    {
+        // Force a small budget only in this test device. The first trim
+        // must preserve a draw pin, the second can reclaim and re-upload.
+        auto &k=ef::vk::rt->kernels;
+        ef::View one{std::make_shared<ef::Data>()},two{std::make_shared<ef::Data>()};
+        one.data->file=two.data->file=std::filesystem::absolute("gpu-case/Mods/glow.dds");
+        auto pin=k.image(one);
+        CHECK(pin && pin==k.image(two));
+        const auto tick=GetTickCount64();
+        k.advance_images(tick+3000);
+        k.image_budget(1ull<<30,1ull<<30,1ull<<30);
+        k.advance_images(tick+3010);
+        CHECK(pin==two.data->uploaded());
+        pin.reset();
+        k.image_budget(1ull<<30,1ull<<30,1ull<<30);
+        k.advance_images(tick+3020);
+        CHECK(!one.data->uploaded() && !two.data->uploaded());
+        CHECK(k.image(two) && two.data->width==2 && two.data->height==1);
+    }
     DestroyPipeline(d,pipeline,nullptr);
     DestroyPipelineLayout(d,layout,nullptr);
     DestroyDescriptorPool(d,descriptors,nullptr);

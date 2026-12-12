@@ -1,6 +1,7 @@
 #pragma once
 #include "kernels.h"
 #include "dispatch_cache.h"
+#include "file_textures.h"
 #include "efmi/small_kernels.h"
 #include "shader/shader.h"
 #include "vulkan/resources/images.h"
@@ -91,6 +92,7 @@ struct Kernels::Impl {
     bool lost{};
     ComputeStats stats;
     DispatchCache recent;
+    FileTextures files;
     using Clock=std::chrono::steady_clock;
     static uint64_t elapsed(Clock::time_point start) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();

@@ -38,6 +38,7 @@ bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkG
 void Kernels::Impl::clear_cache() {
     cancel_prewarm();
     recent.reset();
+    files.clear();
     clear_sparse();
     paths.clear();
     reported.clear();
@@ -90,9 +91,21 @@ void Kernels::prewarm(std::vector<std::filesystem::path> files) {
 void Kernels::finish_prewarm() {
     if (context && context->worker.joinable()) context->worker.join();
 }
+void Kernels::advance_images(uint64_t ms) {
+    if (context) context->files.frame(ms);
+}
+void Kernels::image_budget(uint64_t usage,uint64_t budget,uint64_t capacity) {
+    if (context) context->files.budget(usage,budget,capacity);
+}
 ComputeStats Kernels::take_stats() {
     if (!context) return {};
     auto result=std::exchange(context->stats,ComputeStats{});
+    auto &files=context->files;
+    result.fileBytes=files.bytes;
+    result.peakFileBytes=files.peak;
+    result.fileShares=std::exchange(files.shared,0ull);
+    result.evictedFiles=std::exchange(files.evicted,0ull);
+    result.evictedBytes=std::exchange(files.freed,0ull);
     result.precompiled=context->precompiled.exchange(0);
     result.backgroundNs=context->backgroundNs.exchange(0);
     return result;
