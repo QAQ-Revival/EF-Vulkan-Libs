@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 #include <MinHook.h>
 #include "rules.h"
+#include "shader.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -16,7 +17,7 @@
 namespace {
 using ef::u32;
 namespace fs = std::filesystem;
-#define BASE_API(X) X(CreateDevice) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceMemoryProperties) \
+#define BASE_API(X) X(CreateDevice) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceQueueFamilyProperties) \
     X(CreateBuffer) X(GetBufferMemoryRequirements) X(AllocateMemory) X(BindBufferMemory) X(MapMemory) \
     X(UnmapMemory) X(FreeMemory) X(DestroyBuffer) X(DestroyDevice) X(BeginCommandBuffer) X(FreeCommandBuffers) X(DestroyCommandPool) X(AllocateCommandBuffers) \
     X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdDrawIndexed) X(QueuePresentKHR) \
@@ -63,6 +64,8 @@ struct Runtime {
     VkDevice device{};
     VkPhysicalDeviceMemoryProperties memory{};
     ef::Program rules;
+    ef::Scripts scripts;
+    ef::Kernels kernels;
     std::map<fs::path, Upload> uploads;
     std::unordered_map<const ef::Rule *, Mesh> meshes;
     std::unordered_map<VkBuffer, Region> buffers;
@@ -75,6 +78,8 @@ struct Runtime {
     fs::path base;
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
+    std::chrono::steady_clock::time_point started;
+    bool drew{}, reloadKey{};
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -169,16 +174,30 @@ bool prepare(const ef::Rule &rule, Mesh &m) {
 
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkDevice *device) {
-    const auto result = api.CreateDevice(gpu, info, allocator, device);
-    if (result != VK_SUCCESS || active.load()) return result;
     VkPhysicalDeviceProperties p;
     api.GetPhysicalDeviceProperties(gpu, &p);
-    if (p.vendorID != 0x10de || p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) return result;
+    if (active.load() || p.vendorID != 0x10de || p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        return api.CreateDevice(gpu,info,allocator,device);
+    auto request=*info;
+    ef::ComputeQueue queue;
+    bool reserved=queue.reserve(gpu,request,api.GetPhysicalDeviceQueueFamilyProperties);
+    auto result=api.CreateDevice(gpu,&request,allocator,device);
+    if (result!=VK_SUCCESS && reserved) {
+        queue.family=UINT32_MAX;
+        result=api.CreateDevice(gpu,info,allocator,device);
+    }
+    if (result!=VK_SUCCESS) return result;
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
     api.GetPhysicalDeviceMemoryProperties(gpu, &rt->memory);
     try {
+        rt->kernels.start(*device,rt->memory,queue,api.device,rt->log);
+        rt->scripts.set_dispatch([](const fs::path &path,ef::Compute &cs){return rt->kernels.execute(path,cs);});
+        rt->scripts.load(rt->base / "Mods");
+        const auto &stats=rt->scripts.stats();
+        rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
+               <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family<<std::endl;
         rt->rules = ef::load(rt->base / "Mods");
         for (auto &[hash, rules] : rt->rules.by_hash) for (auto &rule : rules) if (rule.replacement) {
             Mesh m;
@@ -190,8 +209,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
         rt->rules = {};
     }
-    rt->last = std::chrono::steady_clock::now();
-    track_meshes.store(!rt->meshes.empty());
+    rt->started=rt->last = std::chrono::steady_clock::now();
+    track_meshes.store(!rt->meshes.empty() || rt->scripts.stats().selectors);
     active.store(*device);
     return result;
 }
@@ -201,6 +220,8 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
         track_meshes.store(false);
+        rt->scripts=ef::Scripts{};
+        rt->kernels.stop();
         for (auto &[file, u] : rt->uploads) release(u);
         rt->uploads.clear();
         rt->buffers.clear();
@@ -217,7 +238,9 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
 
 VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *b) {
     auto r = api.CreateBuffer(d, i, a, b);
-    if (r == VK_SUCCESS && d == active.load() && (i->usage & VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) {
+    if (r == VK_SUCCESS && d == active.load() && (i->usage & (VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT))) {
         std::unique_lock lock(rt->guard);
         rt->buffers[*b] = {nullptr, 0, i->size};
     }

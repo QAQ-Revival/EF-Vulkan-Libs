@@ -1,0 +1,91 @@
+#include "shader.h"
+#include <spirv_reflect.h>
+#include <glslang/Public/ShaderLang.h>
+#include <glslang/Public/ResourceLimits.h>
+#include <SPIRV/GlslangToSpv.h>
+#include <algorithm>
+#include <mutex>
+#include <regex>
+
+namespace ef {
+Interface reflect(std::span<const u32> words) {
+    Interface out;
+    SpvReflectShaderModule module{};
+    if (spvReflectCreateShaderModule(words.size_bytes(),words.data(),&module)!=SPV_REFLECT_RESULT_SUCCESS) return out;
+    // Descriptor binding numbers need not follow the order of the shader's
+    // declarations. EFMI addresses CBs and views by declaration order.
+    std::unordered_map<u32,size_t> order;
+    for (size_t pos=5;pos<words.size();) {
+        auto n=words[pos]>>16;
+        if (!n || n>words.size()-pos) break;
+        if ((words[pos]&65535)==SpvOpVariable && n>=4) order.emplace(words[pos+2],pos);
+        pos+=n;
+    }
+    std::vector<const SpvReflectDescriptorBinding *> bindings;
+    for (u32 i=0;i<module.descriptor_binding_count;++i) bindings.push_back(module.descriptor_bindings+i);
+    std::sort(bindings.begin(),bindings.end(),[&](auto a,auto b){return order.at(a->spirv_id)<order.at(b->spirv_id);});
+    for (auto *b:bindings) {
+        Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
+        if (b->block.member_count) {
+            const auto &member=b->block.members[b->block.member_count-1];
+            r.stride=member.array.stride;
+            if (!r.stride && member.type_description) r.stride=member.type_description->traits.array.stride;
+        }
+        out.bindings.push_back(r);
+        switch (r.type) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: out.cb.push_back(r); break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: out.t.push_back(r);break;
+        default:break;
+        }
+    }
+    spvReflectDestroyShaderModule(&module);
+    return out;
+}
+
+std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits stage, std::string &error) {
+    static bool initialized=glslang::InitializeProcess();
+    if (!initialized) return {};
+    auto lang=stage==VK_SHADER_STAGE_COMPUTE_BIT?EShLangCompute:
+        stage==VK_SHADER_STAGE_VERTEX_BIT?EShLangVertex:EShLangFragment;
+    // t120 in EFMI is a table of registers. A constant buffer has the
+    // same 16-byte layout and requires no extra image for each dispatch.
+    static const std::regex params(R"(Texture1D\s*<\s*float4\s*>\s*IniParams\s*:\s*register\s*\(\s*t120\s*\)\s*;)",std::regex::icase);
+    std::string src=std::regex_replace(std::string(source),params,
+        "cbuffer EFParameters : register(b15) { float4 IniParams[256]; };");
+    const char *text=src.c_str();
+    glslang::TShader shader(lang);
+    shader.setStrings(&text,1);
+    shader.setEntryPoint("main"); shader.setSourceEntryPoint("main");
+    shader.setPreamble(lang==EShLangCompute?"#define COMPUTE_SHADER 1\n":lang==EShLangVertex?
+        "#define VERTEX_SHADER 1\n":"#define PIXEL_SHADER 1\n");
+    shader.setEnvInput(glslang::EShSourceHlsl,lang,glslang::EShClientVulkan,100);
+    shader.setEnvClient(glslang::EShClientVulkan,glslang::EShTargetVulkan_1_1);
+    shader.setEnvTarget(glslang::EShTargetSpv,glslang::EShTargetSpv_1_3);
+    shader.setHlslIoMapping(true);
+    shader.setAutoMapLocations(true);
+    shader.setAutoMapBindings(true);
+    shader.setShiftBinding(glslang::EResTexture,32);
+    shader.setShiftBinding(glslang::EResSsbo,32);
+    shader.setShiftBinding(glslang::EResUav,192);
+    shader.setShiftBinding(glslang::EResImage,192);
+    shader.setShiftBinding(glslang::EResSampler,224);
+    const auto flags=EShMessages(EShMsgReadHlsl|EShMsgHlslOffsets|EShMsgVulkanRules|EShMsgSpvRules);
+    if (!shader.parse(GetDefaultResources(),100,false,flags)) { error=shader.getInfoLog();return {}; }
+    glslang::TProgram program;
+    program.addShader(&shader);
+    if (!program.link(flags) || !program.mapIO()) {error=program.getInfoLog();return {};}
+    auto *ir=program.getIntermediate(lang);
+    if (!ir) return {};
+    glslang::SpvOptions options;
+    options.disableOptimizer=false;options.validate=true;
+    std::vector<u32> words;
+    spv::SpvBuildLogger logger;
+    glslang::GlslangToSpv(*ir,words,&logger,&options);
+    error=logger.getAllMessages();
+    if (error.find("error:")!=std::string::npos) return {};
+    return words;
+}
+}

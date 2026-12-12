@@ -111,7 +111,7 @@ struct Pool {
     std::vector<Entry> objects;
 };
 struct Trigger {
-    Id command{};
+    Id command{}, post{};
     u32 count{};
     int first=-1, base=INT_MIN, priority{};
     float filter{};
@@ -485,7 +485,9 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 code.push_back({Op::Bind,Id(transfers.size()-1)});
             } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||
                 key=="cull" || key=="blend" || key=="topology" || key=="depth_enable" || key=="sampler" ||
-                key=="max_executions_per_frame" || key=="scissor_enable" || key=="blend_factor" || key=="alpha"))
+                key=="max_executions_per_frame" || key=="scissor_enable" || key=="blend_factor" || key=="alpha" ||
+                key=="stencil_enable" || key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" ||
+                key=="front" || key=="back" || key=="mask[0]" || key=="od"))
                 continue;
             else if (!key.empty()) bad("unsupported "+key.substr(0,50));
         } catch (const Fault &e) {
@@ -584,6 +586,10 @@ void Scripts::Impl::load_file(const File &f) {
             ++stats.overrides;
             if (t.count) { counts.insert(t.count); ++stats.selectors; }
             compile(key,s,f.dir);
+            if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
+                t.post=intern("#drawpost"+std::to_string(stats.sections));
+                compile(t.post,s,f.dir,true);
+            }
             triggers[hash].push_back(t);
         } else {
             if (s.name.starts_with("customshader")) ++stats.shaders;
@@ -747,6 +753,8 @@ float Scripts::Impl::read(Id id) {
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n=="true") return 1;
     if (n=="frame_number") return float(frameNo);
+    if (n=="vs") return input?input->vertexFilter:-1;
+    if (n=="ps") return input?input->pixelFilter:-1;
     if (n=="draw_number") return float(serial);
     if (n=="draw_type") return input?4.f:0.f;
     if (n=="index_count") return input?float(input->count):0;
@@ -1108,6 +1116,8 @@ Output Scripts::execute(const Input &draw) {
             ++m.stats.matches;
             m.run(t.command);
         }
+        for (const auto &t:it->second) if (t.post && t.count==draw.count &&
+            (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
     } catch (const Fault &e) {
         m.record_fault(e.what);
         result.draws.clear();

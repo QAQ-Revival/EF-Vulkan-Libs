@@ -51,6 +51,7 @@ struct Input {
     u32 width = 1, height = 1;
     std::array<u32, 16> vsSize{}, psSize{};
     std::array<u32, 128> imageHashes{};
+    float vertexFilter=-1, pixelFilter=-1;
     std::function<View(std::string_view)> resolve;
 };
 struct Packet {
