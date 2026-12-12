@@ -252,6 +252,16 @@ static void sample_draw(State &s,const Layout &layout,const ef::Input &in,const 
             else row<<entry->buffer.range;
             auto window=binding_view(s,layout,"vs-cb"+std::to_string(index));
             row<<" window="<<index<<"/"<<window.size();
+            if (in.outputs) {
+                ef::PoseSample pose;
+                for (const auto &part:out.draws) pose.add(part,index,layout.wide?layout.blendOffset:UINT32_MAX);
+                if (pose.configs || pose.vertices) {
+                    row<<" config="<<std::hex<<pose.config<<" pos="<<pose.positions<<"/"<<pose.history
+                       <<" blend="<<pose.blend<<" bones="<<pose.current<<"/"<<pose.previous<<std::dec
+                       <<" sampled="<<pose.configs<<","<<pose.vertices<<","<<pose.oldVertices<<","
+                       <<pose.matrices<<","<<pose.oldMatrices;
+                }
+            }
             if (window.size()<256 || !window.data || !window.data->mapped) continue;
             window.length=256;
             auto bytes=window.read();
@@ -330,7 +340,7 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         return v;
     };
     auto result=[&]{ Timing::Measure timer{rt->scriptCost};return rt->scripts.execute(in); }();
-    if (rt->sampleStart) sample_draw(s,layout,in,result);
+    if (rt->sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->bindCost};
     ++rt->scripted;
     if (result.failed) {++rt->fallback;return false;}
@@ -354,6 +364,7 @@ bool scripted_draw(VkCommandBuffer cmd,State &s,u32 hash,u32 count,u32 instances
         ++rt->fallback;
         return false;
     }
+    if (rt->sampleStart) sample_draw(s,layout,in,result);
     for(auto &item:batch) record_packet(cmd,s,layout,item);
     ++rt->replaced;
     return result.skip;

@@ -11,6 +11,7 @@
 #include "activity.h"
 #include "frame_clock.h"
 #include "depth_probe.h"
+#include "pose_sample.h"
 #include "mesh_cache.h"
 #include "text_shader.h"
 #include "upload_ranges.h"
@@ -109,6 +110,7 @@ struct Layout {
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
     VkPipeline wide{};
+    u32 blendOffset=UINT32_MAX;
     VkPipeline fx{},wideFx{};
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};
@@ -658,6 +660,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             auto attrs=std::vector(input.pVertexAttributeDescriptions,input.pVertexAttributeDescriptions+input.vertexAttributeDescriptionCount);
             bool change=false;
             for(auto &attr:attrs) if (attr.binding==2 && attr.format==VK_FORMAT_R8G8B8A8_UINT) {
+                layout.blendOffset=attr.offset;
                 attr.format=VK_FORMAT_R16G16B16A16_UINT;
                 change=true;
             }

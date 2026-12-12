@@ -2,6 +2,7 @@
 #include "small_kernels.h"
 #include "frame_clock.h"
 #include "depth_probe.h"
+#include "pose_sample.h"
 #include "mesh_cache.h"
 #include "upload_ranges.h"
 #include <cstring>
@@ -53,6 +54,32 @@ int main() {
     generated.submission(1,500,21,true,true);
     CHECK(!generated.before_script(22) && !generated.present(23));
     CHECK(generated.marker(10,24));
+    ef::Slots model;
+    model.wideBlend=true;
+    model.ib=allocate(4);model.ib.data->stride=2;
+    word<uint16_t>(model.ib,1)=1;
+    model.vb[0]=allocate(32);model.vb[0].data->stride=16;
+    model.vb[3]=model.vb[0].copy();
+    model.vb[2]=allocate(32);model.vb[2].data->stride=16;
+    for (int i=0;i<4;++i) word<uint16_t>(model.vb[2],12+i)=1;
+    model.vsCB[2]=allocate(256);
+    word<unsigned>(model.vsCB[2],20)=1536;
+    word<unsigned>(model.vsCB[2],21)=1600;
+    model.vs[0]=allocate(1620*16);
+    auto sample=[&] {
+        ef::PoseSample result;
+        result.add({model,ef::Draw{1,1,0},1,0},2,8);
+        return result;
+    };
+    const auto firstPose=sample();
+    CHECK(firstPose.vertices==1 && firstPose.positions==firstPose.history && firstPose.matrices==4 && firstPose.oldMatrices==4);
+    model.vs[0].write()[1539*16]=1;
+    CHECK(sample().current==firstPose.current);
+    model.vs[0].write()[1542*16]=2;
+    model.vb[0].write()[16]=1;
+    const auto moved=sample();
+    CHECK(moved.current!=firstPose.current && moved.previous==firstPose.previous);
+    CHECK(moved.positions!=firstPose.positions && moved.history==firstPose.history);
     ef::UploadRanges ranges;
     std::array<unsigned char,1024> page;
     page.fill(255);
