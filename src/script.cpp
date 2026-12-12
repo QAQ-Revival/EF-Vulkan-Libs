@@ -1913,10 +1913,16 @@ Output Scripts::execute(const Input &draw) {
     auto &m=*impl;
     auto it=m.triggers.find(draw.hash);
     if (it==m.triggers.end()) return result;
-    m.slots={};
-    m.targets={};
+    // Clear the registers materialized by the last draw. Avoid building
+    // temporary arrays of empty views for every unused shader slot.
+    auto unbind=[](auto &range) {
+        for (auto &v:range) if (v.data || v.original!=-1) v={};
+    };
+    m.slots.ib={};m.slots.wideBlend=false;
+    unbind(m.slots.vb);unbind(m.slots.vsCB);unbind(m.slots.psCB);
+    unbind(m.slots.vs);unbind(m.slots.ps);unbind(m.targets);
     m.snapshots.clear();
-    m.cs.inputs={};m.cs.uav={};m.cs.cb={};
+    unbind(m.cs.inputs);unbind(m.cs.uav);unbind(m.cs.cb);
     // A mapped buffer can change between two calls even in one frame.
     m.instance.source.reset();
     m.input=&draw;
