@@ -1,0 +1,13 @@
+// Owned by a command buffer until its next successful begin, or until its
+// pool is reset or destroyed. Queue presentation does not imply completion.
+struct Page {
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
+    unsigned char *ptr{};
+    size_t capacity{}, used{};
+};
+struct Recording {
+    std::vector<std::shared_ptr<void>> pins;
+    std::vector<Page> pages;
+    std::vector<VkDescriptorPool> descriptors;
+};

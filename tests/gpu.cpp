@@ -25,7 +25,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 int main() {
-    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0};
+    const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 0};
     const float vertices[]{-1,-1, 1,-1, 0,1};
     std::filesystem::create_directories("gpu-case/Mods");
     std::ofstream("gpu-case/Mods/m.ib", std::ios::binary).write(reinterpret_cast<const char*>(indices+3),6);
@@ -37,9 +37,24 @@ int main() {
         << "[ResourceVB]\nfilename=m.vb\nstride=8\n"
         << "[TextureOverrideSkip]\nhash=" << std::setw(8) << ef::crc32c(indices+3,6) << "\nhandling=skip\n"
         << "[TextureOverrideMissing]\nhash=" << std::setw(8) << ef::crc32c(indices+6,6)
-        << "\nhandling=skip\nib=ResourceMissing\ndrawindexed=3,0,0\n";
+        << "\nhandling=skip\nib=ResourceMissing\ndrawindexed=3,0,0\n"
+        << "[TextureOverrideScript]\nhash="<<std::setw(8)<<ef::crc32c(indices+12,6)
+        << "\nmatch_index_count=3\nmatch_first_index=12\nif DRAW_TYPE == 4\nrun=CommandListTriangle\nendif\n"
+        << "[CommandListTriangle]\nhandling=skip\nrun=CustomShaderPosition\nib=ResourceIB\nvb0=ref ResourceOutput\ndrawindexed=3,0,0\n"
+        << "[ResourceOutput]\ntype=RWStructuredBuffer\nstride=8\narray=3\n"
+        << "[CustomShaderPosition]\ncs=triangle.hlsl\ncs-u0=ref ResourceOutput\ncs-t0=ref ResourceVB\nx0=1\ndispatch=3,1,1\n";
+    std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
+        Texture1D<float4> IniParams : register(t120);
+        RWStructuredBuffer<float2> Out : register(u0);
+        StructuredBuffer<float2> Base : register(t0);
+        [numthreads(1,1,1)]
+        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x;}
+    )";
     CHECK(start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion=VK_API_VERSION_1_2;
+    ii.pApplicationInfo=&app;
     VkInstance instance;
     VK(vkCreateInstance(&ii,nullptr,&instance));
     u32 n = 0;
@@ -149,12 +164,12 @@ int main() {
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=4;
+    qpi.queryType=VK_QUERY_TYPE_OCCLUSION; qpi.queryCount=5;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
-    vkCmdResetQueryPool(cmd,qp,0,4);
+    vkCmdResetQueryPool(cmd,qp,0,5);
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass; rbi.framebuffer=fb; rbi.renderArea=scissor;
     vkCmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
@@ -162,7 +177,7 @@ int main() {
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
-    for (u32 i=0;i<4;++i) {
+    for (u32 i=0;i<5;++i) {
         vkCmdBeginQuery(cmd,qp,i,0);
         CmdDrawIndexed(cmd,3,1,i*3,0,0);
         vkCmdEndQuery(cmd,qp,i);
@@ -173,12 +188,12 @@ int main() {
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
-    u32 samples[4]{};
-    VK(vkGetQueryPoolResults(d,qp,0,4,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched:";
+    u32 samples[5]{};
+    VK(vkGetQueryPoolResults(d,qp,0,5,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
+    std::cout << "replace, skip, missing, unmatched, scripted compute:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
-    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3]);
+    CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     vkDestroyPipeline(d,pipeline,nullptr);

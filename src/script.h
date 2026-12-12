@@ -16,6 +16,7 @@ struct Data {
     std::filesystem::path file;
     Bytes bytes;
     std::string format;
+    std::function<Bytes()> fetch;
     u32 stride{}, width{}, height{};
     uint64_t revision{};
     bool image{};

@@ -82,7 +82,7 @@ struct Expr {
 };
 enum class Op : unsigned char {
     Branch, Jump, Set, SetPool, Call, Alias, Bind, Clear, Skip, Draw, Instanced, Dispatch,
-    Check, Wide, Invalid, Render
+    Check, Wide, Invalid, Render, Store
 };
 struct Instruction {
     Op op;
@@ -113,6 +113,7 @@ struct Pool {
 struct Trigger {
     Id command{}, post{};
     u32 count{};
+    bool indexRule{};
     int first=-1, base=INT_MIN, priority{};
     float filter{};
 };
@@ -450,6 +451,10 @@ void Scripts::Impl::compile(Id id,const Section &section,const fs::path &dir,boo
                 code.push_back({op,arguments(value)});
             } else if (key=="checktextureoverride") {
                 code.push_back({Op::Check,resolve(value)});
+            } else if (key=="store") {
+                auto p=split(value);
+                if (p.size()!=3) throw Fault{"store"};
+                code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
             } else if (key=="clear") {
                 code.push_back({Op::Clear,resolve(split(value,' ')[0])});
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
@@ -580,11 +585,13 @@ void Scripts::Impl::load_file(const File &f) {
                 else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
                 else if (k=="match_priority") t.priority=number(v,0);
                 else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
+                else if (k=="handling" && v=="skip") t.indexRule=true;
                 else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++stats.callbacks;
             }
             if (!hash) continue;
             ++stats.overrides;
-            if (t.count) { counts.insert(t.count); ++stats.selectors; }
+            if (t.count) { counts.insert(t.count); ++stats.selectors; t.indexRule=true; }
+            else if (t.indexRule) anyCount=true;
             compile(key,s,f.dir);
             if (std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");})) {
                 t.post=intern("#drawpost"+std::to_string(stats.sections));
@@ -922,7 +929,7 @@ void Scripts::Impl::check_texture(int i,unsigned depth) {
     const auto it=triggers.find(input->imageHashes[i]);
     if (it==triggers.end()) return;
     auto before=std::exchange(textureSlot,i);
-    for (auto &t:it->second) if (!t.count) run(t.command,depth+1);
+    for (auto &t:it->second) if (!t.indexRule) run(t.command,depth+1);
     textureSlot=before;
 }
 
@@ -965,6 +972,9 @@ void Scripts::Impl::run(Id id,unsigned depth) {
             const auto &transfer=transfers[i.a];
             const auto &to=transfer.to;
             auto value=source(transfer.from);
+            if (!value && transfer.from.name && (symbols[to.name].name=="ib" ||
+                symbols[to.name].name.starts_with("vb")) && symbols[transfer.from.name].name.starts_with("resource") &&
+                !declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
             View &dst=view(to.name,to.index);
             if (transfer.copy && value) {
                 auto previous=dst.data;
@@ -988,6 +998,15 @@ void Scripts::Impl::run(Id id,unsigned depth) {
                 dst=std::move(value);
                 if (!to.index && symbols[to.name].name.starts_with("resource")) symbols[to.name].assigned=true;
             }
+            break;
+        }
+        case Op::Store: {
+            auto &src=view(i.b);
+            auto data=src.read();
+            const size_t at=positive(eval(i.c))*4ull;
+            if (at+4>data.size()) throw Fault{"store bounds"};
+            float v;memcpy(&v,data.data()+at,4);
+            set(i.a,v);
             break;
         }
         case Op::Clear: {
@@ -1088,12 +1107,12 @@ void Scripts::persist(const fs::path &path) {
     fs::rename(tmp,path,ec);
     if (!ec) impl->dirty=false;
 }
-bool Scripts::wants_count(u32 count) const { return impl->counts.contains(count); }
+bool Scripts::wants_count(u32 count) const { return impl->anyCount || impl->counts.contains(count); }
 bool Scripts::interested(u32 hash,u32 count,u32 first) const {
     auto it=impl->triggers.find(hash);
     if (it==impl->triggers.end()) return false;
     for (auto &t:it->second)
-        if (t.count==count && (t.first<0 || u32(t.first)==first)) return true;
+        if (t.indexRule && (!t.count || t.count==count) && (t.first<0 || u32(t.first)==first)) return true;
     return false;
 }
 Output Scripts::execute(const Input &draw) {
@@ -1110,13 +1129,13 @@ Output Scripts::execute(const Input &draw) {
     if (draw.number) m.serial=draw.number; else ++m.serial;
     try {
         for (const auto &t:it->second) {
-            if (t.count!=draw.count || (t.first>=0 && u32(t.first)!=draw.first) ||
+            if (!t.indexRule || (t.count && t.count!=draw.count) || (t.first>=0 && u32(t.first)!=draw.first) ||
                 (t.base!=INT_MIN && t.base!=draw.base)) continue;
             result.matched=true;
             ++m.stats.matches;
             m.run(t.command);
         }
-        for (const auto &t:it->second) if (t.post && t.count==draw.count &&
+        for (const auto &t:it->second) if (t.post && t.indexRule && (!t.count || t.count==draw.count) &&
             (t.first<0 || u32(t.first)==draw.first) && (t.base==INT_MIN || t.base==draw.base)) m.run(t.post);
     } catch (const Fault &e) {
         m.record_fault(e.what);

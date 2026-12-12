@@ -8,6 +8,7 @@
 namespace ef {
 bool Data::load() {
     if (!bytes.empty()) return true;
+    if (fetch) { bytes=fetch();fetch={};return !bytes.empty(); }
     if (file.empty() || image) return false;
     std::ifstream f(file, std::ios::binary | std::ios::ate);
     auto length = f.tellg();

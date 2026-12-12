@@ -1,0 +1,130 @@
+struct BatchDraw {
+    Bound ib{};
+    VkIndexType type{};
+    std::array<Bound,16> vb{};
+    VkPipeline pipeline{};
+    ef::Draw draw{};
+    u32 instances{},start{};
+    struct Set { u32 slot; VkDescriptorSet original, replacement; std::vector<u32> offsets; };
+    std::vector<Set> sets;
+};
+
+int slot_of(std::string_view name,std::string_view prefix) {
+    if (!name.starts_with(prefix)) return -1;
+    int n=0;
+    for(char c:name.substr(prefix.size())) {
+        if (c<'0' || c>'9' || n>127) return -1;
+        n=n*10+c-'0';
+    }
+    return n;
+}
+
+ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
+    auto buf=rt->buffers.find(b.buffer);
+    if (buf==rt->buffers.end() || b.offset>=buf->second.size) return {};
+    length=std::min(length,buf->second.size-b.offset);
+    auto data=std::make_shared<ef::Data>();
+    data->stride=stride;
+    data->fetch=[b,length] {
+        auto bytes=mapped_bytes(b,length);
+        return ef::Bytes(bytes.begin(),bytes.end());
+    };
+    return {data,0,size_t(length),id};
+}
+
+Bound geometry(VkCommandBuffer cmd,const ef::View &v) {
+    if (!v.data) return {};
+    if (!v.data->file.empty() && !v.data->revision) {
+        auto [entry,inserted]=rt->uploads.try_emplace(v.data->file);
+        if (inserted) {
+            entry->second=std::shared_ptr<Upload>(new Upload{},[](Upload *p){release(*p);delete p;});
+            if (!upload(v.data->file,*entry->second)) return {};
+        }
+        if (entry->second->bytes<=v.offset) return {};
+        rt->recordings[cmd].pins.push_back(entry->second);
+        return {entry->second->buffer,v.offset};
+    }
+    return stream(cmd,v.read());
+}
+
+bool prepare_packet(VkCommandBuffer cmd,const State &s,const Layout &layout,
+    const ef::Input &in,const ef::Packet &packet,BatchDraw &draw) {
+    draw.draw=packet.draw;draw.instances=packet.instances;draw.start=packet.start;
+    if (!draw.instances || !draw.draw.count) return false;
+    const auto &slots=packet.slots;
+    if (slots.ib.original==-2) return false;
+    if (slots.ib.data && slots.ib.original<0) {
+        const auto &f=slots.ib.data->format;
+        auto width=f=="r16_uint"?2u:f=="r32_uint"?4u:slots.ib.data->stride;
+        if (width!=2 && width!=4) return false;
+        auto data=slots.ib.read();
+        if ((uint64_t(draw.draw.first)+draw.draw.count)*width>data.size()) return false;
+        draw.ib=geometry(cmd,slots.ib);
+        if (!draw.ib.buffer || draw.ib.offset%width!=0) return false;
+        draw.type=width==2?VK_INDEX_TYPE_UINT16:VK_INDEX_TYPE_UINT32;
+        u32 largest=0,smallest=UINT32_MAX;
+        for (size_t i=draw.draw.first;i<uint64_t(draw.draw.first)+draw.draw.count;++i) {
+            const auto idx=index_at(data.data(),i,width);
+            largest=std::max(largest,idx);smallest=std::min(smallest,idx);
+        }
+        if (int64_t(smallest)+draw.draw.base<0) return false;
+        for (size_t j=0;j<16;++j) {
+            if (!layout.stride[j]) continue;
+            const auto &v=slots.vb[j];
+            if (!v.data || v.original>=0 || !s.vb[j].buffer) return false;
+            auto stride=v.data->stride?v.data->stride:layout.stride[j];
+            if (layout.stride[j]!=stride || int64_t(largest)+draw.draw.base>=int64_t(v.size()/stride)) return false;
+            draw.vb[j]=geometry(cmd,v);
+            if (!draw.vb[j].buffer) return false;
+        }
+    } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
+               draw.draw.base!=in.base) return false;
+    return true;
+}
+
+void record_packet(VkCommandBuffer cmd, const State &s, const Layout &layout, const BatchDraw &draw) {
+    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
+    for (u32 i=0;i<draw.vb.size();++i)
+        if (draw.vb[i].buffer) api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
+    if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
+    api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
+    if (draw.ib.buffer) {
+        if (s.indexSize) api.CmdBindIndexBuffer2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
+        else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
+    }
+    for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
+        if (s.sized[i]) api.CmdBindVertexBuffers2(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset,&s.sizes[i],nullptr);
+        else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
+    }
+    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
+}
+
+bool scripted_draw(VkCommandBuffer cmd,const State &s,u32 hash,u32 count,u32 instances,u32 first,int base,u32 start) {
+    auto found=rt->pipelines.find(s.pipeline);
+    if (found==rt->pipelines.end()) return false;
+    auto &layout=found->second;
+    ef::Input in{hash,count,first,instances,start};
+    in.base=base;in.width=rt->windowW;in.height=rt->windowH;
+    in.resolve=[&](std::string_view name)->ef::View {
+        if (auto i=slot_of(name,"vb");i>=0 && i<16)
+            return game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,layout.stride[i],i);
+        if (name=="ib") return game_view(s.ib,s.indexSize?s.indexSize:VK_WHOLE_SIZE,s.type==VK_INDEX_TYPE_UINT16?2:4,16);
+        return {};
+    };
+    auto result=rt->scripts.execute(in);
+    ++rt->scripted;
+    if (result.failed) {++rt->fallback;return false;}
+    if (result.draws.empty()) {
+        if (result.skip) ++rt->skipped;
+        return result.skip;
+    }
+    if (!layout.fixed) {++rt->unavailable;return false;}
+    std::vector<BatchDraw> batch(result.draws.size());
+    for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i])) {
+        ++rt->fallback;
+        return false;
+    }
+    for(auto &item:batch) record_packet(cmd,s,layout,item);
+    ++rt->replaced;
+    return result.skip;
+}

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <fstream>
 #include <map>
+#include <utility>
 #include <mutex>
 #include <shared_mutex>
 
@@ -22,7 +23,7 @@ namespace fs = std::filesystem;
     X(UnmapMemory) X(FreeMemory) X(DestroyBuffer) X(DestroyDevice) X(BeginCommandBuffer) X(FreeCommandBuffers) X(DestroyCommandPool) X(AllocateCommandBuffers) \
     X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdDrawIndexed) X(QueuePresentKHR) \
     X(CreateGraphicsPipelines) X(DestroyPipeline) X(CmdBindPipeline) X(BindBufferMemory2) \
-    X(CmdBindVertexBuffers2) X(CmdBindIndexBuffer2) X(MapMemory2) X(UnmapMemory2)
+    X(ResetCommandPool) X(DestroyDescriptorPool) X(CmdBindVertexBuffers2) X(CmdBindIndexBuffer2) X(MapMemory2) X(UnmapMemory2)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
     PFN_vkGetDeviceProcAddr device;
@@ -34,11 +35,15 @@ struct Loader {
 struct Region { VkDeviceMemory memory; VkDeviceSize offset, size; };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
 struct Bound { VkBuffer buffer; VkDeviceSize offset; };
+#include "recording.inl"
 struct State {
     VkPipeline pipeline{};
     Bound ib{};
     VkIndexType type{};
     std::array<Bound, 16> vb{};
+    std::array<VkDeviceSize,16> sizes{},strides{};
+    std::array<bool,16> sized{},dynamicStride{};
+    VkDeviceSize indexSize{};
     bool dynamicBindings{};
 };
 struct Layout {
@@ -50,31 +55,25 @@ struct Upload {
     VkDeviceMemory memory{};
     size_t bytes{};
 };
-struct Mesh {
-    Bound ib{};
-    VkIndexType type{};
-    std::array<VkBuffer, 16> vb{};
-    std::array<u32, 16> stride{};
-    ef::Draw draw{};
-    u32 minIndex = UINT32_MAX, maxIndex{};
-};
 
 struct Runtime {
     std::shared_mutex guard;
     VkDevice device{};
     VkPhysicalDeviceMemoryProperties memory{};
-    ef::Program rules;
     ef::Scripts scripts;
     ef::Kernels kernels;
-    std::map<fs::path, Upload> uploads;
-    std::unordered_map<const ef::Rule *, Mesh> meshes;
+    std::map<fs::path, std::shared_ptr<Upload>> uploads;
     std::unordered_map<VkBuffer, Region> buffers;
     std::unordered_map<VkDeviceMemory, Mapping> mapped;
     std::unordered_map<VkCommandBuffer, State> commands;
+    std::unordered_map<VkCommandBuffer,Recording> recordings;
+    std::atomic_uint64_t scripted{},fallback{};
+    std::chrono::steady_clock::time_point saved;
+    u32 windowW=1,windowH=1;
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, Layout> pipelines;
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
-    std::atomic_uint64_t candidates{}, callbacks{}, unmapped{};
+    std::atomic_uint64_t unmapped{};
     fs::path base;
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
@@ -85,16 +84,87 @@ Runtime *rt;
 std::atomic<VkDevice> active{};
 std::atomic_bool track_meshes{};
 
+void reset_recording(VkCommandBuffer cmd, bool free) {
+    auto it=rt->recordings.find(cmd);
+    if (it==rt->recordings.end()) return;
+    for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
+    it->second.descriptors.clear();
+    it->second.pins.clear();
+    for (auto &p:it->second.pages) {
+        if (free) {
+            api.UnmapMemory(rt->device,p.memory);
+            api.DestroyBuffer(rt->device,p.buffer,nullptr);
+            api.FreeMemory(rt->device,p.memory,nullptr);
+        } else p.used=0;
+    }
+    if (free) rt->recordings.erase(it);
+}
+
+Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t minimum=0) {
+    if (data.empty()) return {};
+    auto &pages=rt->recordings[cmd].pages;
+    const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
+    auto put=[&](Page &p) {
+        Bound b{p.buffer,p.used};
+        memcpy(p.ptr+p.used,data.data(),data.size());
+        if (size>data.size()) memset(p.ptr+p.used+data.size(),0,size-data.size());
+        p.used+=size;
+        return b;
+    };
+    for (auto &p:pages) if (size<=p.capacity-p.used) return put(p);
+    Page p;
+    p.capacity=std::max<size_t>(size,1024*1024);
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size=p.capacity;
+    info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    auto d=rt->device;
+    if (api.CreateBuffer(d,&info,nullptr,&p.buffer)!=VK_SUCCESS) return {};
+    VkMemoryRequirements r;
+    api.GetBufferMemoryRequirements(d,p.buffer,&r);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize=r.size;
+    constexpr auto flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (u32 i=0;i<rt->memory.memoryTypeCount;++i) {
+        if (!(r.memoryTypeBits & (1u<<i)) || (rt->memory.memoryTypes[i].propertyFlags&flags)!=flags) continue;
+        ai.memoryTypeIndex=i;
+        if (api.AllocateMemory(d,&ai,nullptr,&p.memory)!=VK_SUCCESS) continue;
+        if (api.BindBufferMemory(d,p.buffer,p.memory,0)!=VK_SUCCESS ||
+            api.MapMemory(d,p.memory,0,p.capacity,0,reinterpret_cast<void **>(&p.ptr))!=VK_SUCCESS) break;
+        pages.push_back(p);
+        return put(pages.back());
+    }
+    api.DestroyBuffer(d,p.buffer,nullptr);
+    if (p.memory) api.FreeMemory(d,p.memory,nullptr);
+    return {};
+}
+
+std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes=VK_WHOLE_SIZE) {
+    auto it=rt->buffers.find(b.buffer);
+    if (it==rt->buffers.end() || b.offset>=it->second.size) return {};
+    const auto &buffer=it->second;
+    auto memory=rt->mapped.find(buffer.memory);
+    if (memory==rt->mapped.end()) return {};
+    auto &m=memory->second;
+    if (buffer.offset+b.offset<m.offset) return {};
+    auto pos=buffer.offset+b.offset-m.offset;
+    if (pos>=m.size) return {};
+    auto size=std::min({bytes,buffer.size-b.offset,m.size-pos});
+    return {m.data+pos,size_t(size)};
+}
+
 void log_frame() {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     if (now - rt->last < seconds(10)) return;
     rt->last = now;
+    rt->log << "scripts=" << rt->scripted.exchange(0) << " fallback="<<rt->fallback.exchange(0)
+        <<" dispatches="<<rt->scripts.stats().dispatches<<" errors="<<rt->scripts.stats().errors<<" ";
     rt->log << "presents=" << rt->presents.exchange(0) << " indexed=" << rt->draws.exchange(0)
         << " hashed=" << rt->tested.exchange(0) << " skipped=" << rt->skipped.exchange(0)
         << " replaced=" << rt->replaced.exchange(0) << " unavailable=" << rt->unavailable.exchange(0)
-        << " unmapped=" << rt->unmapped.exchange(0) << " pending_draws=" << rt->candidates.exchange(0)
-        << " callback_draws=" << rt->callbacks.exchange(0) << std::endl;
+        << " unmapped=" << rt->unmapped.exchange(0) << std::endl;
+    rt->log<<rt->scripts.diagnostics(5);
 }
 
 void release(Upload &u) {
@@ -143,35 +213,6 @@ u32 index_at(const unsigned char *bytes, size_t i, u32 width) {
     return n;
 }
 
-bool prepare(const ef::Rule &rule, Mesh &m) {
-    m.draw = *rule.replacement;
-    for (const auto &b : rule.bindings) {
-        auto [entry, inserted] = rt->uploads.try_emplace(b.file);
-        auto &u = entry->second;
-        if ((inserted && !upload(b.file, u)) || !u.buffer || u.bytes % b.stride) return false;
-        if (b.slot != ef::Binding::index) {
-            m.vb[b.slot] = u.buffer;
-            m.stride[b.slot] = b.stride;
-            continue;
-        }
-        if (uint64_t(m.draw.first) + m.draw.count > u.bytes / b.stride) return false;
-        m.ib = {u.buffer, 0};
-        m.type = b.stride == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-        void *data{};
-        if (api.MapMemory(rt->device, u.memory, 0, u.bytes, 0, &data) != VK_SUCCESS) return false;
-        for (size_t i = 0; i < m.draw.count; ++i) {
-            auto idx = index_at(static_cast<unsigned char *>(data), m.draw.first + i, b.stride);
-            m.maxIndex = std::max(m.maxIndex, idx);
-            m.minIndex = std::min(m.minIndex, idx);
-        }
-        api.UnmapMemory(rt->device, u.memory);
-    }
-    if (int64_t(m.minIndex) + m.draw.base < 0) return false;
-    for (auto &b : rule.bindings) if (b.slot != ef::Binding::index &&
-        int64_t(m.maxIndex) + m.draw.base >= int64_t(rt->uploads.at(b.file).bytes / b.stride)) return false;
-    return m.ib.buffer != nullptr;
-}
-
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkDevice *device) {
     VkPhysicalDeviceProperties p;
@@ -198,19 +239,13 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         const auto &stats=rt->scripts.stats();
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family<<std::endl;
-        rt->rules = ef::load(rt->base / "Mods");
-        for (auto &[hash, rules] : rt->rules.by_hash) for (auto &rule : rules) if (rule.replacement) {
-            Mesh m;
-            if (prepare(rule, m)) rt->meshes.emplace(&rule, m);
-        }
-        rt->log << p.deviceName << " hashes=" << rt->rules.by_hash.size() << " meshes=" << rt->meshes.size()
-            << " unsupported=" << rt->rules.ignored << " pending_hashes=" << rt->rules.pending.size() << std::endl;
+        rt->log << p.deviceName << std::endl;
     } catch (...) {
         rt->log << "Rule loading failed. Leaving draws unchanged." << std::endl;
-        rt->rules = {};
+        rt->scripts=ef::Scripts{};
     }
     rt->started=rt->last = std::chrono::steady_clock::now();
-    track_meshes.store(!rt->meshes.empty() || rt->scripts.stats().selectors);
+    track_meshes.store(true);
     active.store(*device);
     return result;
 }
@@ -222,15 +257,13 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         track_meshes.store(false);
         rt->scripts=ef::Scripts{};
         rt->kernels.stop();
-        for (auto &[file, u] : rt->uploads) release(u);
+        while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
         rt->uploads.clear();
         rt->buffers.clear();
         rt->mapped.clear();
         rt->commands.clear();
         rt->pools.clear();
         rt->pipelines.clear();
-        rt->meshes.clear();
-        rt->rules = {};
         rt->device = nullptr;
     }
     api.DestroyDevice(d, a);
@@ -355,6 +388,7 @@ void VKAPI_CALL onFreeCommandBuffers(VkDevice d, VkCommandPool pool, u32 count, 
     if (d == active.load()) {
         std::unique_lock lock(rt->guard);
         for (u32 n = 0; n < count; ++n) {
+            reset_recording(commands[n],true);
             rt->commands.erase(commands[n]);
             rt->pools.erase(commands[n]);
         }
@@ -366,16 +400,29 @@ void VKAPI_CALL onDestroyCommandPool(VkDevice d, VkCommandPool pool, const VkAll
         std::unique_lock lock(rt->guard);
         std::erase_if(rt->pools, [pool](const auto &entry) {
             if (entry.second != pool) return false;
+            reset_recording(entry.first,true);
             rt->commands.erase(entry.first);
             return true;
         });
     }
     api.DestroyCommandPool(d, pool, a);
 }
+VkResult VKAPI_CALL onResetCommandPool(VkDevice d,VkCommandPool pool,VkCommandPoolResetFlags flags) {
+    auto r=api.ResetCommandPool(d,pool,flags);
+    if (d==active.load() && r==VK_SUCCESS) {
+        std::unique_lock lock(rt->guard);
+        for (auto &[cmd,bound]:rt->pools) if (bound==pool) {
+            reset_recording(cmd,(flags&VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT)!=0);
+            rt->commands.erase(cmd);
+        }
+    }
+    return r;
+}
 VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *i) {
     auto r = api.BeginCommandBuffer(cmd, i);
     if (r == VK_SUCCESS && active.load()) {
         std::unique_lock lock(rt->guard);
+        reset_recording(cmd,false);
         rt->commands[cmd] = {};
     }
     return r;
@@ -393,13 +440,15 @@ void VKAPI_CALL onCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer b, VkDeviceSi
         auto &s = rt->commands[cmd];
         s.ib = {b, off};
         s.type = type;
+        s.indexSize=0;
     }
     api.CmdBindIndexBuffer(cmd, b, off, type);
 }
 void VKAPI_CALL onCmdBindIndexBuffer2(VkCommandBuffer cmd, VkBuffer b, VkDeviceSize off, VkDeviceSize size, VkIndexType type) {
     if (active.load()) {
         std::unique_lock lock(rt->guard);
-        rt->commands[cmd].ib = {}; // preserve explicit subranges
+        auto &s=rt->commands[cmd];
+        s.ib={b,off}; s.type=type; s.indexSize=size;
     }
     api.CmdBindIndexBuffer2(cmd, b, off, size, type);
 }
@@ -407,7 +456,9 @@ void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, co
     if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         auto &s = rt->commands[cmd];
-        for (u32 i = 0; i < n && i + first < s.vb.size(); ++i) s.vb[first+i] = {b[i], o[i]};
+        for (u32 i = 0; i < n && i + first < s.vb.size(); ++i) {
+            s.vb[first+i] = {b[i], o[i]};s.sized[first+i]=false;
+        }
     }
     api.CmdBindVertexBuffers(cmd, first, n, b, o);
 }
@@ -415,14 +466,23 @@ void VKAPI_CALL onCmdBindVertexBuffers2(VkCommandBuffer cmd, u32 first, u32 n, c
         const VkDeviceSize *off, const VkDeviceSize *sizes, const VkDeviceSize *strides) {
     if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
-        rt->commands[cmd].dynamicBindings = true;
+        auto &s=rt->commands[cmd];
+        for (u32 i=0;i<n && first+i<s.vb.size();++i) {
+            s.vb[first+i]={b[i],off[i]};
+            s.sized[first+i]=sizes!=nullptr;
+            if (sizes) s.sizes[first+i]=sizes[i];
+            if (strides) {s.strides[first+i]=strides[i];s.dynamicStride[first+i]=true;}
+        }
+        s.dynamicBindings=std::any_of(s.sized.begin(),s.sized.end(),[](bool v){return v;});
     }
     api.CmdBindVertexBuffers2(cmd, first, n, b, off, sizes, strides);
 }
 
-bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, u32 start) {
-    std::shared_lock lock(rt->guard);
-    if (!rt->rules.interested(count)) return false;
+#include "scriptdraw.inl"
+bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
+    std::unique_lock lock(rt->guard);
+    rt->drew=true;
+    if (!rt->scripts.wants_count(count)) return false;
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;
     const auto &s = found->second;
@@ -438,47 +498,25 @@ bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, u32 start
     if (pos > m.size || bytes > m.size - pos) return false;
     ++rt->tested;
     const auto hash = ef::crc32c(m.data + pos, bytes);
-    if (auto *test = rt->rules.pending_match(hash, count, first)) {
-        ++rt->candidates;
-        if (test->callback) ++rt->callbacks;
-        return false;
+    if (rt->scripts.interested(hash,count,first)) {
+        try { return scripted_draw(cmd,s,hash,count,instances,first,base,start); }
+        catch (...) { ++rt->fallback;return false; }
     }
-    auto *rule = rt->rules.match(hash, count, first);
-    if (!rule) return false;
-    if (!rule->replacement) { ++rt->skipped; return true; }
-    auto mesh = rt->meshes.find(rule);
-    auto pipeline = rt->pipelines.find(s.pipeline);
-    if (mesh == rt->meshes.end() || pipeline == rt->pipelines.end() || !pipeline->second.fixed ||
-        s.dynamicBindings || mesh->second.stride != pipeline->second.stride) {
-        ++rt->unavailable;
-        return false;
-    }
-    const auto &model = mesh->second;
-    for (size_t i = 0; i < model.vb.size(); ++i)
-        if (model.vb[i] && !s.vb[i].buffer) return false;
-    const State saved = s;
-    const Mesh draw = model;
-    lock.unlock();
-    const VkDeviceSize zero = 0;
-    for (u32 i = 0; i < draw.vb.size(); ++i)
-        if (draw.vb[i]) api.CmdBindVertexBuffers(cmd, i, 1, &draw.vb[i], &zero);
-    api.CmdBindIndexBuffer(cmd, draw.ib.buffer, 0, draw.type);
-    api.CmdDrawIndexed(cmd, draw.draw.count, instances, draw.draw.first, draw.draw.base, start);
-    api.CmdBindIndexBuffer(cmd, saved.ib.buffer, saved.ib.offset, saved.type);
-    for (u32 i = 0; i < draw.vb.size(); ++i)
-        if (draw.vb[i]) api.CmdBindVertexBuffers(cmd, i, 1, &saved.vb[i].buffer, &saved.vb[i].offset);
-    ++rt->replaced;
-    return true;
+    return false;
 }
 void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     ++rt->draws;
-    if (!count || !instances || !active.load() || !replace(cmd, count, instances, first, start))
+    if (!count || !instances || !active.load() || !replace(cmd, count, instances, first, base, start))
         api.CmdDrawIndexed(cmd, count, instances, first, base, start);
 }
+#include "frame.inl"
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->presents;
     {
         std::unique_lock lock(rt->guard);
+        if (active.load() && std::exchange(rt->drew,false)) {
+            try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
+        }
         log_frame();
     }
     return api.QueuePresentKHR(queue, info);
@@ -504,6 +542,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(AllocateCommandBuffers)
     ENTRY(FreeCommandBuffers)
     ENTRY(DestroyCommandPool)
+    ENTRY(ResetCommandPool)
     ENTRY(CreateGraphicsPipelines)
     ENTRY(DestroyPipeline)
     ENTRY(CmdBindPipeline)
