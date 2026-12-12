@@ -1,5 +1,6 @@
 #include "script.h"
 #include "small_kernels.h"
+#include "frame_clock.h"
 #include <cstring>
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at " << __LINE__ << ": " #x "\n"; return 1; } } while (0)
@@ -13,6 +14,18 @@ template<class T> T &word(ef::View &v, size_t i) {
     return reinterpret_cast<T *>(v.data->bytes.data())[i];
 }
 int main() {
+    ef::FrameClock clock;
+    clock.submission(1,1200,10);
+    CHECK(clock.present(11));
+    clock.drew=true;
+    clock.submission(2,6,12);
+    CHECK(!clock.present(13) && !clock.present(14));
+    clock.submission(1,1100,16);
+    CHECK(clock.present(17));
+    CHECK(clock.marker(10,18) && !clock.marker(10,19) && !clock.present(20));
+    CHECK(clock.marker(11,22));
+    clock.drew=true;
+    CHECK(clock.present(600));
     auto uv=allocate(16);
     uv.data->stride=8;
     word<unsigned>(uv,2)=42;

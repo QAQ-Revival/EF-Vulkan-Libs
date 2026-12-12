@@ -8,10 +8,12 @@ struct Register {
     VkDescriptorType type;
     u32 size, stride;
     bool uintImage{};
+    bool sampled2D{};
 };
 struct Interface {
     u32 outputs{};
     std::vector<Register> cb, t;
+    std::vector<u32> sampled;
     std::vector<Register> bindings;
 };
 Interface reflect(std::span<const u32> words);

@@ -68,12 +68,12 @@ void VKAPI_CALL onCmdCopyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
     api.CmdCopyBuffer(cmd,src,dst,count,copies);
 }
 
-void material_bindings(const State &state,const Layout &layout,ef::Input &input) {
-    size_t seen=0;
-    int srgb=-1,linear=-1;
-    for(size_t i=0;i<layout.ps.t.size() && i<128;++i) {
-        auto &r=layout.ps.t[i];
-        if (r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
+void material_bindings(const State &state,Layout &layout,ef::Input &input) {
+    auto &stage=layout.ps;
+    std::array<u32,128> formats{};
+    for(size_t i=0;i<stage.t.size() && i<128;++i) {
+        auto &r=stage.t[i];
+        if (!r.sampled2D) continue;
         u32 dynamicOffset=0;
         auto *entry=descriptor(state,r,dynamicOffset);
         if (!entry) continue;
@@ -82,23 +82,32 @@ void material_bindings(const State &state,const Layout &layout,ef::Input &input)
         auto im=rt->desc.images.find(view->second);
         if (im==rt->desc.images.end()) continue;
         input.imageHashes[i]=im->second.hash;
-        if (r.set!=1 || seen++>=8) continue;
-        auto format=im->second.format;
-        if (!format || (im->second.width<=4 && im->second.height<=4)) continue;
-        auto &roles=input.materials;
-        if (format==83) {if(roles[2]<0) roles[2]=int(i);continue;}
-        if (srgb<0 && (format==99 || format==72 || format==75 || format==78 || format==29 || format==91)) srgb=int(i);
-        if (roles[0]<0) roles[0]=int(i);
+        if (im->second.width>4 || im->second.height>4) layout.materialFormats[i]=im->second.format;
+        formats[i]=layout.materialFormats[i];
+    }
+    if (stage.outputs!=3 && stage.outputs!=31) return;
+    const bool shadow=stage.outputs==31;
+    int first=-1,linear=-1;
+    auto &roles=input.materials;
+    for(size_t j=0;j<stage.sampled.size() && j<8;++j) {
+        auto i=stage.sampled[j];
+        if (i>=formats.size() || stage.t[i].set!=1 || !formats[i]) continue;
+        auto format=formats[i];
+        if (format==83) {if (roles[2]<0) roles[2]=int(i);continue;}
+        if (first<0) first=int(i);
+        const bool srgb=format==99 || format==72 || format==75 || format==78 || format==29 || format==91;
+        if (shadow) {
+            if (srgb && roles[0]<0) roles[0]=int(i);
+        } else if (roles[0]<0) roles[0]=int(i);
         else if (format==98) {
             if (roles[1]<0) roles[1]=int(i);
             else if (linear<0) linear=int(i);
         }
     }
-    if (input.materials[2]<0) input.materials[2]=linear;
-    if (input.materials[0]>=0) {
-        bool shadow=input.materials[1]<0;
-        if (shadow && srgb>=0) input.materials[0]=srgb;
-        auto filter=rt->scripts.value(shadow?"$\\rabbitfx\\rabbitfxshadow":"$\\rabbitfx\\rabbitfxmain");
+    if (roles[0]<0) roles[0]=first;
+    if (roles[2]<0) roles[2]=linear;
+    if (roles[0]>=0) {
+        const auto filter=rt->scripts.value(shadow?"$\\rabbitfx\\rabbitfxshadow":"$\\rabbitfx\\rabbitfxmain");
         if (filter) input.pixelFilter=filter;
     }
 }

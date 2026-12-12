@@ -21,10 +21,25 @@ Interface reflect(std::span<const u32> words) {
     // declarations. EFMI addresses CBs and views by declaration order.
     std::unordered_map<u32,size_t> order;
     std::unordered_map<u32,bool> unsignedType;
+    std::unordered_map<u32,u32> source;
+    std::vector<u32> samples;
     for (size_t pos=5;pos<words.size();) {
         auto n=words[pos]>>16;
         if (!n || n>words.size()-pos) break;
         if ((words[pos]&65535)==SpvOpVariable && n>=4) order.emplace(words[pos+2],pos);
+        // Follow a sampled operand through loads and combined samplers
+        // back to its descriptor variable. Shader declarations alone
+        // include resources never used by the current game pass.
+        const u32 op=words[pos]&65535;
+        if (n>=4) {
+            auto origin=[&](u32 id){auto it=source.find(id);return it==source.end()?id:it->second;};
+            if (op==SpvOpLoad || op==SpvOpSampledImage || op==SpvOpImage || op==SpvOpCopyObject ||
+                op==SpvOpAccessChain || op==SpvOpInBoundsAccessChain) source[words[pos+2]]=origin(words[pos+3]);
+            if (op>=SpvOpImageSampleImplicitLod && op<=SpvOpImageDrefGather) {
+                auto id=origin(words[pos+3]);
+                if (std::find(samples.begin(),samples.end(),id)==samples.end()) samples.push_back(id);
+            }
+        }
         switch(words[pos]&65535) {
         case SpvOpTypeInt: if(n>=4) unsignedType[words[pos+1]]=words[pos+3]==0; break;
         case SpvOpTypeImage: if(n>=3) unsignedType[words[pos+1]]=unsignedType[words[pos+2]]; break;
@@ -37,9 +52,12 @@ Interface reflect(std::span<const u32> words) {
     std::vector<const SpvReflectDescriptorBinding *> bindings;
     for (u32 i=0;i<module.descriptor_binding_count;++i) bindings.push_back(module.descriptor_bindings+i);
     std::sort(bindings.begin(),bindings.end(),[&](auto a,auto b){return order.at(a->spirv_id)<order.at(b->spirv_id);});
+    std::unordered_map<u32,u32> indices;
     for (auto *b:bindings) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
         r.uintImage=unsignedType[b->spirv_id];
+        r.sampled2D=b->image.dim==SpvDim2D && !b->image.arrayed &&
+            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
         if (b->block.member_count) {
             const auto &member=b->block.members[b->block.member_count-1];
             r.stride=member.array.stride;
@@ -51,10 +69,12 @@ Interface reflect(std::span<const u32> words) {
         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: out.t.push_back(r);break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            indices[b->spirv_id]=u32(out.t.size());out.t.push_back(r);break;
         default:break;
         }
     }
+    for(auto sample:samples) if (auto it=indices.find(sample);it!=indices.end()) out.sampled.push_back(it->second);
     spvReflectDestroyShaderModule(&module);
     return out;
 }

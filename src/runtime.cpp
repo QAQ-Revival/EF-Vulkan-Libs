@@ -9,6 +9,7 @@
 #include "shader.h"
 #include "images.h"
 #include "activity.h"
+#include "frame_clock.h"
 #include "patch.h"
 #include <array>
 #include <atomic>
@@ -36,7 +37,7 @@ namespace fs = std::filesystem;
     X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer) \
     X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateSampler) X(DestroySampler) \
-    X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) \
+    X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) X(QueueSubmit2) \
     X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
@@ -73,6 +74,7 @@ struct Bound { VkBuffer buffer; VkDeviceSize offset; };
 #include "present_types.inl"
 #include "descriptor_types.inl"
 struct State {
+    u32 indexed{};
     std::array<UseSet,8> sets;
     VkPipeline pipeline{};
     Bound ib{};
@@ -84,6 +86,7 @@ struct State {
     bool dynamicBindings{};
 };
 struct Layout {
+    std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
     std::shared_ptr<PipelineLayout> layout;
     VkPipeline wide{};
@@ -141,7 +144,9 @@ struct Runtime {
     std::ofstream log;
     std::chrono::steady_clock::time_point last;
     std::chrono::steady_clock::time_point started;
-    bool drew=true, reloadKey{}, paintedOnce{};
+    ef::FrameClock clock;
+    bool reloadKey{}, paintedOnce{};
+    std::atomic<PFN_vkSetLatencyMarkerNV> marker{};
 };
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -245,7 +250,8 @@ void log_frame() {
     if (now - rt->last < seconds(10)) return;
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
-    rt->log<<"game frames="<<frames<<" seconds="<<duration<double>(now-rt->last).count()
+    rt->log<<"game frames="<<frames<<" clock="<<(rt->clock.markerSeen?"reflex":rt->clock.submitSeen?"submit":"present")
+           <<" seconds="<<duration<double>(now-rt->last).count()
            <<" ms/frame hash="<<rt->hashCost.per(frames)<<" script="<<rt->scriptCost.per(frames)
            <<" binding="<<rt->bindCost.per(frames)<<" shader(included)="<<rt->gpuCost.per(frames)
            <<" UI="<<rt->uiCost.per(frames)<<" hashKB="<<std::exchange(rt->hashBytes,0ull)/1024/std::max(1u,frames)
@@ -342,6 +348,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
+    rt->clock={}; rt->frame=rt->lastFrame=1;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     VkDescriptorSetLayoutBinding extras[]={
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
@@ -694,10 +701,11 @@ u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char>
 #include "scriptdraw.inl"
 bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
     std::unique_lock lock(rt->guard);
-    rt->drew=true;
-    if (!rt->scripts.wants_count(count)) return false;
+    rt->clock.drew=true;
     auto found = rt->commands.find(cmd);
     if (found == rt->commands.end()) return false;
+    ++found->second.indexed;
+    if (!rt->scripts.wants_count(count)) return false;
     const auto &s = found->second;
     const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
     auto ib = rt->buffers.find(s.ib.buffer);
@@ -720,17 +728,51 @@ void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, 
 }
 #include "frame.inl"
 #include "present.inl"
+void end_frame() {
+    ++rt->frame;
+    Timing::Measure timer{rt->uiCost};
+    try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
+}
+void VKAPI_CALL onLatency(VkDevice device,VkSwapchainKHR swapchain,const VkSetLatencyMarkerInfoNV *info) {
+    if (device==active.load() && info && info->marker==VK_LATENCY_MARKER_PRESENT_START_NV) {
+        std::unique_lock lock(rt->guard);
+        if (rt->clock.marker(info->presentID,GetTickCount64())) end_frame();
+    }
+    rt->marker.load()(device,swapchain,info);
+}
+template<class Submit> void note_submission(u32 n,const Submit *submits) {
+    if (!active.load()) return;
+    std::unique_lock lock(rt->guard);
+    u32 draws=0;
+    for (u32 i=0;i<n;++i) {
+        const auto &s=submits[i];
+        auto note=[&](VkCommandBuffer cmd) {
+            auto it=rt->commands.find(cmd);
+            if (it!=rt->commands.end()) draws+=it->second.indexed;
+        };
+        if constexpr (std::is_same_v<Submit,VkSubmitInfo>) {
+            for (u32 j=0;j<s.commandBufferCount;++j) note(s.pCommandBuffers[j]);
+        } else {
+            for (u32 j=0;j<s.commandBufferInfoCount;++j) note(s.pCommandBufferInfos[j].commandBuffer);
+        }
+    }
+    rt->clock.submission(GetCurrentThreadId(),draws,GetTickCount64());
+}
+VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence) {
+    note_submission(n,submits);
+    return api.QueueSubmit(q,n,submits,fence);
+}
+VkResult VKAPI_CALL onQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence) {
+    note_submission(n,submits);
+    return api.QueueSubmit2(q,n,submits,fence);
+}
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->presents;
     VkPresentInfoKHR display=*info;
     VkSemaphore done{};
     {
         std::unique_lock lock(rt->guard);
-        if (active.load() && std::exchange(rt->drew,false)) {
-            ++rt->frame;
-            Timing::Measure timer{rt->uiCost};
-            try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
-        }
+        if (active.load() && rt->clock.present(GetTickCount64())) end_frame();
         if (active.load() && info->swapchainCount==1) {
             try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
             if (done) {
@@ -799,6 +841,8 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(CmdBindVertexBuffers2)
     ENTRY(CmdDrawIndexed)
     ENTRY(QueuePresentKHR)
+    ENTRY(QueueSubmit)
+    ENTRY(QueueSubmit2)
     ENTRY(CreateSwapchainKHR)
     ENTRY(DestroySwapchainKHR)
     ENTRY(GetDeviceQueue)
@@ -809,6 +853,10 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
 
 PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice d, const char *name) {
     auto real = api.device(d, name);
+    if (real && d==active.load() && !std::strcmp(name,"vkSetLatencyMarkerNV")) {
+        rt->marker.store(reinterpret_cast<PFN_vkSetLatencyMarkerNV>(real));
+        return reinterpret_cast<PFN_vkVoidFunction>(onLatency);
+    }
     return d && d == active.load() ? intercept(name, real) : real;
 }
 PFN_vkVoidFunction VKAPI_CALL instance_proc(VkInstance i, const char *name) {

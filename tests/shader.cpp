@@ -38,6 +38,17 @@ int wmain(int argc,wchar_t **argv) {
     extra.steps.push_back({R"(^%zz_in_loc0 = OpVariable %zz_ptr_Input_v2float Input$)",""});
     extra.steps.push_back({"^@zz_globals$",R"(${flag} = OpConstant %zz_int 1\n@zz_globals)"});
     auto layout=ef::reflect(fragment);
+    auto textureProgram=ef::compile_hlsl(R"(
+        Texture2D<float4> diffuse : register(t0);
+        Texture2D<float4> lightmap : register(t1);
+        float4 main(float2 uv:TEXCOORD0) : SV_Target0 {
+            float4 a=lightmap.Load(int3(uv,0));
+            return diffuse.Load(int3(a.xy,0));
+        }
+    )",VK_SHADER_STAGE_FRAGMENT_BIT,error);
+    auto sampled=ef::reflect(textureProgram);
+    if(sampled.sampled.size()!=2 || !sampled.t[sampled.sampled[0]].sampled2D ||
+       sampled.t[sampled.sampled[0]].binding!=33 || sampled.t[sampled.sampled[1]].binding!=32) return 5;
     auto patched=ef::patch_fragment(fragment,layout,2,{extra},error);
     if(patched.words.empty()){std::cerr<<"Patch outputs="<<layout.outputs<<" "<<error<<"\n";return 3;}
     if(argc>2) {
