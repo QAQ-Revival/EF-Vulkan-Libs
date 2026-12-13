@@ -1,4 +1,5 @@
 #include "skeleton.h"
+#include "bind_correction.h"
 #include "efmi/core_kernels.h"
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,7 @@ bool prepare(Layout &layout) {
             if (assigned[i]) return false;
             assigned[i]=true;
         }
+        if (!prepare_corrections(part)) return false;
         for (auto &view:part.remaps) {
             if (!view.data) {
                 // The VM represents an explicit null binding with original=-2.
@@ -161,6 +163,8 @@ Selection Skeleton::update(const Input &in) {
         if (selection.requested!=3) return selected(in.frame,*in.slot,in.component);
         return {Status::Fallback,"implicit-poses"};
     }
+    if (!part.corrections.empty())
+        correct_bind(part,in.lod,*cs.uav[0].data->bytes,base,poseRows,selection.written);
     if (last.frame!=in.frame) last={in.frame};
     if (selection.written&1) last.current=in.lod;
     if (selection.written&2) last.history=in.lod;

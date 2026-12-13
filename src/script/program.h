@@ -43,7 +43,7 @@ struct Proportions {
     Address config,vertices,field,palette;
 };
 struct SkeletonLayout {
-    struct Part {u32 offset{},bones{};std::vector<Id> maps;};
+    struct Part {u32 offset{},bones{};std::vector<Id> maps,corrections;};
     u32 bones{},instances{};
     std::vector<Part> parts;
     std::optional<rig::IdentityConfig> identification;

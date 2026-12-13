@@ -48,6 +48,7 @@ struct Manifest {
                     else if (feature=="identity-config" && !features.identityConfig) features.identityConfig=true;
                     else if (feature=="identity-only" && !features.identityOnly) features.identityOnly=true;
                     else if (feature=="pose-status" && !features.poseStatus) features.poseStatus=true;
+                    else if (feature=="bind-correction" && !features.bindCorrection) features.bindCorrection=true;
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="sparse-shape-keys" && !features.sparseShape) features.sparseShape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;

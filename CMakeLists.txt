@@ -39,6 +39,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 add_library(efrules STATIC
   src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
   src/rig/skeleton.cpp src/rig/skeleton.h
+  src/rig/bind_correction.cpp src/rig/bind_correction.h
   src/rig/identity.cpp src/rig/identity.h
   src/uid/controller.cpp src/uid/controller.h
   src/uid/observation.h
@@ -238,7 +239,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup pose_status shape_key sparse_shape proportions menu)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup pose_status bind_correction shape_key sparse_shape proportions menu)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

@@ -8,6 +8,8 @@ struct Component {
     u32 offset{}, count{}; // In bones, relative to one pose.
     // One entry per supported LOD. An empty View explicitly means identity.
     std::vector<View> remaps;
+    // Optional row-major 4x4 basis changes in component bone order per LOD.
+    std::vector<View> corrections;
 };
 
 struct Layout {

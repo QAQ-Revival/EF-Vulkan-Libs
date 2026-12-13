@@ -7,6 +7,8 @@ namespace ef::script {
 void Compiler::load_skeleton(const Section &section) {
     program.stats.features.skeleton=true;
     SkeletonLayout layout;
+    struct Correction {u32 component,lod;Id resource;};
+    std::vector<Correction> corrections;
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(line);
         if (key=="identify" && !layout.identification) {
@@ -23,6 +25,12 @@ void Compiler::load_skeleton(const Section &section) {
             config.expiryFrames=u32(number(parts[3]));
             config.timeoutFrames=u32(number(parts[4]));
             program.stats.features.identity=true;
+        } else if (key=="bind_correction") {
+            const auto fields=split(lower(value));
+            if (fields.size()!=3 || number(fields[0])<0 || number(fields[1])<0 ||
+                !fields[2].starts_with("resource")) throw Fault{"invalid bind correction"};
+            corrections.push_back({u32(number(fields[0])),u32(number(fields[1])),resolve(fields[2])});
+            program.stats.features.bindCorrection=true;
         } else if (key=="component") {
             auto fields=split(lower(value));
             if (fields.size()<3 || number(fields[0])<0 || number(fields[1])<=0)
@@ -61,6 +69,13 @@ void Compiler::load_skeleton(const Section &section) {
             if (assigned[i]) throw Fault{"overlapping skeleton components"};
             assigned[i]=true;
         }
+    }
+    for (auto [component,lod,resource]:corrections) {
+        if (component>=layout.parts.size()) throw Fault{"unknown correction component"};
+        auto &part=layout.parts[component];
+        part.corrections.resize(part.maps.size());
+        if (lod>=part.maps.size() || part.corrections[lod]) throw Fault{"duplicate or unknown correction LOD"};
+        part.corrections[lod]=resource;
     }
     if (!program.skeletons.emplace(resolve(section.name),std::move(layout)).second)
         throw Fault{"duplicate skeleton"};
@@ -102,6 +117,18 @@ void Compiler::check_skeletons() const {
         if (found==program.skeletons.end()) throw Fault{"missing skeleton declaration"};
         if (bool(found->second.identification)!=!op.slot) throw Fault{"identity mode does not match skeleton"};
     }
+    for (const auto &[_,layout]:program.skeletons)
+        for (const auto &part:layout.parts) for (auto resource:part.corrections) {
+            if (!resource) continue;
+            auto it=program.declarations.find(resource);
+            if (it==program.declarations.end()) throw Fault{"missing bind correction"};
+            const auto &d=it->second;
+            const bool rows=d.stride && program.exprs[d.stride].op==Code::Num && program.exprs[d.stride].value==16;
+            if (!rows || d.image || (d.path.empty() && d.initial.empty())) throw Fault{"expected bind matrix rows"};
+            std::error_code ec;
+            if (!d.path.empty() && (fs::file_size(d.path,ec)!=uint64_t(part.bones)*64 || ec))
+                throw Fault{"invalid bind correction size"};
+        }
     for (const auto &[id,layout]:program.skeletons)
         for (const auto &part:layout.parts) for (auto map:part.maps) {
             if (!map) continue;

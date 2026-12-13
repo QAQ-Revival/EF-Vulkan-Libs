@@ -76,6 +76,11 @@ void Machine::import_skeleton(Id command) {
                 if (map && !remap.data) throw Fault{"unavailable skeleton remap"};
                 component.remaps.push_back(std::move(remap));
             }
+            for (auto id:part.corrections) {
+                auto correction=id?view(id):View{};
+                if (id && !correction.data) throw Fault{"unavailable bind correction"};
+                component.corrections.push_back(std::move(correction));
+            }
             layout.components.push_back(std::move(component));
         }
         rig::Skeleton rig;

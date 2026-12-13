@@ -94,6 +94,28 @@ The optional argument is a zero-based component index in the selected actor's la
 
 Previously recorded draws retain their snapshots. A component arriving later in the frame does not retroactively update an earlier draw. The mask excludes stale rows, cleared slots, implicit rolling offsets and duplicated inline history.
 
+## Per-LOD bind correction
+
+For meshes whose authored bind basis differs by LOD, declare `skeleton` and `bind-correction`. Associate a table with a zero-based component and LOD. Several LODs may share the same table.
+
+```ini
+[NativeSkeletonBody]
+bones=18
+instances=2
+component=0,18,identity,identity,identity
+bind_correction=0,1,ResourceBind
+bind_correction=0,2,ResourceBind
+
+[ResourceBind]
+type=StructuredBuffer
+stride=16
+filename=bind.buf
+```
+
+The file holds one row-major 4×4 float matrix per component bone in destination order, exactly 64 bytes each. Each newly imported pose row is multiplied on the right by the corresponding matrix after remapping and scaling. The corrected version is available to subsequent draws for the same actor and to `skeleton.config` for inline poses. Reusing a pose does not repeat the correction. A more detailed import uses its own table, with no correction for a LOD without a table. Earlier snapshots and unrelated slots stay unchanged.
+
+When replacing an existing compute correction, remove the redundant dispatch only from the corresponding native entry. Preserve the source tables and the legacy correction for the other backends.
+
 ## Position shape keys
 
 Declare `shape-keys` in the package capabilities for weighted full-position targets. The buffers use a 16-byte stride containing three float coordinates and one packed attribute. The following native command creates a new output from the base and accumulates both weighted differences in order.
