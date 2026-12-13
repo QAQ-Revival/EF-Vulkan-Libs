@@ -124,11 +124,11 @@ struct Section {
     }
 };
 
-static std::vector<Section> read(const fs::path &ini) {
-    std::ifstream file(ini);
+static std::vector<Section> read(const fs::path &ini,const script::JoinedEntries &joined) {
+    auto file=script::entry_stream(ini,joined);
     string line;
     std::vector<Section> sections;
-    while (std::getline(file, line)) {
+    while (std::getline(*file, line)) {
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
         line = trim(string_view(line).substr(0, line.find(';')));
         if (line.empty()) continue;
@@ -207,7 +207,7 @@ Program load(const fs::path &mods) {
     auto entries=script::scan_entries(fs::absolute(mods));
     for (const auto &logical:entries.files) {
         auto path=entries.select(logical);
-        auto sections = read(path);
+        auto sections = read(path,entries.joined);
         auto dir = fs::canonical(path.parent_path());
         for (auto &s : sections) if (s.name.starts_with("textureoverride")) {
             Rule r;

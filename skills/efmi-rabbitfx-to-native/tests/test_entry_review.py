@@ -9,6 +9,17 @@ from preview import CAPABILITIES, DEFAULTS, Preview
 
 
 class EntryReviewTests(unittest.TestCase):
+    def test_split_manifests_preserve_order_without_following_other_folders(self):
+        from entry_review import declared
+        raw = (b"version=1\nrequires=base-textures,entry-parts\n"
+               b"entry=screen.ini\npart=layers/z.efpart\npart=layers/a.efpart\n")
+        parts = []
+        self.assertEqual(declared(raw, parts)[2], [])
+        self.assertEqual([p["file"] for p in parts], ["layers/z.efpart", "layers/a.efpart"])
+        self.assertIn("missing-entry-parts", declared(raw.replace(b",entry-parts", b""))[2])
+        for extra in (b"part=layers/A.efpart\n", b"part=../other.efpart\n", b"part=old.ini\n"):
+            self.assertTrue(declared(raw + extra)[2])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -4,8 +4,9 @@ from collections import defaultdict
 import posixpath
 
 
-def declared(raw):
+def declared(raw, parts=None):
     fields = defaultdict(list)
+    claimed = set()
     errors = []
     try:
         lines = raw.decode("utf-8-sig").splitlines()
@@ -17,6 +18,17 @@ def declared(raw):
             continue
         key, _, value = code.partition("=")
         key, value = key.strip().lower(), value.strip()
+        if key == "part":
+            name = posixpath.normpath(value.replace("\\", "/"))
+            if not fields["entry"] or ":" in value or name.startswith(("/", "../")) or not name.lower().endswith(".efpart"):
+                errors.append(f"invalid-part:{n}")
+            elif name.casefold() in claimed:
+                errors.append(f"duplicate-part:{n}")
+            else:
+                claimed.add(name.casefold())
+                if parts is not None:
+                    parts.append({"entry": fields["entry"][-1], "file": name})
+            continue
         if not value or key not in ("version", "requires", "entry"):
             errors.append(f"field:{n}")
         else:
@@ -26,6 +38,8 @@ def declared(raw):
     caps = [cap.strip().lower() for row in fields["requires"] for cap in row.split(",")]
     if len(fields["requires"]) != 1 or "base-textures" not in caps or "" in caps or len(caps) != len(set(caps)):
         errors.append("requires")
+    if claimed and "entry-parts" not in caps:
+        errors.append("missing-entry-parts")
     entries = {}
     for path in fields["entry"]:
         name = posixpath.normpath(path.replace("\\", "/"))
@@ -46,7 +60,8 @@ def compare_entries(mod, sources, requires):
     expected = {s["entry"].lower(): s for s in sources if "entry" in s}
     files = {p.lower(): p for p in mod.native if p.lower().endswith(".efvk")}
     present = mod.manifest is not None
-    entries, caps, errors = declared(mod.manifest) if present else ({}, set(), [])
+    parts = []
+    entries, caps, errors = declared(mod.manifest, parts) if present else ({}, set(), [])
     listed = {k[:-4] + ".efvk": v for k, v in entries.items()}
     shared = [s for k, s in expected.items() if k in entries]
     diff = {
@@ -60,6 +75,14 @@ def compare_entries(mod, sources, requires):
         "outside_target": sorted(caps - mod.capabilities),
         "declaration_errors": errors,
     }
+    # The generator does not own hand-partitioned packages. Inventory the
+    # files without following paths from the manifest or proposing a merge.
+    if parts:
+        known = {name.casefold() for name in mod.native}
+        diff["entry_parts"] = parts
+        diff["missing_parts"] = [p["file"] for p in parts if p["file"].casefold() not in known]
+        multi = {posixpath.normpath(p["entry"].replace("\\", "/")).lower() for p in parts}
+        shared = [s for s in shared if s["entry"].lower() not in multi]
     return {
         "status": "no-manifest" if not present else "differs" if any(diff.values()) else "matches-preview",
         "listed_byte_matches": sum(bool(s.get("matches_native")) for s in shared),

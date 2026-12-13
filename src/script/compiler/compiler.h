@@ -1,5 +1,6 @@
 #pragma once
 #include "script/program.h"
+#include "entries.h"
 #include <stop_token>
 
 namespace ef::script {
@@ -12,7 +13,8 @@ class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
     void load(const fs::path &mods,std::stop_token stop={});
-    static string check_native(const fs::path &root,const std::vector<fs::path> &paths,MaterialFeatures features);
+    static string check_native(const fs::path &root,const std::vector<fs::path> &paths,MaterialFeatures features,
+                               const JoinedEntries &joined);
 private:
     Program &program;
     fs::path root;

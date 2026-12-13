@@ -13,6 +13,23 @@ This example selects `body.efvk` and `misc/face.efvk` together. An entry keeps t
 
 The loader compiles all named scripts before selecting them. Missing or disabled files, duplicate entries, unsupported capabilities and compilation errors leave the group on the legacy path. The usual sibling `.vkini` takes priority over `.ini` there. Other INIs still load, including shared helpers and the scripts of other characters. A nested manifest owns its own directory. See `nativeEntries`, `fallbackPacks` and warnings in `ef-vulkan.log` after startup or F10.
 
+## Splitting large entries
+
+Add `entry-parts` to the manifest to assemble multiple UTF-8 source files under one logical entry. List the parts directly below their entry in reading order.
+
+```ini
+version = 1
+requires = base-textures, menu, entry-parts
+entry = Menu.ini
+part = Menu.parts/images.efpart
+part = Menu.parts/layout.efpart
+part = Menu.parts/actions.efpart
+```
+
+The entry file supplies the namespace and asset directory. A part can continue a section on a new line. Parts are never selected independently and cannot cross package boundaries or change the namespace. A missing, disabled, repeated, empty or invalid part leaves the package on its legacy path.
+
+Use `python -B tools/entry_parts.py Menu.efvk preview` to partition a file without modifying it. The inactive manifest fragment only describes the split. Keep the original capabilities and other entries when merging it into a package.
+
 ## Applying textures
 
 Inside an `.efvk` draw callback, stage the textures for one material and apply them together.

@@ -56,7 +56,7 @@ class Row:
 
 def inventory(children):
     return [(p.name, disabled(p)) for p in children
-            if p.is_dir() or p.name.lower() == "ef-vulkan.mod" or p.suffix.lower() in (".ini", ".vkini", ".efvk")]
+            if p.is_dir() or p.name.lower() == "ef-vulkan.mod" or p.suffix.lower() in (".ini", ".vkini", ".efvk", ".efpart")]
 
 
 def disabled(path):
@@ -114,7 +114,7 @@ class LegacyMod:
                 self.skipped.append({"path": self.relative(path), "reason": "disabled-or-hidden"})
             elif path.is_dir():
                 yield from self.discover(path)
-            elif path.name.lower() == "ef-vulkan.mod" or path.suffix.lower() == ".efvk":
+            elif path.name.lower() == "ef-vulkan.mod" or path.suffix.lower() in (".efvk", ".efpart"):
                 raw = path.read_bytes()
                 self.native[self.relative(path)] = hashlib.sha256(raw).hexdigest()
                 if path.name.lower() == "ef-vulkan.mod":
@@ -131,7 +131,7 @@ class LegacyMod:
         value = value.replace("\\", "/")
         path = Path(os.path.normpath(self.root / Path(row.file).parent / value))
         if (not value or ":" in value or value.startswith("/") or not path.is_relative_to(self.root)
-                or path == self.root or path.suffix.lower() == ".efvk" or depth >= 48):
+                or path == self.root or path.suffix.lower() in (".efvk", ".efpart") or depth >= 48):
             self.issue(row, "include-boundary", "包含路径越界、无效、直接指向原生脚本或超过嵌套上限。", "include")
             return
         for p in path.parents:

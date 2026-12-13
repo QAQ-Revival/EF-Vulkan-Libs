@@ -20,6 +20,8 @@ python -B scripts/preview.py "<单个 Mod 目录>" --runtime 106 --capabilities 
 
 ## 选择目标和来源
 
+清单使用 `entry-parts` 时，同一入口可以有多份按顺序加载的 `.efpart`。核对 `entry_review.entry_parts` 和 `missing_parts`。保留原有分文件和清单，不用单文件预览覆盖它们。
+
 - 默认目标 `.84` 含 `base-textures,glow`。`.85` 增加 `cutout` 和分组清理。`.86` 和 `.87` 选 `--runtime 86`，支持 `material-state`。`.88` 增加 `active-material`。
 - `--capabilities` 指定完整能力集合，须含 `base-textures`。非空 RainMap 和 DiscardMap 默认关闭。从 `.85` 可显式加入 `rain`，从 `.88` 可再加入 `discard`。只确认了部分雨水和 FaceShadow 采样，需分别实测雨天及面部阴影。
 - 同名 `.vkini` 优先于 `.ini`。显式 include 相对引用文件解析。检查 `skipped` 和 `issues`，尤其是跳出 Mod 的 include、嵌套原生包和隐式命名空间变化。禁用、隐藏和链接目录不展开。

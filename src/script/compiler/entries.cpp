@@ -4,6 +4,7 @@
 #include <cwctype>
 #include <fstream>
 #include <set>
+#include <sstream>
 
 namespace ef::script {
 namespace {
@@ -18,10 +19,13 @@ std::wstring key(fs::path path) {
 using NativeFiles=std::map<std::wstring,fs::path>;
 struct Manifest {
     std::vector<fs::path> scripts;
+    std::vector<fs::path> members;
+    std::map<fs::path,std::vector<fs::path>> parts;
+    JoinedEntries joined;
     MaterialFeatures features;
     string read(const fs::path &path,const NativeFiles &available) {
         std::ifstream in(path);
-        bool version=false,requiresTextures=false;
+        bool version=false,requiresTextures=false,allowParts=false;
         std::set<std::wstring> seen;
         for (string line;std::getline(in,line);) {
             if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
@@ -49,23 +53,64 @@ struct Manifest {
                     else if (feature=="menu-input" && !features.menuInput) features.menuInput=true;
                     else if (feature=="menu-visuals" && !features.menuVisuals) features.menuVisuals=true;
                     else if (feature=="screen-opener" && !features.screenOpener) features.screenOpener=true;
+                    else if (feature=="entry-parts" && !allowParts) allowParts=true;
                     else if (feature=="camera-fade" && !features.cameraFade) features.cameraFade=true;
                     else return "unsupported capability "+feature;
                 }
-            } else if (field=="entry") {
+            } else if (field=="entry" || field=="part") {
                 auto logical=asset(path.parent_path(),path.parent_path(),value);
-                if (lower(utf(logical.extension()))!=".ini") return "invalid entry";
-                auto id=key(logical.replace_extension(".efvk"));
+                if (field=="entry") {
+                    if (lower(utf(logical.extension()))!=".ini") return "invalid entry";
+                    logical.replace_extension(".efvk");
+                } else if (scripts.empty() || lower(utf(logical.extension()))!=".efpart") return "invalid entry part";
+                auto id=key(logical);
                 if (!seen.insert(id).second) return "duplicate entry";
                 auto file=available.find(id);
                 if (file==available.end()) return "missing "+utf(logical.filename());
-                scripts.push_back(file->second);
+                members.push_back(file->second);
+                if (field=="entry") scripts.push_back(file->second);
+                else parts[scripts.back()].push_back(file->second);
             } else return "unsupported "+field;
         }
         if (!in.eof() || !version || !requiresTextures || scripts.empty()) return "incomplete manifest";
+        if (!parts.empty() && !allowParts) return "missing entry-parts capability";
+        return {};
+    }
+    // Resolve every part in the enabled package before any bytes can be
+    // used. Validation and the actual compiler share this immutable text.
+    string assemble() {
+        for (const auto &[entry,files]:parts) {
+            auto &text=joined[entry];
+            auto append=[&](const fs::path &path,bool part) {
+                std::ifstream input(path);
+                bool content=false;
+                for (string line;std::getline(input,line);) {
+                    if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
+                    auto code=trim(SV(line).substr(0,line.find(';')));
+                    if (!code.empty()) {
+                        if (part && lower(trim(SV(code).substr(0,code.find('='))))=="namespace") return false;
+                        content=true;
+                    }
+                    text+=line;
+                    text+='\n';
+                }
+                return input.eof() && !input.bad() && content;
+            };
+            if (!append(entry,false)) return "unreadable entry "+utf(entry.filename());
+            for (const auto &part:files)
+                if (!append(part,true)) return "invalid entry part "+utf(part.filename());
+        }
         return {};
     }
 };
+}
+
+std::unique_ptr<std::istream> entry_stream(const fs::path &path,const JoinedEntries &joined) {
+    if (!joined.empty()) {
+        auto it=joined.find(path);
+        if (it!=joined.end()) return std::make_unique<std::istringstream>(it->second);
+    }
+    return std::make_unique<std::ifstream>(path);
 }
 
 Entries::Path Entries::select(const Path &logical) const {
@@ -89,7 +134,7 @@ Entries scan_entries(const fs::path &directory,bool native) {
         }
         if (!it->is_regular_file()) continue;
         if (native && name=="ef-vulkan.mod") manifests.push_back(path);
-        else if (native && name.ends_with(".efvk")) available.emplace(key(path),path);
+        else if (native && (name.ends_with(".efvk") || name.ends_with(".efpart"))) available.emplace(key(path),path);
         else if (name.ends_with(".ini") || name.ends_with(".vkini")) {
             auto sibling=path;
             if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
@@ -103,18 +148,20 @@ Entries scan_entries(const fs::path &directory,bool native) {
     for (const auto &path:manifests) {
         Manifest package;
         auto reason=package.read(path,available);
-        for (const auto &script:package.scripts) {
+        for (const auto &script:package.members) {
             auto parent=script.parent_path();
             while (parent!=path.parent_path() && parent.has_relative_path()) {
                 if (owners.contains(key(parent))) { reason="entry belongs to a nested package"; break; }
                 parent=parent.parent_path();
             }
         }
-        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts,package.features);
+        if (reason.empty()) reason=package.assemble();
+        if (reason.empty()) reason=Compiler::check_native(directory.parent_path(),package.scripts,package.features,package.joined);
         if (!reason.empty()) {
             result.warnings.push_back(utf(path.lexically_relative(directory))+": "+reason);
             continue;
         }
+        result.joined.merge(package.joined);
         for (const auto &script:package.scripts) {
             auto logical=script;
             result.replacements.emplace(key(logical.replace_extension(".ini")),script);

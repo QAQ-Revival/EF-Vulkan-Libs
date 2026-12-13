@@ -5,13 +5,13 @@
 #include <set>
 
 namespace ef::script {
-static File read_file(const fs::path &path, const fs::path &base) {
+static File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined) {
     auto logical=path.lexically_relative(base);
     const bool native=lower(utf(path.extension()))==".efvk";
     if (native) logical.replace_extension(".ini");
     File f{lower(utf(logical)),path.parent_path(),{},native};
-    std::ifstream in(path);
-    for (string line;std::getline(in,line);) {
+    auto in=entry_stream(path,joined);
+    for (string line;std::getline(*in,line);) {
         if (line.starts_with("\xef\xbb\xbf")) line.erase(0,3);
         auto comment=line.find(';');
         if (comment!=line.npos && line.find('"')<comment) {
@@ -30,13 +30,14 @@ static File read_file(const fs::path &path, const fs::path &base) {
 
 // Compile into a temporary symbol table before replacing any legacy
 // entry. This pass never runs constants, shaders or file-backed resources.
-string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &paths,MaterialFeatures features) {
+string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &paths,MaterialFeatures features,
+                              const JoinedEntries &joined) {
     Program candidate;
     Compiler check(candidate);
     check.root=base;
     for (const auto &path:paths) {
         try {
-            auto file=read_file(path,base);
+            auto file=read_file(path,base,joined);
             if (file.sections.empty()) return "empty "+utf(path.filename());
             check.load_file(file);
             if (candidate.stats.features.glow && !features.glow) return "missing glow capability";
@@ -118,14 +119,17 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     std::set<std::wstring> loaded;
     auto include=[&](auto &&self,fs::path path,unsigned depth)->void {
         if (stop.stop_requested() || depth>48 || !inside(root,path)) return;
-        if (depth && lower(utf(path.extension()))==".efvk") return;
+        if (depth) {
+            const auto extension=lower(utf(path.extension()));
+            if (extension==".efvk" || extension==".efpart") return;
+        }
         path=entries.select(path);
         std::error_code ec;
         if (!fs::is_regular_file(path,ec)) return;
         auto key=path.native();
         std::transform(key.begin(),key.end(),key.begin(),::towlower);
         if (!loaded.insert(key).second) return;
-        auto file=read_file(path,root);
+        auto file=read_file(path,root,entries.joined);
         for (const auto &section:file.sections) {
             if (!section.name.starts_with("include")) continue;
             for (const auto &line:section.lines) {
