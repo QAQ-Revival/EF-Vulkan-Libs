@@ -2,7 +2,7 @@
 #include "script/material_fields.h"
 
 namespace ef::script {
-static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter","nativeskeleton"};
+static constexpr SV kinds[]={"commandlist","customshader","resource","pool","filter","nativeskeleton","preset"};
 static string qualify(SV space, SV name) {
     if (name.empty()) return {};
     SV kind;

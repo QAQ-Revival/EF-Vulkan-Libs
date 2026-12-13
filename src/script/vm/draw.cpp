@@ -172,8 +172,12 @@ Output Machine::execute(const Input &draw) {
     out=&result;
     struct DrawScope {
         Machine &vm;
+        size_t events=vm.presetEvents.size();
         bool failed=true;
-        ~DrawScope(){vm.finish_draw(failed);}
+        ~DrawScope(){
+            if (failed) vm.presetEvents.resize(events);
+            vm.finish_draw(failed);
+        }
     } scope{*this};
     budget=500000;
     if (draw.number) serial=draw.number; else ++serial;

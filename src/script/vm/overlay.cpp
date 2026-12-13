@@ -67,38 +67,7 @@ void Machine::present_frame(const Frame &f) {
         try {run(id);} catch(const Fault &e){record_fault(e.what);}
     };
     for (auto id:program.present) invoke(id);
-    for (auto &key:program.keys) {
-        bool pressed=false;
-        if (f.pressed) for (auto &chord:key.chords) if (f.pressed(chord)) {pressed=true;break;}
-        if (key.pressed==pressed) continue;
-        key.pressed=pressed;
-        try {
-            if (pressed && key.condition && !eval(key.condition)) continue;
-            if (pressed) ++program.stats.keyActivations;
-            if (!pressed && !key.hold) {
-                if (key.on && !key.toggle) { invoke(key.up);key.on=false; }
-                continue;
-            }
-            if ((!pressed && key.hold) || (pressed && key.toggle && key.on)) {
-                if (key.on) {
-                    for (size_t j=0;j<key.saved.size();++j) set(key.options[j].first,key.saved[j]);
-                    key.on=false;invoke(key.up);
-                }
-                continue;
-            }
-            key.on=true;
-            key.saved.clear();
-            size_t next=0;
-            for (auto &[sym,values]:key.options) {
-                auto old=read(sym);
-                if (key.saved.empty()) for (size_t j=0;j<values.size();++j)
-                    if (eval(values[j])==old) { next=(j+1)%values.size();break; }
-                key.saved.push_back(old);
-                if (!values.empty()) set(sym,eval(values[next%values.size()]));
-            }
-            invoke(key.down);
-        } catch(const Fault &e) {record_fault(e.what);}
-    }
+    update_keys();
     if (!program.menus.empty()) update_menus();
     for(auto id:program.post) invoke(id);
 }

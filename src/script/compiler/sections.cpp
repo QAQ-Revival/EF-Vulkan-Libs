@@ -55,28 +55,6 @@ void Compiler::load_pool(const Section &s) {
     }
 }
 
-void Compiler::load_key(const Section &s,Id key,const fs::path &dir) {
-    Key binding;
-    Section cmd{"key"},up{"key"};
-    for (auto &raw:s.lines) {
-        auto [k,v]=pair_of(lower(raw));
-        try {
-            if (k=="key" || k=="back") binding.chords.push_back(v);
-            else if (k=="condition") binding.condition=expression(v);
-            else if (k=="type") { binding.hold=v=="hold"; binding.toggle=v=="toggle"; }
-            else if (k.starts_with('$')) {
-                auto &values=binding.options.emplace_back(resolve(k),std::vector<Id>{}).second;
-                for (auto &token:split(v)) values.push_back(expression(token));
-            } else if (k=="run") cmd.lines.push_back(raw);
-            else if (k=="post run") up.lines.push_back(raw.substr(5));
-        } catch(const Fault &) { binding.chords.clear(); break; }
-    }
-    if (binding.chords.empty()) return;
-    binding.down=key; binding.up=program.intern("#keyup"+std::to_string(program.stats.sections));
-    compile(binding.down,cmd,dir); compile(binding.up,up,dir);
-    program.keys.push_back(std::move(binding)); ++program.stats.keys;
-}
-
 void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     u32 hash=0;
     Trigger t{key};
@@ -138,7 +116,7 @@ void Compiler::load_file(const File &f) {
         if (s.name.starts_with("resource")) { load_resource(s,f.dir); continue; }
         if (s.name.starts_with("pool")) { load_pool(s); continue; }
         const auto key=program.intern("#section"+std::to_string(program.stats.sections));
-        if (s.name.starts_with("key")) { load_key(s,key,f.dir); continue; }
+        if (s.name.starts_with("key") || s.name.starts_with("preset")) { load_key(s,key,f.dir); continue; }
         if (!command_section(s.name)) continue;
         if (s.name=="present" || s.name=="constants") {
             compile(key,s,f.dir);

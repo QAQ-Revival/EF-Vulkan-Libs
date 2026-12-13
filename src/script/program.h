@@ -26,7 +26,7 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent
+    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent, Preset
 };
 struct Instruction {
     Op op;
@@ -111,12 +111,34 @@ struct MaterialRule {
     Id before{},after{},fadeSwitch{};
     bool shadow{};
 };
-struct Key {
-    std::vector<string> chords;
+struct KeyTiming {
+    u32 ms{};
+    bool cosine{};
+};
+struct KeyStep {
+    std::vector<std::pair<Id,Id>> values;
     Id condition{},down{},up{};
-    std::vector<std::pair<Id,std::vector<Id>>> options;
-    std::vector<float> saved;
-    bool hold{},pressed{},toggle{},on{};
+    KeyTiming press,release;
+};
+struct KeyButton {
+    std::vector<string> chords;
+    float since{};
+    bool sampled{},pressed{};
+};
+struct Key {
+    enum Type { Activate, Hold, Toggle, Cycle, Triggered } type=Activate;
+    KeyButton forward,back;
+    std::vector<KeyStep> steps;
+    int current=-1;
+    u32 delay{},releaseDelay{};
+    bool wrap=true,smart=true,on{};
+    bool restores() const {return type==Hold || type==Toggle || type==Triggered;}
+};
+struct Preset {
+    Key action;
+    u32 required=1;
+    std::unordered_set<const Instruction *> sources;
+    bool excluded{};
 };
 struct Symbol {
     string name;
@@ -159,6 +181,7 @@ struct Program {
     std::unordered_map<u32,std::vector<DrawRange>> ranges;
     std::vector<DrawRange> anyCount;
     std::vector<Key> keys;
+    std::map<Id,Preset> presets;
     std::map<string,size_t> failures;
     std::vector<ShaderRule> patches;
     std::vector<ShaderPredicate> predicates;

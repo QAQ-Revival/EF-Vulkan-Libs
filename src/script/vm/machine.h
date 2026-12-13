@@ -8,6 +8,19 @@ namespace ef::script {
 struct Machine {
     Program program;
     Frame frame;
+    struct Transition {float from,to,start;KeyTiming timing;};
+    struct Override {const Key *owner;float previous;};
+    std::unordered_map<Id,Transition> transitions;
+    std::unordered_map<Id,std::vector<Override>> overrides;
+    std::vector<Id> keyPosts;
+    // Lists are immutable for the life of a VM. Repeated execution of
+    // one trigger must not count as distinct command sites.
+    std::vector<const Instruction *> presetEvents;
+    float key_target(Id id);
+    void release_key(Key &key);
+    void press_key(Key &key,bool back);
+    void update_keys();
+    void update_presets();
     u32 frameNo=1,serial{},nextResource{};
     unsigned hiddenUidThisFrame{};
     std::unordered_map<Id,rig::Skeleton> rigs;

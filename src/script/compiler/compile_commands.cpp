@@ -94,6 +94,10 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(material_command(key,std::move(value)));
             } else if (key=="run") {
                 code.push_back({Op::Call,resolve(value),0,value.starts_with("commandlist")?phase:Inherit});
+            } else if (key=="preset" || key=="exclude_preset") {
+                if (value.empty()) throw Fault{"missing preset"};
+                if (!value.starts_with("preset")) value="preset"+value;
+                code.push_back({Op::Preset,resolve(value),u32(key=="exclude_preset")});
             } else if (key=="handling" && value=="skip") {
                 // Annotate just the validated command in this file. Other
                 // Mods using the same geometry keep their own behaviour.
