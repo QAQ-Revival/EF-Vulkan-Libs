@@ -357,14 +357,15 @@ ${end} = OpLabel\n
     viewInfo.components.r=VK_COMPONENT_SWIZZLE_IDENTITY;
     VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
         {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
-        {7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
+        {7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
+        {5,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount=3; dl.pBindings=ub;
+    dl.bindingCount=4; dl.pBindings=ub;
     VkDescriptorSetLayout sl;
     VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
-    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,3},{ub[1].descriptorType,6}};
+    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,3},{ub[1].descriptorType,6},{ub[3].descriptorType,3}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=3; dp.poolSizeCount=2; dp.pPoolSizes=poolSize;
+    dp.maxSets=3; dp.poolSizeCount=3; dp.pPoolSizes=poolSize;
     VkDescriptorPool descriptors;
     VK(vkCreateDescriptorPool(d,&dp,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -377,6 +378,12 @@ ${end} = OpLabel\n
     write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
     for (auto set:sets) {
         cbInfo.buffer=set==sets[0]?deviceIB:b;
+        write.dstSet=set;
+        UpdateDescriptorSets(d,1,&write,0,nullptr);
+    }
+    cbInfo={deviceIB,0,272};
+    write.dstBinding=5;write.descriptorType=ub[3].descriptorType;
+    for (auto set:sets) {
         write.dstSet=set;
         UpdateDescriptorSets(d,1,&write,0,nullptr);
     }
@@ -490,7 +497,7 @@ ${end} = OpLabel\n
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
-    constexpr u32 totalQueries=topQuery+ViewportFixture::queries;
+    constexpr u32 refQuery=topQuery+ViewportFixture::queries,totalQueries=refQuery+2;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -516,6 +523,7 @@ ${end} = OpLabel\n
     u32 dynamic=512;
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
     CHECK(inline_fixture::check(cmd,deviceIB,dynamic));
+    CHECK(inline_fixture::references(cmd,deviceIB));
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
@@ -601,6 +609,14 @@ ${end} = OpLabel\n
     vkCmdEndQuery(cmd,qp,meshQuery);
     orientation.record(cmd,qp,topQuery,CmdBindPipeline,CmdSetViewport,CmdDrawIndexed);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    CHECK(ef::vk::game_view({deviceIB,256},16,16,0,&ef::vk::rt->commands.at(cmd)).read().empty());
+    const auto directBefore=metrics.directBufferRefs,bytesBefore=metrics.streamBytes;
+    for (u32 i=0;i<2;++i) {
+        vkCmdBeginQuery(cmd,qp,refQuery+i,0);
+        CmdDrawIndexed(cmd,3,1,30,0,i?11:16);
+        vkCmdEndQuery(cmd,qp,refQuery+i);
+    }
+    CHECK(metrics.directBufferRefs==directBefore+1 && metrics.streamBytes==bytesBefore);
     // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
@@ -627,7 +643,7 @@ ${end} = OpLabel\n
     vkDestroySemaphore(d,ready,nullptr);
     u32 samples[totalQueries]{};
     VK(vkGetQueryPoolResults(d,qp,0,totalQueries,sizeof(samples),samples,sizeof(u32),VK_QUERY_RESULT_WAIT_BIT));
-    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout, custom graphics, camera fade:";
+    std::cout << "replace, skip, missing, unmatched, compute, constant, restore, image, restore, shader, restore, ref, rebind, restore, copy, template, same FX, new FX, ref, move, restore, game texture, stale upload, next frame (two passes), cutout, custom graphics, camera fade, retained mesh, four viewport checks, device ref, restore:";
     for(auto value:samples) std::cout << ' ' << value;
     std::cout << '\n';
     CHECK(samples[0] && !samples[1] && samples[2] && !samples[3] && samples[4]==samples[0] && !samples[5] && samples[6] && !samples[7] && samples[8] && !samples[9] && samples[10]);
@@ -645,7 +661,8 @@ ${end} = OpLabel\n
     CHECK(metrics.noFade==2 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
     CHECK(samples[meshQuery]==samples[0]+samples[0]/2);
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
-    for (u32 i=topQuery;i<totalQueries;++i) CHECK(samples[i]*4==samples[queries+3]);
+    for (u32 i=topQuery;i<refQuery;++i) CHECK(samples[i]*4==samples[queries+3]);
+    CHECK(samples[refQuery]*4==samples[0] && samples[refQuery+1]==samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);

@@ -19,6 +19,10 @@ elif first_instance == 12
 elif first_instance == 13
     handling=skip
     run=CustomShaderMismatch
+elif first_instance == 16
+    handling=skip
+    vs-cb0=ref vs-cb1->Region(256,16)
+    draw=from_caller
 endif
 [ShaderRegexSignature]
 shader_model=ps_5_0

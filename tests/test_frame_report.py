@@ -113,6 +113,15 @@ class FrameReportTests(unittest.TestCase):
         self.assertEqual(report.select(session, 9, 11), [a, b])
         self.assertEqual(report.select(session, last=1), [b])
 
+    def test_shared_buffers_and_weighted_imports(self):
+        def sample(frames, refs, kib, cpu, gpu):
+            raw = window(frames=frames, extra=f"compute CPU ms/frame cpuWeighted={cpu} gpuWeighted={gpu}\n")
+            return raw.replace("uploadKB=80", f"uploadKB=80 bufferRefs={refs} refKB={kib}")
+        run, = parse(HEADER + sample(60, 11, 12, 3, 1) + sample(120, 4, 3, 5, 0))
+        s = report.summarize(run.windows)
+        self.assertEqual((s["buffer_refs"], s["ref_kb_f"]), (15, 6))
+        self.assertEqual((s["cpu_weighted"], s["gpu_weighted"]), (8, 1))
+
     def test_counter_deltas_reset_and_session_boundary(self):
         data = HEADER + window(errors=2, fallback=3, extra="2 x compute example\nfallback 3 x absent\n")
         data += window(errors=2, dispatches=50)

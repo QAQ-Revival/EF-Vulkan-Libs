@@ -26,6 +26,8 @@ void log_frame() {
            <<" uploadKB="<<std::exchange(rt->metrics.streamBytes,0ull)/1024/std::max(1u,frames)
            <<" constantKB="<<std::exchange(rt->metrics.constantBytes,0ull)/1024/std::max(1u,frames)
            <<" storageKB="<<std::exchange(rt->metrics.storageBytes,0ull)/1024/std::max(1u,frames)
+           <<" bufferRefs="<<std::exchange(rt->metrics.directBufferRefs,0ull)
+           <<" refKB="<<std::exchange(rt->metrics.directBufferBytes,0ull)/1024/std::max(1u,frames)
            <<" reusedZeroKB="<<std::exchange(rt->metrics.reusedZeros,0ull)/1024/std::max(1u,frames)
            <<" reusedBlockKB="<<std::exchange(rt->metrics.reusedBlocks,0ull)/1024/std::max(1u,frames)
            <<" mirrorKB="<<rt->mirrorBytes/1024

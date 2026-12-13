@@ -25,10 +25,10 @@ struct Recording {
         VkDescriptorType type;
         VkDescriptorBufferInfo buffer{};
         VkDescriptorImageInfo image{};
-        uint64_t gameView{};
+        uint64_t gameSerial{};
         bool operator==(const Replacement &b) const {
             return binding==b.binding && type==b.type && buffer.buffer==b.buffer.buffer &&
-                buffer.offset==b.buffer.offset && buffer.range==b.buffer.range && gameView==b.gameView &&
+                buffer.offset==b.buffer.offset && buffer.range==b.buffer.range && gameSerial==b.gameSerial &&
                 image.imageView==b.image.imageView && image.imageLayout==b.image.imageLayout &&
                 image.sampler==b.image.sampler;
         }

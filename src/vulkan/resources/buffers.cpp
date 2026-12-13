@@ -27,7 +27,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandSt
     auto data=std::make_shared<ef::Data>();
     data->stride=stride;
     const auto serial=buf->second.serial;
-    data->bufferSerial=serial;data->bindingOffset=b.offset;
+    data->bufferSerial=serial;data->bindingOffset=b.offset;data->bindingLength=length;
     data->identify_game_view(serial,b.offset,length);
     if (recording && recording->indices && buf->second.inlineTransfers) {
         auto known=inline_bytes(recording->indices->writes,b,serial,length);

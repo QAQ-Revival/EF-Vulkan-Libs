@@ -72,6 +72,7 @@ def add_line(row, line):
             "frames": "frames", "seconds": "seconds", "hash": "hash_ms_f", "script": "script_ms_f",
             "binding": "binding_ms_f", "shader(included)": "shader_included_ms_f", "UI": "ui_ms_f",
             "uploadKB": "upload_kb_f", "constantKB": "constant_kb_f", "storageKB": "storage_kb_f",
+            "bufferRefs": "buffer_refs", "refKB": "ref_kb_f",
             "reusedBlockKB": "reused_block_kb_f", "mirrorKB": "mirror_kb",
             "menus": "menus", "recorded": "menu_recorded", "replayed": "menu_replayed", "menuCPU": "menu_ms_f",
         })
@@ -109,6 +110,7 @@ def add_line(row, line):
             "core": "core_ms_f", "readback": "readback_ms_f", "readbackKB": "readback_kb_f",
             "inputKB/frame": "compute_input_kb_f", "GPU": "gpu_dispatches", "images": "compute_images",
             "small": "small", "cpuHead": "cpu_head", "gpuHead": "gpu_head",
+            "cpuWeighted": "cpu_weighted", "gpuWeighted": "gpu_weighted",
             "cpuShape": "cpu_shape", "zeroShape": "zero_shape", "gpuShape": "gpu_shape",
         })
     elif line.startswith("compute samples="):
@@ -258,7 +260,7 @@ def summarize(rows):
     totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
               "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb",
-              "cpu_shape", "zero_shape", "gpu_shape")
+              "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted")
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)
@@ -356,13 +358,16 @@ def table(report, summary_only):
         ("Summary", "windows start_s end_s seconds frames fps presents_s worst_window worst_p99_ms"),
         ("Setup", "graphics_setup_ms patch_ms graphics_ms_s hlsl_ms compute_pipelines_ms decode_ms"),
         ("Compute", "gpu_dispatches submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
-        ("Transfers", "upload_kb_f reused_block_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
+        ("Transfers", "upload_kb_f reused_block_kb_f buffer_refs ref_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
+        ("Weighted", "cpu_weighted gpu_weighted"),
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
         ("Memory", "max_usage_mib min_headroom_mib max_files_mib shares evicted released_mib reused_images changed_images"),
     ):
         if label == "Variants" and "variants_built" not in s:
+            continue
+        if label == "Weighted" and "cpu_weighted" not in s:
             continue
         if label == "Slowest" and "slowest_intervalMs" not in s:
             continue

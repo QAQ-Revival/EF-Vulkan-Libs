@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/ttl/replay.h"
 #include "packet.h"
+#include "buffer_ref.h"
 #include "vulkan/resources/textures.h"
 #include "vulkan/slot.h"
 #include <algorithm>
@@ -52,6 +53,7 @@ struct NewBinding {
     const ef::View *view;
     const VkDescriptorImageInfo *gameImage{};
     bool readOnly{};
+    VkDescriptorBufferInfo gameBuffer{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
@@ -79,7 +81,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
             if (donor==set.values.end()) return false;
             if (change.gameImage) {
                 entry.image=*change.gameImage;
-                entry.gameView=v.data->imageViewSerial;
+                entry.gameSerial=v.data->imageViewSerial;
             } else {
                 auto texture=rt->kernels.image(v);
                 if (!texture) return false;
@@ -97,6 +99,15 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         if (uniform && change.minimum && v.size()>change.minimum) v.length=change.minimum;
         const auto bytes=v.size();
         if (!bytes) return false;
+        if (change.gameBuffer.buffer && bytes>=change.minimum && bytes<=change.gameBuffer.range) {
+            entry.buffer=change.gameBuffer;
+            entry.buffer.range=bytes;
+            entry.gameSerial=v.data->bufferSerial;
+            if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=0;
+            ++rt->metrics.directBufferRefs;
+            rt->metrics.directBufferBytes+=bytes;
+            continue;
+        }
         const auto before=rt->metrics.streamBytes;
         auto buffer=snapshot(cmd,v,change.minimum,change.readOnly);
         if (!buffer.buffer) return false;
@@ -153,7 +164,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         write.descriptorType=b.descriptorType;
         if (next->image.imageView) {
             write.pImageInfo=&next->image;
-            if (!next->gameView) recording.pins.push_back(changes.at(b.binding).view->data->uploaded());
+            if (!next->gameSerial) recording.pins.push_back(changes.at(b.binding).view->data->uploaded());
         } else write.pBufferInfo=&next->buffer;
         writes.push_back(write);
         ++next;
@@ -205,6 +216,8 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             gameImage=&entry->image;
         }
         bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
+        if (v.data->bufferSerial && v.original>=0)
+            bindings[r.binding].gameBuffer=buffer_ref(s,layout,stage,r,v);
     }
     if (changes.empty()) return true;
     if (!layout.layout) return false;

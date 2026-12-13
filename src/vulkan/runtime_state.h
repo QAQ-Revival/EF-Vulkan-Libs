@@ -54,6 +54,7 @@ struct Runtime {
     bool independentBlend{};
     GraphicsSources graphicsSources;
     u32 maxSets{};
+    VkDeviceSize uniformRefAlignment{},storageRefAlignment{};
     ef::View transparent,opaque;
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;
     std::unordered_map<VkQueue,u32> queues;

@@ -36,6 +36,7 @@ struct Metrics {
     std::map<std::string,KernelTime> costs;
     std::unordered_map<std::string,u32> reasons;
     uint64_t cacheHits{},aliasBindings{},sharedConstants{};
+    uint64_t directBufferRefs{},directBufferBytes{};
     uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
     uint64_t cutouts{},unavailableCutouts{},discardMaps{};
     uint64_t noFade{};

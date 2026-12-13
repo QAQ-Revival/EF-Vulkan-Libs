@@ -1,8 +1,39 @@
 #pragma once
 #include "vulkan/runtime_state.h"
+#include "vulkan/draw/buffer_ref.h"
+#include "vulkan/draw/packet.h"
 #include <cstring>
 
 namespace inline_fixture {
+inline bool references(VkCommandBuffer cmd,VkBuffer expected) {
+    using namespace ef;
+    using namespace ef::vk;
+    const auto &state=rt->commands.at(cmd);
+    const auto &layout=rt->pipelines.at(state.pipeline);
+    if (layout.vs.cb.size()!=2) return false;
+    auto target=layout.vs.cb.front();
+    auto view=binding_view(state,layout,"vs-cb0");
+    auto ref=[&]{return buffer_ref(state,layout,DrawSlots::VertexConstants,target,view);};
+    const auto at=ref();
+    if (at.buffer!=expected || at.offset!=512 || at.range!=16) return false;
+    view.length=8;
+    if (!DrawSlots::changed(view,DrawSlots::VertexConstants,0)) return false;
+    view=binding_view(state,layout,"vs-cb1");
+    view.offset=256;view.length=16;
+    if (ref().buffer!=expected || ref().offset!=256) return false;
+    ++view.length;
+    if (ref().buffer) return false;
+    --view.length;
+    view.offset=1;
+    if (rt->uniformRefAlignment>1 && ref().buffer) return false;
+    view.offset=256;
+    target.readOnly=false;
+    if (ref().buffer) return false;
+    target.readOnly=true;
+    ++view.data->bufferSerial;
+    return !ref().buffer;
+}
+
 inline void record(VkCommandBuffer cmd,VkBuffer b,VkBuffer deviceIB,const uint16_t *indices,
                    void *dst,PFN_vkCmdFillBuffer CmdFillBuffer,PFN_vkCmdCopyBuffer CmdCopyBuffer,
                    PFN_vkCmdUpdateBuffer CmdUpdateBuffer) {
@@ -32,6 +63,10 @@ inline void record(VkCommandBuffer cmd,VkBuffer b,VkBuffer deviceIB,const uint16
     CmdCopyBuffer(cmd,deviceIB,deviceIB,1,&configCopy);
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,0,nullptr);
     CmdFillBuffer(cmd,deviceIB,768,16,0);
+    // A producer outside the tracked upload calls. The program can read
+    // this device-local row, while the CPU has no bytes from the producer.
+    const float deviceRow[]={0.5f,0.f,0.f,0.f};
+    vkCmdUpdateBuffer(cmd,deviceIB,256,sizeof(deviceRow),deviceRow);
     VkMemoryBarrier indexReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     indexReady.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     indexReady.dstAccessMask=VK_ACCESS_INDEX_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_UNIFORM_READ_BIT;

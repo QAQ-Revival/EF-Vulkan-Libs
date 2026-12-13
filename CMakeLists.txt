@@ -161,6 +161,7 @@ add_library(efruntime STATIC
   src/vulkan/resources/upload_ranges.h
 
   src/vulkan/draw/bindings.cpp
+  src/vulkan/draw/buffer_ref.cpp src/vulkan/draw/buffer_ref.h
   src/vulkan/draw/custom_state.cpp src/vulkan/draw/custom_state.h
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
