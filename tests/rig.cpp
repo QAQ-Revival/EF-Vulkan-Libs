@@ -148,6 +148,39 @@ bool failure_and_retry() {
     return true;
 }
 
+bool split_poses() {
+    Skeleton rig;
+    CHECK(rig.reset({1,2,{{0,1,{{},{},{}}}}}));
+    auto in=rolling_input();
+    put(in.config,256+84,0u);
+    auto a=rig.update(in);
+    CHECK(a.status==Status::Imported && a.mask()==1 && a.currentLod==0);
+    auto pinned=rig.record();
+    CHECK(rig.update(in).status==Status::Reused && rig.record().data==pinned.data);
+    CHECK(!rig.selected(in.frame,1,0).mask() && !rig.selected(in.frame,0,1).mask());
+    // The second pass has a different current value and adds history.
+    in.lod=2;
+    matrix(in.matrices,1539,101);
+    put(in.config,256+84,1552u);
+    auto b=rig.update(in);
+    CHECK(b.status==Status::Imported && b.mask()==3 && b.lod==0 && b.historyLod==2);
+    CHECK(matches(rig.record(),a.currentRow,1) && matches(rig.record(),a.historyRow,41));
+    CHECK(matches(pinned,a.currentRow,1) && !matches(pinned,a.historyRow,41));
+    in.lod=1;
+    matrix(in.matrices,1555,71);
+    auto c=rig.update(in);
+    CHECK(c.currentLod==0 && c.historyLod==1 && matches(rig.record(),a.historyRow,71));
+    ++in.frame;
+    CHECK(!rig.selected(in.frame,0,0).mask());
+    put(in.config,256+80,0u);
+    CHECK(rig.update(in).mask()==2);
+    put(in.config,256+80,1536u);
+    CHECK(rig.update(in).mask()==3 && matches(rig.record(),a.currentRow,101));
+    rig.clear_slot(0);
+    CHECK(!rig.selected(in.frame,0,0).mask());
+    return true;
+}
+
 bool constant_and_history() {
     Skeleton rig;
     CHECK(rig.reset({1,1,{{0,1,{{}}}}}));
@@ -159,12 +192,13 @@ bool constant_and_history() {
     put(in.config,4,10.f);put(in.config,8,2.f);
     matrix(in.config,14,11);matrix(in.config,6,31);
     auto r=rig.update(in);
-    CHECK(r.status==Status::Imported);
+    CHECK(r.status==Status::Imported && r.mask()==3);
     CHECK(matches(rig.record(),r.currentRow,11) && matches(rig.record(),r.historyRow,31));
     ++in.frame;
     put(in.config,8,10.f);
     matrix(in.config,14,51);
-    CHECK(rig.update(in).status==Status::Imported);
+    auto duplicate=rig.update(in);
+    CHECK(duplicate.status==Status::Imported && duplicate.mask()==1);
     CHECK(matches(rig.record(),r.currentRow,51) && matches(rig.record(),r.historyRow,31));
     // Static current pose, valid history. Only the history may be imported.
     in=rolling_input();
@@ -177,5 +211,5 @@ bool constant_and_history() {
 }
 
 int main() {
-    return merging() && failure_and_retry() && constant_and_history()?0:1;
+    return merging() && failure_and_retry() && constant_and_history() && split_poses()?0:1;
 }

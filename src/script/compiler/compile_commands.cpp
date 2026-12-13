@@ -85,10 +85,13 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(load_proportions(key=="head",value));
             } else if (native && key=="shape") {
                 code.push_back(load_shape(value));
-            } else if (native && key=="skeleton") {
+            } else if (native && (key=="skeleton" || key=="skeleton.observe")) {
                 if (section.name=="present" || section.name=="constants" || section.name=="key")
                     throw Fault{"skeleton outside a draw"};
-                code.push_back(import_skeleton(value));
+                auto op=import_skeleton(value);
+                if (key=="skeleton.observe")
+                    program.imports.at(op.a).observe=program.stats.features.poseStatus=true;
+                code.push_back(op);
             } else if (native && (key=="material" || key.starts_with("material."))) {
                 if (section.name=="present" || section.name=="constants" || section.name=="key")
                     throw Fault{"material outside a draw"};

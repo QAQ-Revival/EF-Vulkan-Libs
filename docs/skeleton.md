@@ -29,7 +29,7 @@ The `skeleton` command takes the layout, zero-based component, source LOD, resol
 
 * For a rolling source, bind `skeleton.config` to the chosen instance CB and `skeleton.palette` to the matrix stream. The config describes one selected record. Emit that instance with a zero-based instance index.
 * For an inline source, use `constant` in place of `vs-t0` in the command. Supply the selected CB region and use draw record index zero. Bind `skeleton.config` to the same CB slot to provide four header rows followed by the merged current pose.
-* `skeleton.current`, `skeleton.history` and `skeleton.lod` expose the selected row offsets and LOD during this draw. The offsets are in float4 rows. A repeated component for the same slot and frame reuses its imported pose unless a more detailed LOD arrives.
+* `skeleton.current` and `skeleton.history` expose row offsets in float4 rows. `skeleton.lod` reports the most detailed LOD selected for either pose. Current and history are tracked independently for each component, slot and frame. A later pass can fill a missing pose or improve its LOD without replacing a better pose on the other side.
 
 Keep identity resolution, outfit state and mesh selection separate. This feature does not force an LOD or select a character from a buffer hash alone.
 
@@ -60,6 +60,39 @@ $outfit_slot=skeleton.slot
 ```
 
 Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
+
+## Pose availability and hidden components
+
+Add `pose-status` to the manifest alongside `skeleton`. Keep the other capabilities required by the layout. A hidden mesh can supply matrices without drawing itself. Use `skeleton.observe` with the same operands as a regular import in the hidden mesh's command list.
+
+```ini
+[TextureOverrideHiddenSource]
+hash=12340011
+match_index_count=120
+skeleton.observe=NativeSkeletonBody,0,0,auto,0,vs-cb2,vs-t0
+```
+
+Observation requests suppression of the original draw and emits no geometry. An unresolved actor stays hidden. Its slot is -1 and its pose mask is zero. The command clears earlier palette and constant bindings in the interpreter's pose selection. It does not provide a drawable palette or cancel explicit draws in other command lists. Use a regular import on the visible component.
+
+```ini
+skeleton=NativeSkeletonBody,1,0,auto,0,vs-cb2,vs-t0
+if skeleton.pose_mask(0) & 1
+    vs-cb2=ref skeleton.config
+    vs-t0=ref skeleton.palette
+    drawindexed=3,0,0
+    handling=skip
+endif
+```
+
+The optional argument is a zero-based component index in the selected actor's layout. Without an argument, the fields describe the last import in this draw.
+
+| Field | Value |
+|---|---|
+| `skeleton.pose_mask` | Bit 0 indicates a current pose, bit 1 indicates history. 3 means both were imported this frame. |
+| `skeleton.current_lod` | Selected LOD for the current pose, or -1 when absent. |
+| `skeleton.history_lod` | Selected LOD for history, or -1 when absent. |
+
+Previously recorded draws retain their snapshots. A component arriving later in the frame does not retroactively update an earlier draw. The mask excludes stale rows, cleared slots, implicit rolling offsets and duplicated inline history.
 
 ## Position shape keys
 

@@ -50,7 +50,7 @@ u32 positive(float x,const char *reason=nullptr) {
 
 // Validate both poses and the entire remap before acquiring the writable
 // view. The compute fallback and subsequent draws share this palette.
-std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling) {
+std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,BoneImport *selection) {
     constexpr size_t row=16,matrix=3*row;
     auto param=[&](size_t i){return size_t(positive(c.params[i],"invalid-parameter"));};
     const auto n=std::min(param(1),size_t(c.groups[0])*64);
@@ -65,11 +65,12 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling) {
     std::array<Pose,2> poses;
     size_t count=0;
     for (size_t side=0;side<2;++side) {
+        if (selection && !(selection->requested&(1u<<side))) continue;
         const auto from=rolling?config.at<u32>(index+side):
             positive(config.at<float>(index+side+1),side?"history-offset":"current-offset");
         if (rolling && from<1536) continue;
         const auto input=(size_t(from)+(rolling?3:4))*row;
-        if (!rolling && side && input==poses[0].input) continue;
+        if (!rolling && side && from==positive(config.at<float>(index+1),"current-offset")) continue;
         poses[count++]={input,(param(5)+side*param(6)+param(0)*3)*row,side!=0};
     }
     if (!count) return {};
@@ -148,6 +149,7 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling) {
         }
     }
     dst.data->zeroFrom=written;
+    if (selection) for (size_t i=0;i<count;++i) selection->written|=poses[i].history?2u:1u;
     return {};
 }
 }
@@ -169,8 +171,9 @@ CoreKernel core_kernel(const std::filesystem::path &source) {
 
 // The script compiler resolves the kernel once. Native rigs call the same
 // implementation directly without constructing a synthetic shader path.
-bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::string_view *reason) {
+bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::string_view *reason,BoneImport *selection) {
     if (reason) *reason={};
+    if (selection) selection->written=0;
     const auto &p = c.params;
     auto x = [&](size_t i){ return positive(p[i]); };
     try {
@@ -183,7 +186,7 @@ bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::stri
             for (size_t i=0;i<n;++i) memcpy(out.output.data()+i*sizeof(identity),identity,sizeof(identity));
             if (n) out.v.data->zeroFrom=std::max(prior,out.v.offset+n*48);
         } else if (kernel==CoreKernel::ImportRolling || kernel==CoreKernel::ImportConstant) {
-            const auto issue=import_bones(c,window,kernel==CoreKernel::ImportRolling);
+            const auto issue=import_bones(c,window,kernel==CoreKernel::ImportRolling,selection);
             if (reason) *reason=issue;
             return issue.empty();
         } else if (kernel==CoreKernel::ConfigRolling || kernel==CoreKernel::ConfigConstant) {

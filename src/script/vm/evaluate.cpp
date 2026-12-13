@@ -14,6 +14,8 @@ float Machine::read(Id id) {
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n.starts_with("skeleton.")) {
         if (n=="skeleton.slot" && input && poseSlot) return float(*poseSlot);
+        if (input && poseLayout && n=="skeleton.slot") return -1.f;
+        if (pose_field(n)) return pose_status(n);
         if (!input || !palette) throw Fault{"missing native pose"};
         if (n=="skeleton.current") return float(pose.currentRow);
         if (n=="skeleton.history") return float(pose.historyRow);
@@ -97,6 +99,10 @@ float Machine::query(const Expr &e) {
     auto arg=[&](int k){return eval(a[k]);};
     if (e.op==Code::Func) {
         float v=arg(0);
+        if (pose_field(n)) {
+            if (!a[0] || a[1] || v!=std::trunc(v)) throw Fault{"expected one component index"};
+            return pose_status(n,positive(v));
+        }
         if (n=="min") return std::min(v,arg(1));
         if (n=="max") return std::max(v,arg(1));
         if (n=="abs") return std::fabs(v);

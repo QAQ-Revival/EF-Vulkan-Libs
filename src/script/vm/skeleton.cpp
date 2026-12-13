@@ -4,32 +4,58 @@
 #include <cstring>
 
 namespace ef::script {
+float Machine::pose_status(SV field,std::optional<u32> component) const {
+    if (!input || !poseLayout) throw Fault{"missing native pose selection"};
+    auto result=pose;
+    if (component) {
+        auto it=rigs.find(poseLayout);
+        result=poseSlot && it!=rigs.end()?it->second.selected(frameNo,*poseSlot,*component):rig::Selection{};
+    }
+    if (field=="skeleton.pose_mask") return float(result.mask());
+    const auto lod=field=="skeleton.current_lod"?result.currentLod:result.historyLod;
+    return lod==UINT32_MAX?-1.f:float(lod);
+}
+
 void Machine::import_skeleton(Id command) {
     if (!input) throw Fault{"skeleton outside a draw"};
     const auto &op=program.imports.at(command);
-    auto index=[&](Id expr) {
-        const float v=eval(expr);
+    poseLayout=op.layout;
+    if (op.observe) {
+        // Hidden geometry may still contribute transforms. Never expose a
+        // previous instance when the current actor is not yet identifiable.
+        if (!out) throw Fault{"skeleton observation outside a draw"};
+        out->skip=true;
+        poseSlot.reset();
+        palette={};poseConfig={};poseSource={};pose={};
+    }
+    auto checked=[](float v) {
         if (std::signbit(v) || !(v<4294967296.f && std::trunc(v)==v)) throw Fault{"unresolved skeleton selector"};
         return u32(v);
     };
+    auto index=[&](Id expr) {return checked(eval(expr));};
     rig::Input event;
     event.frame=frameNo;
     event.component=index(op.component);
     event.lod=index(op.lod);
-    if (op.slot) event.slot=index(op.slot);
+    if (op.slot) {
+        const auto slot=eval(op.slot);
+        if (op.observe && (slot==-1 || (slot==0 && std::signbit(slot)))) return;
+        event.slot=checked(slot);
+        if (op.observe && *event.slot>=program.skeletons.at(op.layout).instances) return;
+    }
     event.drawIndex=index(op.instance);
     event.scale=eval(op.scale);
     event.config=source(op.config);
     event.source=(op.matrices.name || op.identityOnly)?rig::Source::Rolling:rig::Source::Constant;
-    if (op.matrices.name) event.matrices=source(op.matrices);
-
     if (!op.slot) {
         event.slot=identify(op,event);
         if (!event.slot) {
+            if (op.observe) return;
             ++program.stats.identityOriginal;
             throw KeepOriginal{};
         }
     }
+    if (op.matrices.name) event.matrices=source(op.matrices);
     poseSlot=event.slot;
     if (op.identityOnly) {
         // A rigid part can use its actor's outfit without a matrix stream.
@@ -59,10 +85,12 @@ void Machine::import_skeleton(Id command) {
     pose=it->second.update(event);
     if (pose.status==rig::Status::Fallback) {
         ++program.stats.skeletonFallbacks;
+        if (op.observe) return;
         throw Fault{"skeleton "+std::string(pose.reason)};
     }
     if (pose.status==rig::Status::Reused) ++program.stats.skeletonReuses;
     else ++program.stats.skeletonImports;
+    if (op.observe) return;
     palette=it->second.record();
     poseConfig={};
     poseSource=event.config.record();

@@ -123,7 +123,8 @@ struct Compiler::Parser {
 Id Compiler::resolve(const string &n) {
     if (n.empty() || n=="null") return none;
     if (n.starts_with("skeleton.")) {
-        if (!native || (n!="skeleton.palette" && n!="skeleton.config" &&
+        if (native && pose_field(n)) program.stats.features.poseStatus=true;
+        else if (!native || (n!="skeleton.palette" && n!="skeleton.config" &&
                         n!="skeleton.current" && n!="skeleton.history" && n!="skeleton.lod" && n!="skeleton.slot"))
             throw Fault{"invalid native skeleton field"};
         program.stats.features.skeleton=true;

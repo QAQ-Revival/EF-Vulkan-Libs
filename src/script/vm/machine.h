@@ -33,10 +33,12 @@ struct Machine {
     std::unordered_map<Id,IdentityState> identities;
     std::optional<u32> identify(const SkeletonImport &op,const rig::Input &event);
     std::optional<u32> poseSlot;
+    Id poseLayout{};
     rig::Selection pose;
     View palette,poseConfig,poseSource;
     bool rollingPose{};
     void import_skeleton(Id command);
+    float pose_status(SV field,std::optional<u32> component={}) const;
     View &skeleton_config();
     struct ShapeResult {
         struct Source {

@@ -36,6 +36,10 @@ struct Selection {
     // Instance pose bases in float4 rows, before the component's bone offset.
     // Static rolling offsets and duplicate constant history stay untouched.
     u32 currentRow{}, historyRow{}, lod{};
+    u32 currentLod=UINT32_MAX,historyLod=UINT32_MAX;
+    u32 mask() const {
+        return (currentLod!=UINT32_MAX?1u:0u) | (historyLod!=UINT32_MAX?2u:0u);
+    }
 };
 
 // One owner per merged skeleton. Serialize updates with draw recording.
@@ -51,6 +55,7 @@ public:
     bool reset(Layout layout);
     void clear_slot(u32 slot);
     Selection update(const Input &input);
+    Selection selected(uint64_t frame,u32 slot,u32 component) const;
     // Pin the current version at draw emission, after the required imports.
     View record() const;
 

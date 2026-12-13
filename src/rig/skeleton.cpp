@@ -50,7 +50,7 @@ struct Borrowed {
 }
 
 struct Skeleton::State {
-    struct Last { uint64_t frame{}; u32 lod=UINT32_MAX; };
+    struct Last { uint64_t frame{}; u32 current=UINT32_MAX,history=UINT32_MAX; };
     Layout layout;
     std::vector<Last> last;
     Compute cs;
@@ -92,6 +92,16 @@ void Skeleton::clear_slot(u32 slot) {
     for (size_t i=slot;i<state->last.size();i+=layout.slots) state->last[i]={};
 }
 
+Selection Skeleton::selected(uint64_t frame,u32 slot,u32 component) const {
+    if (!state || slot>=state->layout.slots || component>=state->layout.components.size()) return {};
+    const auto &last=state->last[size_t(component)*state->layout.slots+slot];
+    const auto best=std::min(last.current,last.history);
+    if (last.frame!=frame || best==UINT32_MAX) return {};
+    const auto span=state->layout.bones*rowsPerBone;
+    const auto base=implicitRows+2*span*slot;
+    return {Status::Reused,{},base,base+span,best,last.current,last.history};
+}
+
 Selection Skeleton::update(const Input &in) {
     if (!state) return {Status::Fallback,"no-layout"};
     const auto &layout=state->layout;
@@ -120,8 +130,14 @@ Selection Skeleton::update(const Input &in) {
     const u32 poseRows=layout.bones*rowsPerBone;
     const u32 base=implicitRows+2*poseRows*(*in.slot);
     auto &last=state->last[size_t(in.component)*layout.slots+*in.slot];
-    if (last.frame==in.frame && last.lod<=in.lod)
-        return {Status::Reused,{},base,base+poseRows,last.lod};
+    // Current and previous matrices can arrive in separate passes. A
+    // complete fine pose must survive a coarse history-only update.
+    BoneImport selection;
+    if (last.frame==in.frame) {
+        if (last.current<=in.lod) selection.requested&=~1u;
+        if (last.history<=in.lod) selection.requested&=~2u;
+    }
+    if (!selection.requested) return selected(in.frame,*in.slot,in.component);
 
     // The existing CPU importer checks both sources, all remap indices and
     // both targets before the first write. Never cache a failed upgrade.
@@ -138,14 +154,19 @@ Selection Skeleton::update(const Input &in) {
     cs.params[4]=isRolling?5.f:0.f;
     cs.params[5]=float(base);
     cs.params[6]=float(poseRows);
-    const auto revision=cs.uav[0].data->revision;
     std::string_view reason;
-    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason))
+    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason,&selection))
         return {Status::Fallback,reason.empty()?"bone-import":reason};
-    // Two implicit (static) rolling offsets do not import either pose.
-    if (cs.uav[0].data->revision==revision) return {Status::Fallback,"implicit-poses"};
-    last={in.frame,in.lod};
-    return {Status::Imported,{},base,base+poseRows,in.lod};
+    if (!selection.written) {
+        if (selection.requested!=3) return selected(in.frame,*in.slot,in.component);
+        return {Status::Fallback,"implicit-poses"};
+    }
+    if (last.frame!=in.frame) last={in.frame};
+    if (selection.written&1) last.current=in.lod;
+    if (selection.written&2) last.history=in.lod;
+    auto result=selected(in.frame,*in.slot,in.component);
+    result.status=Status::Imported;
+    return result;
 }
 
 View Skeleton::record() const {

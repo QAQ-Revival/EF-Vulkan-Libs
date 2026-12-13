@@ -68,6 +68,7 @@ void Machine::finish_draw(bool failed) {
     poseSource={};
     pose={};
     poseSlot.reset();
+    poseLayout=none;
     materialStack.clear();
     savedBindings.clear();
     input=nullptr;out=nullptr;
