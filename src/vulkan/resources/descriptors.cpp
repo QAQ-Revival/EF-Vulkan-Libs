@@ -12,9 +12,13 @@ VkResult VKAPI_CALL onCreateDescriptorSetLayout(VkDevice d,const VkDescriptorSet
     if (result==VK_SUCCESS && d==active.load() && ci->bindingCount && !ci->flags) {
         auto shape=std::make_shared<SetShape>();
         shape->device=d;
+        shape->replayBindings=!ci->pNext;
         shape->bindings.reserve(ci->bindingCount);
         for(u32 i=0;i<ci->bindingCount;++i) {
             const auto &b=ci->pBindings[i];
+            if ((b.descriptorType==VK_DESCRIPTOR_TYPE_SAMPLER ||
+                 b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) && b.pImmutableSamplers)
+                shape->replayBindings=false;
             if (b.descriptorType>VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT || b.descriptorCount>4096) return result;
             if (b.descriptorCount) shape->bindings.push_back({b.binding,b.descriptorType,b.descriptorCount});
         }

@@ -1,4 +1,6 @@
 #include "replay_game.h"
+#include "replay_sets.h"
+#include "replay_guards.h"
 #include <utility>
 
 #ifdef EF_ISOLATED_REPLAY
@@ -17,9 +19,26 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
     game.graphics.pixelSource=std::make_shared<vk::GraphicsShader>();
     game.graphics.pixelSource->original=code.original;game.graphics.pixelSource->replayable=true;
     game.graphics.pixelSource->effects=true;game.graphics.pixelSource->device=r->d;
+    game.graphics.pixelSource->rain=code.tap;
+    game.graphics.pixelSource->fadeOperand=code.fade;
     game.graphics.recipe->sources={vertex,game.graphics.pixelSource};
-    auto prepared=ttl::ReplayPipeline::build(game.graphics,game.state,game.batch,
-        *frame->compatible(),code.mask,r->shapes[2],r,vk::api);
+    auto build=[&] {
+        return ttl::ReplayPipeline::build(game.graphics,game.state,game.batch,
+            *frame->compatible(),code.mask,r->shapes[2],r,vk::api);
+    };
+    if (i) {
+        ++game.graphics.pixelSource->rain->loadWord;
+        CHECK(!build());
+        game.graphics.pixelSource->rain=code.tap;
+        game.graphics.pixelSource->fadeOperand=code.fade+1;
+        CHECK(!build());
+        game.graphics.pixelSource->fadeOperand=code.fade;
+        const auto alias=std::tuple{FragmentMode::MaskedGlow,true,false};
+        game.graphics.noFade[alias]=game.batch.pipeline;
+        CHECK(!build());
+        game.graphics.noFade.erase(alias);
+    }
+    auto prepared=build();
     CHECK(prepared);
     ttl::CaptureDraw opacity;
     opacity.mask.view=r->images.colors.views[3];opacity.cutout.view=r->images.colors.views[i];
@@ -29,6 +48,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
                                    prepared,sources,frame,opacity);
     };
     const auto pins=recording.pins.size();
+    checkDescriptors(game,*r,ledger,i,freeze);
     auto bad=ledger;
     bad.buffers.clear();
     CHECK(freeze(bad).expired());
@@ -57,7 +77,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
     CHECK(freeze(ledger).expired());
     game.batch.pipeline=effective;
     CHECK(recording.pins.size()==pins);
-    auto result=freeze(ledger);
+    auto result=i?fromRecording(recording,*r,ledger,freeze):freeze(ledger);
     CHECK(!result.expired());
     game.originalPass(*r,ledger.cmd);
     // Poison temporary vectors. Replay must not read this storage again.
@@ -122,9 +142,9 @@ void run(Device &dev,const ReplayCode &code) {
     VK(vkQueueWaitIdle(dev.queue));
     ReplayData::verify(witness.lock()->images.read());
     VK(vkResetCommandPool(dev.d,dev.pool,0));
-    recording.pins.clear();
+    recording.pages.clear();recording.descriptors.clear();recording.pins.clear();
     CHECK(witness.expired() && held.expired() && tickets[0].expired() && tickets[1].expired());
-    std::cout<<"allReplayOwnersReleased=1\n";
+    std::cout<<"allReplayOwnersReleased=1 storage=readonly separateSampler=1 combinedSampler=1 rainAndNoFade=1\n";
 }
 }
 

@@ -2,6 +2,23 @@
 #include "replay_data.h"
 
 namespace ttl_test {
+inline std::vector<VkDescriptorSetLayoutBinding> layoutOf(U slot) {
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    auto add=[&](U index,VkDescriptorType kind) {
+        bindings.push_back({index,kind,1,VkShaderStageFlags(slot?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT),nullptr});
+    };
+    add(0,slot==2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
+    if (slot==0) add(32,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC);
+    if (slot==1) {
+        add(1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        add(2,VK_DESCRIPTOR_TYPE_SAMPLER);
+        add(3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        add(4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+        add(5,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    }
+    if (slot==2) for (auto i:{1u,2u,3u}) add(i,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    return bindings;
+}
 struct Resources {
     VkDevice d{};
     Images images;
@@ -11,8 +28,9 @@ struct Resources {
     std::shared_ptr<vk::PipelineLayout> layout;
     VkDescriptorPool pool{};
     VkDescriptorSet sets[5]{}; // VS, PS, replacing PS, narrow FX, wide FX.
-    VkShaderModule vs{},ps{},lit{};
-    VkRenderPass pass{};
+    VkShaderModule vs{},ps{},lit[2]{};
+    VkSampler samplers[2]{};
+    VkRenderPass pass{},litPass{};
     VkFramebuffer targets[4]{};
     VkPipeline originals[2]{},effective[2]{};
 
@@ -21,7 +39,7 @@ struct Resources {
         images.create(dev,ReplayData::upload());
         const ReplayData upload;
         VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        b.size=sizeof(upload);b.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|
+        b.size=sizeof(upload);b.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|
                                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         VK(vkCreateBuffer(d,&b,nullptr,&data));
         VkMemoryRequirements req{};
@@ -37,36 +55,36 @@ struct Resources {
             info.codeSize=words.size()*4;info.pCode=words.data();
             VK(vkCreateShaderModule(d,&info,nullptr,&out));
         };
-        module(code.vertex,vs);module(code.original,ps);module(code.lit,lit);
+        module(code.vertex,vs);module(code.original,ps);module(code.lit[0],lit[0]);module(code.lit[1],lit[1]);
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        VK(vkCreateSampler(d,&sampler,nullptr,&samplers[0]));
+        sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VK(vkCreateSampler(d,&sampler,nullptr,&samplers[1]));
         VkAttachmentDescription color{};
         color.format=Images::outputFormat;color.samples=VK_SAMPLE_COUNT_1_BIT;
         color.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         color.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;color.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout=color.finalLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        const VkAttachmentReference ref[]={{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+                                           {VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_UNDEFINED}};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
+        sub.colorAttachmentCount=2;sub.pColorAttachments=ref;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         rp.attachmentCount=1;rp.pAttachments=&color;rp.subpassCount=1;rp.pSubpasses=&sub;
+        VK(vkCreateRenderPass(d,&rp,nullptr,&litPass));
+        sub.colorAttachmentCount=1;
         VK(vkCreateRenderPass(d,&rp,nullptr,&pass));
         for (U i=0;i<4;++i) {
             VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            fb.renderPass=pass;fb.layers=1;fb.width=extent.width;fb.height=extent.height;
+            fb.renderPass=i<2?litPass:pass;fb.layers=1;fb.width=extent.width;fb.height=extent.height;
             fb.attachmentCount=1;fb.pAttachments=&images.output.views[i];
             VK(vkCreateFramebuffer(d,&fb,nullptr,&targets[i]));
         }
         VkDescriptorSetLayoutCreateInfo ds{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         for (U slot=0;slot<3;++slot) {
-            VkDescriptorSetLayoutBinding bindings[4]{};
-            ds.bindingCount=slot==2?4:1;
-            for (U i=0;i<ds.bindingCount;++i) {
-                bindings[i].binding=i;bindings[i].descriptorCount=1;
-                bindings[i].descriptorType=slot<2?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
-                    i?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-                bindings[i].stageFlags=slot?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT;
-            }
-            ds.pBindings=bindings;
+            const auto bindings=layoutOf(slot);
+            ds.bindingCount=U(bindings.size());ds.pBindings=bindings.data();
             VK(vkCreateDescriptorSetLayout(d,&ds,nullptr,&shapes[slot]));
         }
         layout=std::make_shared<vk::PipelineLayout>();
@@ -77,15 +95,17 @@ struct Resources {
         pl.setLayoutCount=3;
         VK(vkCreatePipelineLayout(d,&pl,nullptr,&layout->extended));
         const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,3},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,4},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,46}};
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,6},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,50},
+            {VK_DESCRIPTOR_TYPE_SAMPLER,2},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,1}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pi.poolSizeCount=3;pi.pPoolSizes=sizes;pi.maxSets=9;
+        pi.poolSizeCount=U(std::size(sizes));pi.pPoolSizes=sizes;pi.maxSets=9;
         VK(vkCreateDescriptorPool(d,&pi,nullptr,&pool));
     }
 
     void begin(VkCommandBuffer cmd,U target) const {
         VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        info.renderPass=pass;info.framebuffer=targets[target];info.renderArea.extent=extent;
+        info.renderPass=target<2?litPass:pass;info.framebuffer=targets[target];info.renderArea.extent=extent;
         vkCmdBeginRenderPass(cmd,&info,VK_SUBPASS_CONTENTS_INLINE);
     }
     ~Resources() {
@@ -94,50 +114,14 @@ struct Resources {
         for (auto p:originals) if (p) vkDestroyPipeline(d,p,nullptr);
         for (auto fb:targets) if (fb) vkDestroyFramebuffer(d,fb,nullptr);
         if (pass) vkDestroyRenderPass(d,pass,nullptr);
-        for (auto mod:{vs,ps,lit}) if (mod) vkDestroyShaderModule(d,mod,nullptr);
+        if (litPass) vkDestroyRenderPass(d,litPass,nullptr);
+        for (auto mod:{vs,ps,lit[0],lit[1]}) if (mod) vkDestroyShaderModule(d,mod,nullptr);
         if (pool) vkDestroyDescriptorPool(d,pool,nullptr);
+        for (auto sampler:samplers) if (sampler) vkDestroySampler(d,sampler,nullptr);
         for (auto shape:shapes) if (shape) vkDestroyDescriptorSetLayout(d,shape,nullptr);
         if (data) vkDestroyBuffer(d,data,nullptr);
         if (memory) vkFreeMemory(d,memory,nullptr);
     }
 };
 
-// Publish the evidence at descriptor creation, not by reverse-looking up a
-// Vulkan handle after its originating game bind has been replaced.
-inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Resources> &resources) {
-    auto &r=*resources;
-    ttl::ReplayResources ledger;
-    ledger.cmd=dev.cmd;ledger.pool=r.pool;ledger.poolOwner=resources;ledger.screen=extent;
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(dev.gpu,&props);
-    ledger.uniformAlignment=props.limits.minUniformBufferOffsetAlignment;
-    ledger.buffers[r.data]={sizeof(ReplayData),resources};
-    ledger.opacity[{r.data,7*256}]={1,0,0,2};
-    ledger.opacity[{r.data,8*256}]={.5f,0,0,2};
-    for (auto image:r.images.colors.views) ledger.images.emplace(image,resources);
-    for (U i=0;i<5;++i) {
-        U slot=i==0?0:i<3?1:2;
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool=r.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&r.shapes[slot];
-        VK(vkAllocateDescriptorSets(r.d,&ai,&r.sets[i]));
-        auto &set=ledger.sets[r.sets[i]];
-        set.layout=r.layout->extended;set.slot=slot;set.owner=resources;
-        VkDescriptorBufferInfo buffer{r.data,i<2?0ull:i==2?1024ull:(i+2)*256ull,16};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet=r.sets[i];write.descriptorCount=1;write.pBufferInfo=&buffer;
-        write.descriptorType=i<3?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        vkUpdateDescriptorSets(r.d,1,&write,0,nullptr);
-        set.bindings[0]={write.descriptorType,buffer};
-        if (i<3) continue;
-        for (U b:{1u,2u}) {
-            auto view=r.images.colors.views[b==1?2:i-3];
-            const VkDescriptorImageInfo img{VK_NULL_HANDLE,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            write.dstBinding=b;write.pBufferInfo=nullptr;write.pImageInfo=&img;
-            write.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            vkUpdateDescriptorSets(r.d,1,&write,0,nullptr);
-            set.bindings[b]={write.descriptorType,{},ttl::Sample{view}};
-        }
-    }
-    return ledger;
-}
 }

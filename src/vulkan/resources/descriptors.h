@@ -21,6 +21,7 @@ struct SetShape {
     };
     std::vector<Binding> bindings;
     u32 dynamicCount{};
+    bool replayBindings{};
     const Binding *find(u32 index) const {
         if (index<bindings.size() && bindings[index].binding==index) return &bindings[index];
         auto it=std::lower_bound(bindings.begin(),bindings.end(),index,

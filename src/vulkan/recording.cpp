@@ -8,6 +8,7 @@ namespace ef::vk {
 void reset_recording(VkCommandBuffer cmd, bool free) {
     auto it=rt->recordings.find(cmd);
     if (it==rt->recordings.end()) return;
+    it->second.replay.reset();
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
     it->second.setPools.clear();

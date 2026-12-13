@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "vulkan/ttl/replay.h"
 #include "vulkan/resources/images.h"
 #include "packet.h"
 #include "variants.h"
@@ -72,12 +73,16 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         w.dstSet=set;w.dstBinding=i;w.descriptorCount=1;
         w.descriptorType=i?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         if (i) {
+            if (recording.replay && !custom && !legacy)
+                recording.replay->images.try_emplace(views[i-1],textures[i-1]);
             recording.pins.push_back(std::move(textures[i-1]));
             images[i-1]={nullptr,views[i-1],VK_IMAGE_LAYOUT_GENERAL};
             w.pImageInfo=&images[i-1];
         } else w.pBufferInfo=&buffer;
     }
     api.UpdateDescriptorSets(d,count,writes,0,nullptr);
+    if (recording.replay && !custom && !legacy)
+        recording.replay->rememberEffect(set,layout.layout->extended,layout.layout->extras,{writes,count},bank.pool);
     draw.extra=set;
     draw.pipeline=pipeline;
     last={packet.params,shift,views,set,customMask};

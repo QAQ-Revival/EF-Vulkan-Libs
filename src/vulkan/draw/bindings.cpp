@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "vulkan/ttl/replay.h"
 #include "packet.h"
 #include "vulkan/resources/textures.h"
 #include "vulkan/slot.h"
@@ -53,7 +54,8 @@ struct NewBinding {
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
-static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,BatchDraw::Set &made) {
+static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,
+                     BatchDraw::Set &made,VkPipelineLayout extended) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
     auto it=rt->desc.sets.find(use.set);
@@ -61,6 +63,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     auto &set=it->second;
     if (use.offsets.size()!=set.shape->dynamicCount) return false;
     auto &recording=rt->recordings[cmd];
+    auto *replay=recording.replay.get();
     auto &bank=recording.setPools[set.shape->replica];
     auto &resolved=recording.scratch;
     resolved.clear();
@@ -82,6 +85,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
                 entry.image.imageView=texture->sampled(v.viewFormat);
                 if (!entry.image.imageView) return false;
                 entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+                if (replay) replay->images.try_emplace(entry.image.imageView,texture);
             }
             entry.image.sampler=b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER?donor->second.image.sampler:nullptr;
             continue;
@@ -97,6 +101,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         if (!buffer.buffer) return false;
         (uniform?rt->metrics.constantBytes:rt->metrics.storageBytes)+=rt->metrics.streamBytes-before;
         entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
+        if (replay && !uniform && change.readOnly)
+            replay->storageUploads.emplace(buffer.buffer,buffer.offset,entry.buffer.range);
         if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=0;
     }
     // Offsets belong to the bind command, not the set. Recompute them
@@ -152,6 +158,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         ++next;
     }
     api.UpdateDescriptorSets(rt->device,u32(writes.size()),writes.data(),u32(copies.size()),copies.data());
+    if (replay) replay->rememberSet(made.replacement,extended,index,set,resolved,bank.pool);
     bank.last=made.replacement;
     bank.version=set.version;
     bank.replacements.swap(resolved);
@@ -202,7 +209,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
     for(auto &[index,bindings]:changes)
-        if (!make_set(cmd,s,index,bindings,draw.sets.emplace_back())) return false;
+        if (!make_set(cmd,s,index,bindings,draw.sets.emplace_back(),layout.layout->extended)) return false;
     return true;
 }
 } // namespace ef::vk

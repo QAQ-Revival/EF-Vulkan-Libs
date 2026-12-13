@@ -18,14 +18,14 @@ struct Game {
     VkRect2D scissor{{0,0},extent};
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    VkPipelineColorBlendAttachmentState rgba{};
+    VkPipelineColorBlendAttachmentState rgba[2]{};
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    VkDynamicState dynamicStates[2]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
 
     Game(const ReplayCode &code,bool wide) {
         graphics.vs=reflect(code.vertex);graphics.ps=reflect(code.original);
+        graphics.ps.singleRainSample=true;
+        graphics.ps.rainSlot=code.tap.texture;
         bindings[0]={0,wide?16u:20u,VK_VERTEX_INPUT_RATE_VERTEX};
         bindings[1]=wide?VkVertexInputBindingDescription{1,8,VK_VERTEX_INPUT_RATE_VERTEX}:
                          VkVertexInputBindingDescription{2,4,VK_VERTEX_INPUT_RATE_VERTEX};
@@ -49,8 +49,8 @@ struct Game {
         vp.viewportCount=vp.scissorCount=1;vp.pViewports=&viewport;vp.pScissors=&scissor;
         raster.lineWidth=1;raster.frontFace=VK_FRONT_FACE_CLOCKWISE;
         samples.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
-        rgba.colorWriteMask=15;
-        blend.attachmentCount=1;blend.pAttachments=&rgba;
+        rgba[0].colorWriteMask=rgba[1].colorWriteMask=15;
+        blend.attachmentCount=2;blend.pAttachments=rgba;
         info.stageCount=2;info.pStages=stages;info.pVertexInputState=&input;
         info.pInputAssemblyState=&ia;info.pViewportState=&vp;info.pRasterizationState=&raster;
         info.pMultisampleState=&samples;info.pColorBlendState=&blend;
@@ -61,30 +61,28 @@ struct Game {
 
     void build(Resources &r) {
         const U i=batch.wide?1:0;
-        if (i) {
-            dynamic.dynamicStateCount=2;dynamic.pDynamicStates=dynamicStates;
-            info.pDynamicState=&dynamic;
-            state.raster.viewport.set(0,1,&viewport,false);
-            state.raster.scissor.set(0,1,&scissor,false);
-        }
         graphics.layout=r.layout;
         stages[0].module=r.vs;stages[1].module=r.ps;
-        info.renderPass=r.pass;info.layout=r.layout->layout;
+        info.renderPass=r.litPass;info.layout=r.layout->layout;
         graphics.recipe=std::make_shared<vk::PipelineRecipe>();
-        CHECK(graphics.recipe->snapshot.capture(info,r.pass,true,false));
+        CHECK(graphics.recipe->snapshot.capture(info,r.litPass,true,false));
         VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.originals[i]));
         state.pipeline=r.originals[i];
         // Independent reference pipeline uses the actual effective attributes.
         if (i) {bindings[2].stride=8;attrs[2].format=VK_FORMAT_R16G16B16A16_UINT;}
-        stages[1].module=r.lit;info.layout=r.layout->extended;
+        stages[1].module=r.lit[i];info.layout=r.layout->extended;
         VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.effective[i]));
-        batch.pipeline=graphics.masked.pipeline[i][0]=r.effective[i];
+        batch.pipeline=r.effective[i];
+        batch.noFade=i==1;
         graphics.masked.mode=FragmentMode::MaskedGlow;
+        graphics.masked.enabled[0]=graphics.masked.enabled[1]=true;
+        if (i) graphics.noFade[{FragmentMode::MaskedGlow,true,true}]=batch.pipeline;
+        else graphics.masked.pipeline[0][0]=batch.pipeline;
         batch.extra=r.sets[3+i];
         state.ib={r.data,offsetof(ReplayData,ib16)};state.type=VK_INDEX_TYPE_UINT16;
         state.vb[0]={r.data,offsetof(ReplayData,packed)};
         state.vb[2]={r.data,offsetof(ReplayData,narrow)};
-        state.sets[0]={r.sets[0],{256u*(1+i)}};
+        state.sets[0]={r.sets[0],{256u*(1+i),256u*(1+i)}};
         state.sets[1]={r.sets[1],{768}};
         if (i) {
             state.vb[1]={r.data,offsetof(ReplayData,uv)};
@@ -100,12 +98,8 @@ struct Game {
         r.begin(cmd,i);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,r.effective[i]);
         const VkDescriptorSet reference[]={r.sets[0],r.sets[i?2:1],r.sets[3+i]};
-        if (i) {
-            vkCmdSetViewport(cmd,0,1,&viewport);
-            vkCmdSetScissor(cmd,0,1,&scissor);
-        }
-        const U offsets[]={i?512u:256u,i?0u:768u};
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,r.layout->extended,0,3,reference,2,offsets);
+        const U offsets[]={i?512u:256u,i?512u:256u,i?0u:768u};
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,r.layout->extended,0,3,reference,3,offsets);
         const VkDeviceSize pos=i?offsetof(ReplayData,positions):offsetof(ReplayData,packed);
         const VkDeviceSize uv=offsetof(ReplayData,uv);
         const VkDeviceSize indices=i?offsetof(ReplayData,wide):offsetof(ReplayData,narrow);

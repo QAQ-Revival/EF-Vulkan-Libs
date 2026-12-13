@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "vulkan/ttl/replay.h"
 #include "packet.h"
 #include "variants.h"
 #include <algorithm>
@@ -33,7 +34,9 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
     }
     if (gpu->bytes<=v.offset) return {};
     if (cached) *cached=gpu.get();
-    rt->recordings[cmd].pins.push_back(gpu);
+    auto &recording=rt->recordings[cmd];
+    if (recording.replay) recording.replay->buffers.try_emplace(gpu->buffer,gpu->bytes,gpu);
+    recording.pins.push_back(gpu);
     return {gpu->buffer,v.offset};
 }
 

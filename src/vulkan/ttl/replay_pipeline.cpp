@@ -1,5 +1,7 @@
 #include "replay.h"
-#include "shader/patch.h"
+#include "shader/fragment.h"
+#include "shader/camera_fade.h"
+#include "shader/rain.h"
 #include <spirv/unified1/spirv.h>
 
 namespace ef::ttl {
@@ -16,17 +18,73 @@ bool independent(std::span<const u32> words) {
     }
     return true;
 }
+
+struct Effect {
+    std::optional<FragmentMode> mode;
+    bool rain{},noFade{};
+};
+
+// Match the effective pipeline, including the two independent variant axes.
+// Neither the presence of a texture nor an original request proves selection.
+std::optional<Effect> selected(const vk::GraphicsPipeline &g,const vk::BatchDraw &b) {
+    if (!b.extra && !b.noFade) {
+        if (b.wide?g.wide && b.pipeline==g.wide:!b.pipeline) return Effect{};
+        return {};
+    }
+    if (!b.pipeline || b.pipeline==g.script.get(b.wide,false)) return {};
+    std::optional<Effect> result;
+    auto match=[&](FragmentMode mode,bool rain,VkPipeline pipeline) {
+        if (b.noFade) {
+            auto it=g.noFade.find({mode,b.wide,rain});
+            pipeline=it==g.noFade.end()?VK_NULL_HANDLE:it->second;
+        }
+        if (pipeline!=b.pipeline) return true;
+        if (result) return false;
+        result=Effect{mode,rain,b.noFade};
+        return true;
+    };
+    if (!b.extra) {
+        if (!match(FragmentMode::NoFade,false,VK_NULL_HANDLE)) return {};
+    } else for (auto variant:{&g.masked,&g.glow,&g.rain}) {
+        for (bool rain:{false,true}) {
+            if (!variant->enabled[rain] || (!rain && variant->mode==FragmentMode::Rain)) continue;
+            if (!match(variant->mode,rain,variant->get(b.wide,rain))) return {};
+        }
+    }
+    return result;
+}
+
+std::vector<u32> rebuild(const vk::GraphicsPipeline &g,const Effect &fx,std::string &error) {
+    auto &ps=*g.pixelSource;
+    std::span<const u32> original=ps.original;
+    std::optional<RainSample> tap;
+    if (fx.rain) {
+        if (!ps.rain || !g.ps.singleRainSample) return {};
+        tap=rain_sample(original,g.ps);
+        if (!tap || tap->texture!=g.ps.rainSlot || tap->texture!=ps.rain->texture ||
+            tap->loadWord!=ps.rain->loadWord || tap->variable!=ps.rain->variable) return {};
+    }
+    Patched edited;
+    if (fx.noFade) {
+        auto at=camera_fade_operand(original);
+        if (!at || !ps.fadeOperand || at!=*ps.fadeOperand || at+1>=original.size()) return {};
+        edited={ps.original,1};
+        edited.words[at]=edited.words[at+1]; // Do not renumber IDs or move the proven rain load.
+        if (fx.mode==FragmentMode::NoFade) return validate_fragment(original,std::move(edited),error).words;
+        original=edited.words;
+    }
+    if (!fx.mode) return ps.original;
+    if (*fx.mode==FragmentMode::Script || *fx.mode==FragmentMode::NoFade) return {};
+    return material_fragment(original,g.layout->extras,*fx.mode,error,tap?&*tap:nullptr).words;
+}
 }
 
 bool ReplayPipeline::matches(const vk::GraphicsPipeline &g,const vk::CommandState &s,const vk::BatchDraw &b) const {
     if (!layout || layout!=g.layout || !layout->extended || !layout->extras || layout->extras>s.sets.size() ||
-        !source || g.recipe!=source || !s.pipeline || original!=s.pipeline || b.noFade ||
+        !source || g.recipe!=source || !s.pipeline || original!=s.pipeline ||
         effective!=(b.pipeline?b.pipeline:s.pipeline)) return false;
-    if (!mode) return !b.extra && (b.wide?(g.wide && b.pipeline==g.wide):!b.pipeline);
-    if (!b.extra || !b.pipeline) return false;
-    const auto &variant=*mode==FragmentMode::Glow?g.glow:g.masked;
-    return (*mode==FragmentMode::Glow || *mode==FragmentMode::Cutout || *mode==FragmentMode::MaskedGlow) &&
-           variant.mode==*mode && variant.get(b.wide,false)==b.pipeline;
+    const auto effect=selected(g,b);
+    return effect && effect->mode==mode && effect->rain==rain && effect->noFade==noFade;
 }
 
 std::shared_ptr<const ReplayPipeline> ReplayPipeline::build(const vk::GraphicsPipeline &g,
@@ -45,17 +103,14 @@ std::shared_ptr<const ReplayPipeline> ReplayPipeline::build(const vk::GraphicsPi
     auto p=std::shared_ptr<ReplayPipeline>(new ReplayPipeline);
     p->original=s.pipeline;p->effective=b.pipeline?b.pipeline:s.pipeline;
     p->source=g.recipe;p->layout=g.layout;p->extraLayoutOwner=std::move(owner);
-    if (b.extra) p->mode=b.pipeline==g.glow.get(b.wide,false)?FragmentMode::Glow:g.masked.mode;
+    auto fx=selected(g,b);
+    if (!fx) return {};
+    p->mode=fx->mode;p->rain=fx->rain;p->noFade=fx->noFade;
     if (!p->matches(g,s,b)) return {};
     p->input=std::move(*input);
     std::string error;
-    std::span<const u32> lit=ps->original;
-    Patched native;
-    if (p->mode) {
-        native=material_fragment(lit,mask.set,*p->mode,error);
-        if (!native.matched || native.words.empty()) return {};
-        lit=native.words;
-    }
+    const auto lit=rebuild(g,*fx,error);
+    if (lit.empty()) return {};
     p->capture=std::make_shared<Capture>();
     VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     module.pCode=vs->original.data();module.codeSize=vs->original.size()*sizeof(u32);

@@ -3,6 +3,7 @@
 #include "vulkan/draw/pipeline_recipe.h"
 #include "vulkan/recording.h"
 #include "vulkan/ttl/layers.h"
+#include <set>
 
 namespace ef::ttl {
 using Pin=std::shared_ptr<void>;
@@ -11,27 +12,37 @@ using Pin=std::shared_ptr<void>;
 // only. The set owner includes its pool. Every referenced buffer and view
 // needs its own keep-alive too. Unversioned game handles are not eligible.
 struct ReplayResources {
-    struct Buffer { VkDeviceSize bytes; Pin owner; };
+    struct Buffer { VkDeviceSize bytes; Pin owner; bool frozenStorage{}; };
     struct Binding {
         VkDescriptorType type;
         VkDescriptorBufferInfo buffer{};
         Sample image{};
+        VkSampler sampler{};
     };
     struct Set {
         VkPipelineLayout layout;
         u32 slot;
         Pin owner;
         std::map<u32,Binding> bindings; // Vulkan dynamic-offset order.
+        VkDescriptorPool privatePool{};
     };
     VkCommandBuffer cmd{};
     VkExtent2D screen{};
     VkDescriptorPool pool{};
     Pin poolOwner;
-    VkDeviceSize uniformAlignment{};
+    VkDeviceSize uniformAlignment{},storageAlignment{};
     std::unordered_map<VkBuffer,Buffer> buffers;
+    std::set<std::tuple<VkBuffer,VkDeviceSize,VkDeviceSize>> storageUploads;
     std::unordered_map<VkImageView,Pin> images;
+    std::unordered_map<VkSampler,Pin> samplers;
     std::unordered_map<VkDescriptorSet,Set> sets;
     std::map<std::pair<VkBuffer,VkDeviceSize>,MaskParams> opacity;
+    // Pass either a real immutable set owner or a pool from this Recording.
+    bool rememberSet(VkDescriptorSet set,VkPipelineLayout layout,u32 slot,const vk::GameSet &source,
+        std::span<const vk::Recording::Replacement> updates,VkDescriptorPool recordingPool,Pin owner={});
+    bool rememberEffect(VkDescriptorSet set,VkPipelineLayout layout,u32 slot,
+        std::span<const VkWriteDescriptorSet> writes,VkDescriptorPool recordingPool,Pin owner={});
+    static bool proves(const vk::GraphicsPipeline &g,const Set &set);
 };
 
 struct ReplayInput {
@@ -58,6 +69,7 @@ class ReplayPipeline {
     std::shared_ptr<Capture> capture;
     ReplayInput input;
     std::optional<FragmentMode> mode;
+    bool rain{},noFade{};
     ReplayPipeline()=default;
     bool matches(const vk::GraphicsPipeline &,const vk::CommandState &,const vk::BatchDraw &) const;
 public:
@@ -80,7 +92,8 @@ class Replay {
     std::vector<vk::UseSet> sets;
     CaptureDraw draw;
     std::vector<Pin> owners;
-    bool collect(const vk::GraphicsPipeline &,const vk::CommandState &,const vk::BatchDraw &,const ReplayResources &);
+    bool collect(const vk::GraphicsPipeline &,const vk::CommandState &,const vk::BatchDraw &,const ReplayResources &,
+                 const vk::Recording &);
 public:
     // Resetting the recording expires deferred work.
     static std::weak_ptr<const Replay> freeze(vk::Recording &recording,const vk::GraphicsPipeline &g,

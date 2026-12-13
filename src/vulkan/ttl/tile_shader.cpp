@@ -20,6 +20,7 @@ bool decoration(std::uint32_t value) {
 
 bool arithmetic(std::uint32_t operation) {
     switch (operation) {
+    case GLSLstd450NMin: case GLSLstd450NMax:
     case GLSLstd450FAbs: case GLSLstd450FClamp: case GLSLstd450FMax: case GLSLstd450FMin:
     case GLSLstd450Floor: case GLSLstd450Ceil: case GLSLstd450Fract: case GLSLstd450Fma:
     case GLSLstd450FMix: case GLSLstd450Sqrt: case GLSLstd450InverseSqrt:
