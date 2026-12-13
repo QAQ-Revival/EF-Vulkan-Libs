@@ -8,9 +8,11 @@ struct Vertex {float4 position : SV_Position;float2 uv : TEXCOORD0;};
 #ifdef VERTEX_SHADER
 Vertex main(uint vertex:SV_VertexID) {
     Vertex v;
-    v.uv=float2(vertex&1,vertex>>1);
+    float2 corner=float2(vertex&1,vertex>>1);
+    float4 region=IniParams[2];
+    v.uv=all(region.zw>0)?region.xy+corner*region.zw:corner;
     float4 rect=IniParams[0];
-    float2 p=rect.xy+v.uv*rect.zw;
+    float2 p=rect.xy+corner*rect.zw;
     v.position=float4(2*p.x-1,1-2*p.y,0,1);
     return v;
 }

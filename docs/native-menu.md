@@ -77,3 +77,23 @@ drag=2,100,50,200,200,ResourceWheel,$x,$y,$held,NativeActionMove,NativeActionRes
 An active shortcut can open a page outside the character screen. Like an explicit character shortcut, it transfers focus between native menus. A focused legacy menu retains priority. The opener still requires the character condition. Cursor bounds are left, top, right and bottom in design units.
 
 A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control. Gamepad confirmation does not sample the mouse position.
+
+## Conditional layers and scrolling
+
+Declare `menu-visuals` alongside `menu`. Place each style immediately after the panel, button, slider or drag pad it belongs to.
+
+The menu-level `canvas` can now use expressions for the four normalized coordinates. For example, `canvas=$left,$top,0.5*window_height/window_width,0.8` keeps the width at half the window height. A menu-level `tooltip_default=ResourceLegend,60,430,380,44` draws a legend only while no control tooltip is showing.
+
+```ini
+button=1,100,160,80,100,ResourceOutfit,NativeActionNext
+offset=0,-$scroll
+clip=60,120,380,300
+enabled_if=$unlocked
+tooltip=ResourceHelp,60,430,380,44,0.25
+panel=1,100,160,80,100,ResourceSelected
+offset=0,-$scroll
+clip=60,120,380,300
+visible_if=$outfit == 1
+```
+
+The two offset expressions move the control in design pixels. The clip rectangle stays fixed. Only its intersection with the moved control is drawn or accepts new clicks. Sliders and drag pads continue to measure against the complete control. Conditional panels can overlay a button without taking input. A disabled button blocks clicks on controls underneath it. A tooltip specifies an image, an independent destination rectangle and the hover delay in seconds.

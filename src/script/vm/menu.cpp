@@ -10,6 +10,8 @@ void Machine::update_menus() {
     event.viewport={float(frame.width),float(frame.height)};
     event.cursor={frame.cursorX,frame.cursorY};
     event.pressed=frame.pressed;
+    event.time=frame.time;
+    event.scalar=[&](Id id){return eval(id);};
     event.focused=frame.focused;
     const auto begin=menu.size();
     for (auto &panel:program.menus) {
@@ -20,10 +22,11 @@ void Machine::update_menus() {
             event.character=event.active && (!panel.character || eval(panel.character)!=0);
             auto &values=panel.values;
             values.clear();
-            if (event.active && event.focused) {
+            event.fields=[&]() -> std::span<const float> {
                 values.reserve(panel.variables.size());
                 for (auto id:panel.variables) values.push_back(read(id));
-            }
+                return values;
+            };
             event.commit=[&](const menu::Changes &changes,std::span<const menu::Id> commands) {
                 struct Transaction {
                     Machine &vm;
@@ -67,6 +70,7 @@ void Machine::update_menus() {
                 p[5]=item.highlighted || item.dragging?1.f:0.f;
                 p[6]=item.enabled?1.f:0.f;
                 p[7]=item.fraction.value_or(-1.f);
+                p[8]=item.uv.x;p[9]=item.uv.y;p[10]=item.uv.width;p[11]=item.uv.height;
             }
         } catch (const Fault &e) {
             panel.controller.hide(menuFocus);

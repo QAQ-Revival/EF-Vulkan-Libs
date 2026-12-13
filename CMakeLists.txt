@@ -37,7 +37,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
-  src/menu/controller.cpp src/menu/controller.h
+  src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
   src/rig/skeleton.cpp src/rig/skeleton.h
   src/rig/identity.cpp src/rig/identity.h
   src/uid/controller.cpp src/uid/controller.h
@@ -258,6 +258,9 @@ add_test(NAME menu_actions COMMAND menu_actions_tests)
 add_executable(menu_drag_tests tests/menu_drag.cpp)
 target_link_libraries(menu_drag_tests PRIVATE efrules)
 add_test(NAME menu_drag COMMAND menu_drag_tests)
+add_executable(menu_visual_tests tests/menu_visuals.cpp)
+target_link_libraries(menu_visual_tests PRIVATE efrules)
+add_test(NAME menu_visuals COMMAND menu_visual_tests)
 add_executable(surface_trace_tests tests/surface_trace.cpp)
 target_compile_definitions(surface_trace_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(surface_trace_tests PRIVATE efruntime user32)

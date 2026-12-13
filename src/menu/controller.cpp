@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "layout.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -8,38 +9,6 @@
 
 namespace ef::menu {
 namespace {
-bool usable(Rect r) {
-    return r.width>0 && r.height>0 && std::isfinite(r.width) && std::isfinite(r.height) &&
-           std::isfinite(r.x) && std::isfinite(r.y);
-}
-bool contains(Rect r,Point p) {
-    return p.x>=r.x && p.x<r.x+r.width && p.y>=r.y && p.y<r.y+r.height;
-}
-Rect scaled(Rect r,Point by) {
-    return {r.x*by.x,r.y*by.y,r.width*by.x,r.height*by.y};
-}
-
-// Mouse coordinates and item bounds share the same top-left pixel space.
-// A panel may use a fixed design resolution inside a movable viewport.
-struct Geometry {
-    Rect canvas;
-    Point design;
-    explicit Geometry(const Definition &d,Point viewport) {
-        canvas=d.canvas.unit==Unit::Pixels?d.canvas.rect:scaled(d.canvas.rect,viewport);
-        design={d.design.x>0?d.design.x:canvas.width,d.design.y>0?d.design.y:canvas.height};
-    }
-    Rect pixels(Area area) const {
-        Point scale{canvas.width,canvas.height};
-        if (area.unit==Unit::Pixels) {scale.x/=design.x;scale.y/=design.y;}
-        auto r=scaled(area.rect,scale);
-        r.x+=canvas.x;r.y+=canvas.y;
-        return r;
-    }
-    Point pointer(Point pad) const {
-        return {canvas.x+pad.x*canvas.width/design.x,canvas.y+pad.y*canvas.height/design.y};
-    }
-};
-
 float unit(float value) {return std::clamp(value,0.f,1.f);}
 struct Invalid {};
 }
@@ -97,11 +66,12 @@ Controller::Controller(Definition d):model(std::move(d)),held(model.bindings.siz
 void Controller::hide(Focus &focus) noexcept {
     if (focus.owner==model.owner) focus.owner=0;
     open=usingPad=false;
+    hovered=none;
     drag=none;
 }
 
 Result Controller::update(const Input &input,Focus &focus,std::span<const float> values) {
-    const Geometry geometry(model,input.viewport);
+    const Geometry geometry(model,input);
     const bool active=model.owner && input.active && input.focused &&
         usable({0,0,input.viewport.x,input.viewport.y}) && usable(geometry.canvas);
     if (!active || !open || focus.owner!=model.owner) hide(focus);
@@ -112,12 +82,12 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     }
     if (cursor.x!=lastCursor.x || cursor.y!=lastCursor.y) usingPad=false;
     lastCursor=cursor;
-    auto visible=[&](const Control &c){return c.visible && (c.page==none || c.page==page);};
+    auto visible=[&](const Control &c){return geometry.visible(c,page);};
     auto hit=[&](Point p) {
         for (size_t i=model.controls.size();i>0;--i) {
             const auto &c=model.controls[i-1];
             if (!visible(c) || (!c.slider && !c.pad && c.primary==none && c.secondary==none)) continue;
-            if (contains(geometry.pixels(c.area),p)) return c.enabled?Id(i-1):none;
+            if (contains(geometry.bounds(c),p)) return geometry.enabled(c)?Id(i-1):none;
         }
         return none;
     };
@@ -126,7 +96,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     Id nextPage=none;
     bool dismiss=false,valid=true,cancelDrag=false;
     auto slide=[&](const Control &c,Point pos) {
-        const auto r=geometry.pixels(c.area);
+        const auto r=geometry.full(c);
         const auto &s=*c.slider;
         if (!usable(r) || !(s.inset>=0 && s.inset<.5f)) {valid=false;return;}
         const float t=unit((pos.x-r.x)/r.width);
@@ -207,11 +177,13 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     }
     Result result;
     if (!open || !down || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
+    if (drag!=none && (!visible(model.controls[drag]) || !geometry.enabled(model.controls[drag]) ||
+        !usable(geometry.bounds(model.controls[drag])))) drag=none;
     if (drag!=none) {
         const auto &c=model.controls[drag];
         if (!c.pad) slide(c,cursor);
         else {
-            const auto r=geometry.pixels(c.area);
+            const auto r=geometry.full(c);
             if (!usable(r)) valid=false;
             else {
                 // Do not clamp axes independently. A wheel needs the original
@@ -224,8 +196,9 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
             }
         }
     }
+    if (input.fields && (open || !edits.empty() || !commands.empty())) values=input.fields();
     result.changes=valid?evaluate(edits,values,model.aspect):Changes{false,{}};
-    if (result.changes.valid && !commands.empty()) {
+    if (result.changes.valid && (!commands.empty() || (input.commit && !result.changes.writes.empty()))) {
         result.changes.valid=input.commit && input.commit(result.changes,commands);
         // The caller has committed the writes and refreshed the values.
         result.changes.writes.clear();
@@ -237,10 +210,11 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     }
     result.open=open;result.page=page;result.pad=pad;
     const auto render=[&](const Control &c,bool highlighted,bool dragging) {
-        const auto r=geometry.pixels(c.area);
+        Rect uv{0,0,1,1};
+        const auto r=geometry.bounds(c,&uv);
         if (!usable(r)) return;
         Item item{c.id,c.image,r,scaled(r,{1/input.viewport.x,1/input.viewport.y}),
-                  c.enabled,highlighted,dragging,{}};
+                  geometry.enabled(c),highlighted,dragging,{},uv};
         if (c.slider && c.slider->field<values.size() && c.slider->length) {
             const auto &s=*c.slider;
             float x=values[s.field];
@@ -254,6 +228,21 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         const auto hot=hit(usingPad?geometry.pointer(pad):cursor);
         for (size_t i=0;i<model.controls.size();++i)
             if (visible(model.controls[i])) render(model.controls[i],i==hot,i==drag);
+        const auto hover=(drag==none && !down)?hot:none;
+        if (hover!=hovered || input.time<hoverSince) {
+            hovered=hover;
+            hoverSince=input.time;
+        }
+        auto tip=model.defaultTip;
+        if (hovered!=none) {
+            const auto &hint=model.controls[hovered].tooltip;
+            if (hint && input.time-hoverSince>=hint->delay) tip=hint;
+        }
+        if (tip) {
+            const auto area=geometry.pixels(tip->area);
+            if (usable(area)) result.items.push_back({none,tip->image,area,
+                scaled(area,{1/input.viewport.x,1/input.viewport.y}),true,false,false,{}});
+        }
     } else if (launcher()) {
         render(*model.opener,model.opener->enabled && contains(geometry.pixels(model.opener->area),cursor),false);
     }

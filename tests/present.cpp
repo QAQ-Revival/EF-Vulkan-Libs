@@ -19,12 +19,13 @@ int main(int argc,char **argv) {
     fs::path root=native?"native-present-case":"menu-case";
     fs::create_directories(root/"Mods");
     if (native) {
-        std::ofstream(root/"Mods/ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu\nentry=menu.ini\n";
+        std::ofstream(root/"Mods/ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-visuals\nentry=menu.ini\n";
         std::ofstream(root/"Mods/menu.efvk")<<R"([NativeMenuWardrobe]
 active=1
 design=128,128
 toggle=f7
-panel=1,32,32,64,64,ResourceIcon
+panel=1,40,32,100,64,ResourceIcon
+clip=40,32,50,64
 [ResourceIcon]
 filename=icon.dds
 )";
@@ -60,6 +61,9 @@ void main(V v,out float4 c:SV_Target0){
     u32 dds[37]{};
     dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=2;dds[7]=2;dds[19]=32;dds[22]=32;dds[23]=255;
     for (int i=32;i<36;++i) dds[i]=0xff0000ff;
+    // The centre pixel is on the left texel after clipping. Stretching the
+    // whole image into the visible half would blend red with blue.
+    if (native) dds[33]=dds[35]=0xffff0000;
     dds[36]=0xff11dd22;
     std::ofstream(root/"Mods/icon.dds",std::ios::binary).write(reinterpret_cast<char*>(dds),sizeof(dds));
     HINSTANCE appHandle=GetModuleHandleW(nullptr);

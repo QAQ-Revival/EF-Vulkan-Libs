@@ -50,7 +50,7 @@ void Compiler::load_menu(const File &file,const Section &section) {
     model.owner=Id(program.menus.size()+1);
     model.design={1920,1080};
     Id enabled{},character{};
-    bool hasBounds=false;
+    bool hasBounds=false,hasCanvas=false;
     std::vector<Id> variables;
     std::unordered_map<Id,Id> fields;
     std::unordered_map<string,Id> actions;
@@ -96,15 +96,53 @@ void Compiler::load_menu(const File &file,const Section &section) {
         }
         return it->second;
     };
+    menu::Control *last=nullptr;
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(lower(line));
         const auto args=split(value);
+        if (key=="visible_if" || key=="enabled_if" || key=="offset" || key=="clip" || key=="tooltip") {
+            if (!last || value.empty()) throw Fault{"menu style without a control"};
+            program.stats.features.menuVisuals=true;
+            if (key=="visible_if" && last->visibleIf==menu::none) last->visibleIf=expression(value);
+            else if (key=="enabled_if" && last->enabledIf==menu::none) last->enabledIf=expression(value);
+            else if (key=="offset" && last->dx==menu::none && args.size()==2 && !args[0].empty() && !args[1].empty()) {
+                last->dx=expression(args[0]);last->dy=expression(args[1]);
+            } else if (key=="clip" && !last->clip && args.size()==4)
+                last->clip=menu::Area{rectangle(args,0),menu::Unit::Pixels};
+            else if (key=="tooltip" && !last->tooltip && args.size()==6 && args[0].starts_with("resource")) {
+                const auto delay=scalar(args[5]);
+                if (delay<0 || (last->primary==menu::none && last->secondary==menu::none && !last->pad && !last->slider))
+                    throw Fault{"invalid menu tooltip"};
+                last->tooltip=menu::Tooltip{resolve(args[0]),{rectangle(args,1),menu::Unit::Pixels},delay};
+            } else throw Fault{"invalid or duplicate menu style"};
+            continue;
+        }
+        last=nullptr;
         if (key=="active_shortcut" || key=="cursor_bounds" || key=="drag") program.stats.features.menuInput=true;
         if (key=="active") enabled=expression(value);
         else if (key=="character") character=expression(value);
         else if (key=="page") model.firstPage=index(value);
         else if (key=="design" && args.size()==2) model.design={scalar(args[0]),scalar(args[1])};
-        else if (key=="canvas" && args.size()==4) model.canvas={rectangle(args,0),menu::Unit::Normalized};
+        else if (key=="canvas" && args.size()==4 && !hasCanvas) {
+            hasCanvas=true;
+            const bool literal=std::all_of(args.begin(),args.end(),[](const auto &part) {
+                float n{};
+                const auto end=part.data()+part.size();
+                return !part.empty() && std::from_chars(part.data(),end,n).ptr==end;
+            });
+            if (literal) model.canvas={rectangle(args,0),menu::Unit::Normalized};
+            else {
+                program.stats.features.menuVisuals=true;
+                auto &coordinates=model.canvasExpressions.emplace();
+                for (size_t i=0;i<args.size();++i) {
+                    if (args[i].empty()) throw Fault{"missing canvas expression"};
+                    coordinates[i]=expression(args[i]);
+                }
+            }
+        } else if (key=="tooltip_default" && args.size()==5 && !model.defaultTip && args[0].starts_with("resource")) {
+            program.stats.features.menuVisuals=true;
+            model.defaultTip=menu::Tooltip{resolve(args[0]),{rectangle(args,1),menu::Unit::Pixels},0};
+        }
         else if (key=="aspect") model.aspect=scalar(value);
         else if (key=="cursor" && args.size()==2) model.padStart={scalar(args[0]),scalar(args[1])};
         else if (key=="cursor_bounds" && args.size()==4 && !hasBounds) {
@@ -145,7 +183,10 @@ void Compiler::load_menu(const File &file,const Section &section) {
             if (opener) {
                 if (model.opener) throw Fault{"duplicate menu opener"};
                 c.id=0;model.opener=c;
-            } else model.controls.push_back(c);
+            } else {
+                model.controls.push_back(c);
+                last=&model.controls.back();
+            }
         } else binding(model,key,args);
     }
     if (!enabled || model.controls.empty() || model.design.x<=0 || model.design.y<=0)

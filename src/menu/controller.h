@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -52,6 +53,7 @@ struct Slider {
     float y{};
 };
 struct DragPad {Id x,y,held;};
+struct Tooltip {Id image;Area area;float delay;};
 struct Control {
     Id id;
     Area area;
@@ -61,6 +63,9 @@ struct Control {
     std::optional<Slider> slider;
     bool visible=true,enabled=true;
     std::optional<DragPad> pad;
+    Id visibleIf=none,enabledIf=none,dx=none,dy=none;
+    std::optional<Area> clip;
+    std::optional<Tooltip> tooltip;
 };
 
 enum class Gate { Active, Open, Character };
@@ -87,6 +92,8 @@ struct Definition {
     std::vector<Binding> bindings;
     std::vector<Control> controls; // painter's order, last interactive item wins
     std::vector<Action> actions;
+    std::optional<std::array<Id,4>> canvasExpressions;
+    std::optional<Tooltip> defaultTip;
 };
 struct Focus {
     Id owner{}; // zero means free
@@ -101,12 +108,16 @@ struct Input {
     // Commit the complete edit group with its ordered, statically linked
     // callbacks before a page switch. No callback is invoked on drag alone.
     std::function<bool(const Changes &,std::span<const Id>)> commit;
+    std::function<float(Id)> scalar;
+    std::function<std::span<const float>()> fields;
+    float time{};
 };
 struct Item {
     Id id,image;
     Rect pixels,normalized;
     bool enabled,highlighted,dragging;
     std::optional<float> fraction;
+    Rect uv{0,0,1,1};
 };
 struct Result {
     bool open{};
@@ -125,6 +136,8 @@ class Controller {
     Id page,drag=none;
     Point pad,lastCursor{};
     bool open{},usingPad{};
+    Id hovered=none;
+    float hoverSince{};
 public:
     explicit Controller(Definition definition);
     void hide(Focus &focus) noexcept;
