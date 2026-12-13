@@ -12,6 +12,7 @@
 #include "camera_fixture.h"
 #include "reload_fixture.h"
 #include "iteration_fixture.h"
+#include "inline_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -320,8 +321,9 @@ ${end} = OpLabel\n
     *reinterpret_cast<float*>(static_cast<char*>(dst)+520)=2;
     VkBuffer deviceIB;
     VkDeviceMemory indexMemory;
-    bi.size=64;
-    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    bi.size=1024;
+    bi.usage=VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|
+             VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
     VK(CreateBuffer(d,&bi,nullptr,&deviceIB));
     vkGetBufferMemoryRequirements(d,deviceIB,&requirements);
     ma.allocationSize=requirements.size;
@@ -373,6 +375,7 @@ ${end} = OpLabel\n
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
     for (auto set:sets) {
+        cbInfo.buffer=set==sets[0]?deviceIB:b;
         write.dstSet=set;
         UpdateDescriptorSets(d,1,&write,0,nullptr);
     }
@@ -490,23 +493,7 @@ ${end} = OpLabel\n
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
     vkCmdResetQueryPool(cmd,qp,0,totalQueries);
-    // Both first-frame triangles straddle an upload boundary. Neither
-    // can match by reading the device allocation on the host.
-    CmdFillBuffer(cmd,deviceIB,0,4,0);
-    CmdUpdateBuffer(cmd,deviceIB,4,4,indices+2);
-    // The last range is for the following submission. Change it on
-    // the host *after* recording, while the staging memory is still idle.
-    memset(static_cast<char*>(dst)+288,1,8);
-    VkBufferCopy copies[]={{8,8,4},{288,12,8}};
-    CmdCopyBuffer(cmd,b,deviceIB,2,copies);
-    VkDrawIndexedIndirectCommand indirect[]={{3,1,0,0,0},{3,1,3,0,0}};
-    CmdUpdateBuffer(cmd,deviceIB,24,sizeof(indirect),indirect);
-    indirect[0]={};indirect[1]={};
-    VkMemoryBarrier indexReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    indexReady.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-    indexReady.dstAccessMask=VK_ACCESS_INDEX_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
-                         0,1,&indexReady,0,nullptr,0,nullptr);
+    inline_fixture::record(cmd,b,deviceIB,indices,dst,CmdFillBuffer,CmdCopyBuffer,CmdUpdateBuffer);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
     barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
@@ -524,6 +511,7 @@ ${end} = OpLabel\n
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     u32 dynamic=512;
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
+    CHECK(inline_fixture::check(cmd,deviceIB,dynamic));
     VkDeviceSize offset=sizeof(indices);
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
@@ -544,7 +532,7 @@ ${end} = OpLabel\n
         if (i==22) static_cast<unsigned char*>(dst)[323]=0;
         const auto first=i<14?i*3:(i==16 || i==17)?27u:i>=21?42u+3*(i-21):33u;
         vkCmdBeginQuery(cmd,qp,i,0);
-        if (i<2) CmdDrawIndexedIndirect(cmd,deviceIB,24+i*sizeof(indirect[0]),1,0);
+        if (i<2) CmdDrawIndexedIndirect(cmd,deviceIB,24+i*sizeof(VkDrawIndexedIndirectCommand),1,0);
         else CmdDrawIndexed(cmd,3,1,first,0,i>=17?1:0);
         vkCmdEndQuery(cmd,qp,i);
         if (i==22) static_cast<unsigned char*>(dst)[323]=255;

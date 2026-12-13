@@ -13,6 +13,7 @@ struct IndexWrite {
     VkDeviceSize sourceOffset{};
     std::shared_ptr<const ef::Bytes> data;
     u32 pattern{};
+    bool opaqueSource{};
 };
 struct PendingIndices {
     uint64_t serial;

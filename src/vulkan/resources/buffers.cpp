@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "inline_bytes.h"
 #include <algorithm>
 #include <cstring>
 
@@ -19,7 +20,7 @@ std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes) {
     auto size=std::min({bytes,buffer.size-b.offset,m.size-pos});
     return {m.data+pos,size_t(size)};
 }
-ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
+ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandState *recording) {
     auto buf=rt->buffers.find(b.buffer);
     if (buf==rt->buffers.end() || b.offset>=buf->second.size) return {};
     length=std::min(length,buf->second.size-b.offset);
@@ -28,6 +29,18 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id) {
     const auto serial=buf->second.serial;
     data->bufferSerial=serial;data->bindingOffset=b.offset;
     data->identify_game_view(serial,b.offset,length);
+    if (recording && recording->indices && buf->second.inlineTransfers) {
+        auto known=inline_bytes(recording->indices->writes,b,serial,length);
+        if (known.touched) {
+            // No pointer to the live recording escapes. An incomplete
+            // transfer cannot borrow the older contents of a mapping.
+            data->mapped=[known=std::move(known),length]() -> std::span<const unsigned char> {
+                if (!known.data) return {};
+                return std::span(*known.data).subspan(known.offset,size_t(length));
+            };
+            return {data,0,size_t(length),int16_t(id)};
+        }
+    }
     data->mapped=[b,length,serial] {
         auto current=rt->buffers.find(b.buffer);
         if (current==rt->buffers.end() || current->second.serial!=serial) return std::span<const unsigned char>{};
@@ -98,8 +111,11 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
         buffer.gpuWritable=(i->usage&(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT|
             VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT))!=0;
         buffer.transferDst=(i->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)!=0;
-        buffer.indirect=(i->usage&VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
-            !(i->usage&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) && !i->flags;
+        constexpr VkBufferUsageFlags replayable=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|
+            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|
+            VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        buffer.inlineTransfers=buffer.transferDst && !i->flags && !(i->usage&~replayable);
+        buffer.indirect=(i->usage&VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) && buffer.inlineTransfers;
     }
     return r;
 }

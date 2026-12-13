@@ -8,11 +8,18 @@ IndexCommands &index_commands(CommandState &s) {
     if (!s.indices) s.indices=std::make_unique<IndexCommands>();
     return *s.indices;
 }
-static void record_indices(VkCommandBuffer cmd,VkBuffer dst,auto append) {
+static void record_indices(VkCommandBuffer cmd,VkBuffer dst,auto append,bool inlineData=false) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
     auto it=rt->buffers.find(dst);
-    if (it==rt->buffers.end() || (!it->second.index && !it->second.indirect) || it->second.gpuWritable) return;
+    if (it==rt->buffers.end() || it->second.gpuWritable) return;
+    if (!it->second.index && !it->second.indirect) {
+        if (!it->second.inlineTransfers) return;
+        // Do not create tracking state for ordinary upload-only recordings.
+        // Without a prior inline command no copy can supply proven bytes.
+        auto state=rt->commands.find(cmd);
+        if (!inlineData && (state==rt->commands.end() || !state->second.indices)) return;
+    }
     append(index_commands(rt->commands[cmd]).writes,it->second);
 }
 static void track_buffer_upload(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 count,const auto *copies) {
@@ -22,6 +29,7 @@ static void track_buffer_upload(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u3
         for (u32 i=0;i<count;++i) {
             const auto &c=copies[i];
             writes.push_back({IndexWrite::Copy,dst,r.serial,c.dstOffset,c.size,src,serial,c.srcOffset});
+            writes.back().opaqueSource=from==rt->buffers.end() || !from->second.inlineTransfers;
         }
     });
 }
@@ -40,7 +48,7 @@ void onCmdUpdateBuffer(PFN_vkCmdUpdateBuffer next,VkCommandBuffer cmd,VkBuffer d
         IndexWrite write{IndexWrite::Update,dst,r.serial,offset,size};
         write.data=std::make_shared<ef::Bytes>(p,p+size);
         writes.push_back(std::move(write));
-    });
+    },true);
     next(cmd,dst,offset,size,data);
 }
 void onCmdFillBuffer(PFN_vkCmdFillBuffer next,VkCommandBuffer cmd,VkBuffer dst,VkDeviceSize offset,
@@ -51,7 +59,7 @@ void onCmdFillBuffer(PFN_vkCmdFillBuffer next,VkCommandBuffer cmd,VkBuffer dst,V
         IndexWrite write{IndexWrite::Fill,dst,r.serial,offset,length};
         write.pattern=pattern;
         writes.push_back(std::move(write));
-    });
+    },true);
     next(cmd,dst,offset,size,pattern);
 }
 

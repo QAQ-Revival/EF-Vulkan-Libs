@@ -16,7 +16,7 @@ struct Region {
     bool index{};
     uint64_t serial{};
     std::shared_ptr<const ef::IndexUploads> uploaded;
-    bool gpuWritable{},transferDst{},indirect{};
+    bool gpuWritable{},transferDst{},indirect{},inlineTransfers{};
     std::map<std::pair<VkDeviceSize,size_t>,Signature> regions;
 };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };
@@ -30,7 +30,8 @@ struct Upload {
 
 std::span<const unsigned char> mapped_bytes(Bound b,VkDeviceSize bytes=VK_WHOLE_SIZE);
 u32 region_crc(Region &region,VkDeviceSize offset,std::span<const unsigned char> bytes);
-ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id);
+struct CommandState;
+ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandState *recording=nullptr);
 void release(Upload &u);
 bool upload(std::span<const unsigned char> source,Upload &out);
 } // namespace ef::vk

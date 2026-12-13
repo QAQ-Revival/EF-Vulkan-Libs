@@ -149,6 +149,7 @@ add_library(efruntime STATIC
   src/vulkan/resources/descriptors.cpp src/vulkan/resources/descriptors.h
   src/vulkan/resources/images.cpp src/vulkan/resources/images.h
   src/vulkan/resources/index_tracking.cpp src/vulkan/resources/index_tracking.h
+  src/vulkan/resources/inline_bytes.cpp src/vulkan/resources/inline_bytes.h
   src/vulkan/resources/index_uploads.h
   src/vulkan/resources/textures.cpp src/vulkan/resources/textures.h
   src/vulkan/resources/upload_ranges.h

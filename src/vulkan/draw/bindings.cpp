@@ -41,7 +41,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
     auto &b=entry->buffer;
     if (!b.buffer) return {};
     auto length=cb && r.size?std::min<VkDeviceSize>(r.size,b.range):b.range;
-    auto v=game_view({b.buffer,b.offset+dynamicOffset},length,cb?16:r.stride,source);
+    auto v=game_view({b.buffer,b.offset+dynamicOffset},length,cb?16:r.stride,source,&s);
     return v;
 }
 

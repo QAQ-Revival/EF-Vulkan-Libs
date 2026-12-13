@@ -54,14 +54,47 @@ int main() {
     onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
     CHECK(forwarded==1 && rt->metrics.indirectDrawIndex==1);
     vs.drawIndex=false;
-    for (auto kind:{IndexWrite::Fill,IndexWrite::Copy,IndexWrite::Invalidate}) {
+    writes.push_back({IndexWrite::Fill,buffer,3,104,4});
+    CHECK(draws.load(writes,r,base,2,24));
+    CHECK(draws[1].indexCount==0 && draws[1].instanceCount==3 && draws[0].vertexOffset==-9);
+    writes.pop_back();
+    for (auto kind:{IndexWrite::Copy,IndexWrite::Invalidate}) {
         writes.push_back({kind,buffer,3,104,4});
         CHECK(draws.load(writes,r,base,1,0));
         CHECK(!draws.load(writes,r,base,2,24));
         onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
         writes.pop_back();
     }
-    CHECK(forwarded==4 && rt->metrics.indirectUnresolved==3);
+    CHECK(forwarded==3 && rt->metrics.indirectUnresolved==2);
+    writes.clear();
+    auto emit=[&](VkBuffer dst,u32 serial,size_t offset,size_t pos,size_t size) {
+        IndexWrite write{IndexWrite::Update,dst,serial,offset,size};
+        write.data=std::make_shared<ef::Bytes>(bytes->begin()+pos,bytes->begin()+pos+size);
+        writes.push_back(std::move(write));
+    };
+    const auto staging=reinterpret_cast<VkBuffer>(4);
+    emit(staging,6,0,0,12);
+    emit(staging,6,12,12,8);
+    writes.push_back({IndexWrite::Copy,buffer,3,80,20,staging,6,0});
+    writes.push_back({IndexWrite::Fill,staging,6,0,20});
+    emit(buffer,3,104,24,20); // the four padding bytes are intentionally unknown
+    emit(buffer,3,124,44,4);
+    CHECK(draws.load(writes,r,base,2,24));
+    CHECK(draws[0].indexCount==18 && draws[0].vertexOffset==-9 && draws[1].firstInstance==11);
+    writes[2].opaqueSource=true;
+    CHECK(!draws.load(writes,r,base,2,24));
+    writes[2].opaqueSource=false;
+    writes[2].sourceSerial=7;
+    CHECK(!draws.load(writes,r,base,1,0));
+    writes[2].sourceSerial=6;
+    writes.push_back({IndexWrite::Invalidate,buffer,3,96,4});
+    CHECK(!draws.load(writes,r,base,1,0));
+    emit(buffer,3,96,16,4);
+    CHECK(draws.load(writes,r,base,1,0) && draws[0].firstInstance==7);
+    writes.push_back({IndexWrite::Fill,buffer,3,124,4});
+    writes.back().pattern=1;
+    count=2;
+    CHECK(IndirectDraws::read_count(writes,r,{buffer,124},count) && count==1);
     // Later recordings cannot borrow arguments from an earlier submission.
     writes.clear();
     CHECK(!draws.load(writes,r,base,1,0));

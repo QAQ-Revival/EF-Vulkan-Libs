@@ -18,6 +18,8 @@ To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC3
 
 ## Resource bindings
 
+An indirect indexed draw can be resolved from inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Stride padding between indirect commands can be absent. A gap in a required field, an unknown GPU write or a shader that depends on the multi-draw index keeps the original indirect command. The runtime never waits for GPU readback to infer these arguments.
+
 ```powershell
 python tools/draw_report.py ef-vulkan.log --resources
 python tools/draw_report.py ef-vulkan.log --frame 102 --image i55

@@ -65,7 +65,7 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
         if (auto i=slot_of(name,"o");i>=0 && i<8) return target_view(s,targets,i);
         if (auto i=slot_of(name,"vb");i>=0 && i<16) {
             auto stride=layout.dynamicStride?u32(s.strides[i]):layout.stride[i];
-            auto v=game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,stride,i);
+            auto v=game_view(s.vb[i],s.sized[i]?s.sizes[i]:VK_WHOLE_SIZE,stride,i,&s);
             if (v && stride && base>=0) {
                 v.data->filterLookup=[binding=s.vb[i],stride,base,count,first] {
                     const auto pos=binding.offset+uint64_t(base)*stride;
