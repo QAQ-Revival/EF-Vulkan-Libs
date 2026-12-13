@@ -22,6 +22,19 @@ void Machine::update_menus() {
                 values.reserve(panel.variables.size());
                 for (auto id:panel.variables) values.push_back(read(id));
             }
+            event.commit=[&](const menu::Changes &changes,std::span<const menu::Id> commands) {
+                struct Transaction {
+                    Machine &vm;
+                    bool failed=true;
+                    ~Transaction() {vm.finish_values(failed);vm.menuTransaction=false;}
+                } transaction{*this};
+                menuTransaction=true;
+                for (auto edit:changes.writes) set(panel.variables.at(edit.field),edit.value);
+                for (auto command:commands) run(command);
+                for (size_t i=0;i<panel.variables.size();++i) values[i]=read(panel.variables[i]);
+                transaction.failed=false;
+                return true;
+            };
             auto result=panel.controller.update(event,menuFocus,values);
             if (!result.changes.valid) throw Fault{"invalid native menu action"};
             for (auto edit:result.changes.writes) set(panel.variables.at(edit.field),edit.value);

@@ -73,6 +73,7 @@ float Machine::read(Id id) {
     throw Fault{"unknown operand "+n.substr(0,48)};
 }
 void Machine::set(Id id,float value) {
+    if (menuTransaction && !std::isfinite(value)) throw Fault{"invalid menu value"};
     auto &s=program.symbols[id];
     int k=param_index(s.name);
     if (k>=0) {

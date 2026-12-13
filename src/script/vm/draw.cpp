@@ -25,12 +25,12 @@ bool Machine::omit_unavailable_texture() {
 
 void Machine::remember_value(Id id) {
     auto &s=program.symbols[id];
-    if (!out || s.savedValue) return;
+    if ((!out && !menuTransaction) || s.savedValue) return;
     savedValues.push_back({id,s.alias,s.val,s.persist && changedValues.contains(id)});
     s.savedValue=true;
 }
 
-void Machine::finish_draw(bool failed) {
+void Machine::finish_values(bool failed) {
     for (const auto &previous:savedValues) {
         auto &s=program.symbols[previous.id];
         s.savedValue=false;
@@ -40,6 +40,11 @@ void Machine::finish_draw(bool failed) {
             if (s.persist && !previous.dirty) changedValues.erase(previous.id);
         }
     }
+    savedValues.clear();
+}
+
+void Machine::finish_draw(bool failed) {
+    finish_values(failed);
     for (auto &previous:savedBindings) {
         auto &s=*previous.symbol;
         s.savedBinding=false;
@@ -63,7 +68,6 @@ void Machine::finish_draw(bool failed) {
     pose={};
     poseSlot.reset();
     materialStack.clear();
-    savedValues.clear();
     savedBindings.clear();
     input=nullptr;out=nullptr;
 }

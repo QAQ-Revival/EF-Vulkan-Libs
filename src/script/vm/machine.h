@@ -83,6 +83,7 @@ struct Machine {
     struct SavedValue { Id id,alias; float value; bool dirty; };
     struct SavedBinding { Symbol *symbol; View view; bool assigned; };
     std::vector<SavedValue> savedValues;
+    bool menuTransaction{};
     std::vector<SavedBinding> savedBindings;
     struct ImageCopy {
         std::shared_ptr<Data> source,target;
@@ -102,6 +103,7 @@ struct Machine {
     void initialize(const fs::path &root,const LegacyValues *legacy=nullptr);
     bool omit_unavailable_texture();
     void remember_value(Id id);
+    void finish_values(bool failed);
     void finish_draw(bool failed);
     Id target(Id id) const {
         for (int n=0;n<24 && id;++n) {

@@ -46,3 +46,20 @@ The `active` expression is required. Bind it to the actual outfit's availability
 * An `opener` takes x, y, width, height and an image. A `shortcut` takes the destination page followed by keys. A `move` takes a horizontal and vertical step before the keys. Key lists contain alternatives. Each alternative can be a chord. Mouse actions default to left and right buttons.
 * Native actions run ordered assignments. `set` takes a variable and number. `cycle` takes a variable and count. `copy` takes destination and source, optionally gain and offset, then an optional low and high clamp. `wheel` and `unwheel` take a destination, source, radius and centre variable. `page` changes the page and `close=1` dismisses the menu.
 * Presets save, load and reset only fields explicitly assigned by their actions. Declare the values to keep as `global persist`. The native runtime reads the existing values and saves its own changes in `ef-vulkan-user.ini`.
+
+## Conditional actions
+
+Add `menu-actions` to the manifest alongside `menu` to call a scalar command list from the last line of a native action.
+
+```ini
+[NativeActionEars]
+cycle=$ears,2
+run=CommandListChoose
+
+[CommandListChoose]
+if $ears
+    $hat=0
+endif
+```
+
+The callback sees the edited values before the page changes and before the frame's `Present post` commands. A callback may use arithmetic, local variables, conditions, pointer coordinates, time and static calls to other unique command lists in the same native package. The loader checks all branches and nested targets, including those defined in later entries. Resource operations, rendering, compute dispatches and recursion are invalid. A runtime conflict or invalid assignment rolls the edit group back, including pending persistence changes.

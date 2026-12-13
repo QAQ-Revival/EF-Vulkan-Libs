@@ -59,7 +59,7 @@ struct List {
     fs::path vertex,pixel;
     std::shared_ptr<GraphicsPass> graphics;
     u32 limit{},lastFrame{},executions{};
-    bool custom{},core{},textLayout{},textDraw{};
+    bool custom{},core{},textLayout{},textDraw{},nativeCommand{};
 };
 struct Decl {
     fs::path path;
@@ -156,6 +156,7 @@ struct Program {
     std::vector<ShaderRule> patches;
     std::vector<ShaderPredicate> predicates;
     std::vector<NativeMenu> menus;
+    std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;
     struct { Id mask{},alpha{},channel{},invert{},kind{}; } translucency;
 

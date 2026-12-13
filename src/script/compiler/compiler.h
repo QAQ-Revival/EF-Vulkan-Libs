@@ -30,6 +30,7 @@ private:
     void graphics_pass(List &list,const Section &section,const fs::path &dir);
     void load_skeleton(const Section &section);
     void load_menu(const File &file,const Section &section);
+    void check_menu_commands() const;
     Instruction import_skeleton(SV value);
     Instruction load_shape(SV value);
     Instruction load_proportions(bool head,SV value);

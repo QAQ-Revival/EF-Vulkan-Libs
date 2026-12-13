@@ -151,7 +151,9 @@ void Compiler::load_file(const File &f) {
             load_override(s,key,f.dir);
         } else {
             const auto id=resolve(s.name);
+            const bool unique=native && s.name.starts_with("commandlist") && !program.lists.contains(id);
             compile(id,s,f.dir);
+            program.lists.at(id).nativeCommand=unique;
             if (s.name.starts_with("customshader")) {
                 ++program.stats.shaders;
                 // Both phases run inside this invocation. Appending the

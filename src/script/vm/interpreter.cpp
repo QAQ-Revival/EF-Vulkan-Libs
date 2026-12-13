@@ -53,10 +53,12 @@ void Machine::dispatch_shader(const List &list,Id arguments) {
 }
 
 void Machine::run(Id id,unsigned depth) {
+    if (menuTransaction && program.symbols[id].alias) throw Fault{"aliased menu command"};
     id=target(id);
     if (!id) return;
     auto list=program.lists.find(id);
     if (list==program.lists.end()) throw Fault{"missing "+program.symbols[id].name};
+    if (menuTransaction && !list->second.nativeCommand) throw Fault{"ambiguous menu command"};
     if (depth>128) throw Fault{"command recursion"};
     struct Restore {
         const List *&target;

@@ -52,11 +52,13 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
             if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
+            if (candidate.stats.features.menuActions && !features.menuActions) return "missing menu-actions capability";
             if (candidate.stats.features.cameraFade && !features.cameraFade) return "missing camera-fade capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }
     try {check.check_skeletons();} catch (const Fault &e) {return e.what;}
+    try {check.check_menu_commands();} catch (const Fault &e) {return e.what;}
     for (const auto &shape:candidate.shapes) {
         if (!candidate.declarations.contains(shape.base)) return "missing shape base";
         for (auto [id,_]:shape.keys)

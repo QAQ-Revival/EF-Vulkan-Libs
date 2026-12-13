@@ -122,6 +122,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         return none;
     };
     std::vector<Assignment> edits;
+    std::vector<Id> commands;
     Id nextPage=none;
     bool dismiss=false,valid=true,cancelDrag=false;
     auto slide=[&](const Control &c,Point pos) {
@@ -151,6 +152,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         if (action>=model.actions.size()) {valid=false;return;}
         const auto &a=model.actions[action];
         edits.insert(edits.end(),a.fields.begin(),a.fields.end());
+        if (a.command!=none) commands.push_back(a.command);
         if (a.page!=none) nextPage=a.page;
         dismiss|=a.close;
     };
@@ -202,6 +204,11 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
 
     Result result;
     result.changes=valid?evaluate(edits,values,model.aspect):Changes{false,{}};
+    if (result.changes.valid && !commands.empty()) {
+        result.changes.valid=input.commit && input.commit(result.changes,commands);
+        // The caller has committed the writes and refreshed the values.
+        result.changes.writes.clear();
+    }
     if (!result.changes.valid) drag=none;
     else {
         if (nextPage!=none && nextPage!=page) {page=nextPage;drag=none;}

@@ -69,9 +69,14 @@ void Compiler::load_menu(const File &file,const Section &section) {
         if (found==file.sections.end()) throw Fault{"unknown menu action"};
         auto &a=model.actions.emplace_back();
         for (auto &line:found->lines) {
+            if (a.command!=menu::none) throw Fault{"menu run must be last"};
             auto [key,value]=pair_of(lower(line));
             auto args=split(value);
-            if (key=="page") a.page=index(value);
+            if (key=="run" && value.starts_with("commandlist") && args.size()==1) {
+                a.command=resolve(value);
+                program.menuCommands.push_back(a.command);
+                program.stats.features.menuActions=true;
+            } else if (key=="page") a.page=index(value);
             else if (key=="close" && value=="1") a.close=true;
             else if (key=="set" && args.size()==2) a.fields.push_back({field(args[0]),scalar(args[1])});
             else if (key=="cycle" && args.size()==2 && index(args[1])>0)

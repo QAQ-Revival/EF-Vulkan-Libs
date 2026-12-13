@@ -68,6 +68,7 @@ add_library(efrules STATIC
   src/script/compiler/shape.cpp
   src/script/compiler/proportions.cpp
   src/script/compiler/menu.cpp
+  src/script/compiler/menu_actions.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/loader.cpp
@@ -248,6 +249,9 @@ add_test(NAME hunting COMMAND hunting_tests)
 add_executable(menu_script_tests tests/menu_script.cpp)
 target_link_libraries(menu_script_tests PRIVATE efruntime)
 add_test(NAME menu_script COMMAND menu_script_tests)
+add_executable(menu_actions_tests tests/menu_actions.cpp)
+target_link_libraries(menu_actions_tests PRIVATE efrules)
+add_test(NAME menu_actions COMMAND menu_actions_tests)
 add_executable(surface_trace_tests tests/surface_trace.cpp)
 target_compile_definitions(surface_trace_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(surface_trace_tests PRIVATE efruntime user32)

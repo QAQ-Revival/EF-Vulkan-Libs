@@ -43,6 +43,7 @@ struct Action {
     std::vector<Assignment> fields;
     Id page=none; // none leaves the current page unchanged
     bool close{};
+    Id command=none;
 };
 struct Slider {
     Id field;
@@ -95,6 +96,9 @@ struct Input {
     Unit cursorUnit=Unit::Normalized;
     bool active{},character{},focused=true;
     std::function<bool(std::string_view)> pressed;
+    // Commit the complete edit group with its ordered, statically linked
+    // callbacks before a page switch. No callback is invoked on drag alone.
+    std::function<bool(const Changes &,std::span<const Id>)> commit;
 };
 struct Item {
     Id id,image;
