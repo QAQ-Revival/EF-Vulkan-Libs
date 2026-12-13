@@ -81,7 +81,8 @@ static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,boo
     std::unique_lock lock(rt->guard);
     auto &state=rt->commands[cmd];
     bind_framebuffer(state,info.framebuffer,info.pNext);
-    const bool gated=rt->scripts.stats().features.poseDependencies;
+    const auto &features=rt->scripts.stats().features;
+    const bool gated=features.poseDependencies || features.posePass;
     const bool store=direct && !info.pNext && rt->watchRaster.load(std::memory_order_relaxed);
     auto original=(store || gated)?rt->desc.passes.find(info.renderPass):rt->desc.passes.end();
     state.poseGates.begin(gated && direct && original!=rt->desc.passes.end() && original->second->subpasses.size()==1);

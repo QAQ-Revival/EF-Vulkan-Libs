@@ -1,5 +1,6 @@
 #pragma once
 #include "efmi/rules.h"
+#include "cutout_misses.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -39,6 +40,7 @@ struct Metrics {
     uint64_t directBufferRefs{},directBufferBytes{};
     uint64_t setsBuilt{},setsReused{},effectsBuilt{},effectsReused{};
     uint64_t cutouts{},unavailableCutouts{},discardMaps{};
+    CutoutMisses cutoutMisses;
     uint64_t noFade{};
     uint64_t ttlRequests{},ttlLit{},ttlLayers{},ttlDepthCopies{};
     uint64_t ttlInputs{},ttlBudgetFits{},ttlBudgetLimited{};

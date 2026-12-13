@@ -148,7 +148,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     draw.step="effect";
     if (!draw.pipeline && ((!packet.graphics && packet.params) || packet.glow ||
                            packet.cutout.data || packet.rainSample.data))
-        prepare_fx(cmd,layout,packet,draw);
+        prepare_fx(cmd,layout,in,packet,draw);
     if (!draw.pipeline && packet.noFade) {
         draw.pipeline=no_fade_pipeline(layout,nullptr,draw.wide,false);
         draw.noFade=draw.pipeline!=nullptr;

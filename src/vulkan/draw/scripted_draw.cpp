@@ -14,6 +14,8 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
+    if (rt->scripts.stats().features.posePass)
+        in.posePass=s.poseGates.identity(rt->nextPosePass);
     if (rt->scripts.stats().uidLegacy) {
         const auto labels=uid::confirmed();
         in.uidControlled=labels.controlled;

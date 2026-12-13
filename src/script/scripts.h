@@ -34,6 +34,7 @@ struct Input {
     unsigned uidControlled{},uidHidden{};
     std::function<View(std::string_view)> resolve;
     u32 vertices{};
+    uint64_t posePass{};
 };
 struct Glow {
     View texture;
@@ -76,7 +77,7 @@ struct Output {
 struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
-    bool sparseShape{},bindCorrection{},poseDependencies{};
+    bool sparseShape{},bindCorrection{},poseDependencies{},posePass{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

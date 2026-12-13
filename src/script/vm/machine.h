@@ -41,6 +41,8 @@ struct Machine {
     float poseScale{};
     using PoseKey=std::tuple<Id,u32,uint64_t,u32,float>;
     std::map<PoseKey,std::weak_ptr<const rig::PoseTicket>> waiting;
+    std::unordered_map<uint64_t,u32> posePasses;
+    float pose_pass();
     PoseKey pose_key(u32 component) const;
     void require_pose(Id part,Id mask);
     void publish_pose(u32 component,const rig::Skeleton &rig);

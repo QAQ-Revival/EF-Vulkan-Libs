@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "variants.h"
+#include "depth_cutout.h"
 #include "shader/discard.h"
 #include <algorithm>
 
@@ -167,6 +168,7 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
         std::unique_lock lock(rt->guard);
         auto it=rt->pipelines.find(p);
         if (it!=rt->pipelines.end()) {
+            forget_uv_source(it->second);
             it->second.release_variants(d);
             rt->pipelines.erase(it);
         }

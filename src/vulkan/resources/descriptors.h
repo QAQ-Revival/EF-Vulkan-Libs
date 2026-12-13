@@ -73,6 +73,7 @@ struct GraphicsShader {
     std::optional<RainSample> rain;
     std::optional<std::vector<TextureSample>> samples;
     std::optional<u32> fadeOperand;
+    std::optional<bool> samplesUV;
     std::map<std::tuple<u32,FragmentMode,bool,bool>,VkShaderModule> variants;
     bool replayable{},effects{};
     ~GraphicsShader() {
@@ -80,10 +81,13 @@ struct GraphicsShader {
         for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);
     }
 };
+struct PipelineRecipe;
 struct DescriptorState {
     uint64_t nextVersion{};
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     std::unordered_map<VkShaderModule,std::shared_ptr<GraphicsShader>> graphicsShaders;
+    struct UVReference {std::weak_ptr<PipelineRecipe> recipe;std::weak_ptr<GraphicsShader> pixel;};
+    std::unordered_multimap<u32,UVReference> uvSources;
     struct ImageInfo {
         u32 width,height,mips,format,hash{};
         uint64_t serial{};

@@ -2,17 +2,19 @@
 #include "vulkan/ttl/replay.h"
 #include "vulkan/resources/images.h"
 #include "packet.h"
+#include "depth_cutout.h"
 #include "variants.h"
 #include <cstring>
 
 namespace ef::vk {
 namespace {
 bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
-                 BatchDraw &draw,bool rain,u32 customMask=0) {
+                 BatchDraw &draw,bool rain,u32 customMask=0,CutoutError *failure=nullptr) {
+    auto fail=[&](CutoutError why) {if (failure) *failure=why;return false;};
     const bool custom=customMask!=0;
     auto visible=packet.noFade && !custom?no_fade_pipeline(layout,&effect,draw.wide,rain):nullptr;
     const auto pipeline=custom?draw.pipeline:visible?visible:effect_pipeline(layout,effect,draw.wide,rain);
-    if (!pipeline) return false;
+    if (!pipeline) return fail(CutoutError::Pipeline);
     draw.noFade=visible!=nullptr;
     auto d=rt->device;
     auto &recording=rt->recordings[cmd];
@@ -31,7 +33,8 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         const auto &view=legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
             i==2?packet.rainSample:i==1?packet.cutout:packet.glow?packet.glow->texture:rt->transparent;
         textures[i]=rt->kernels.image(view.data?view:((i && !custom)?rt->opaque:rt->transparent));
-        if (!textures[i] || !(views[i]=textures[i]->sampled(view.viewFormat))) return false;
+        if (!textures[i]) return fail(CutoutError::Texture);
+        if (!(views[i]=textures[i]->sampled(view.viewFormat))) return fail(CutoutError::View);
     }
     const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
     auto &last=recording.effects;
@@ -48,7 +51,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,32},{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,96}};
         VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         info.maxSets=32;info.poolSizeCount=2;info.pPoolSizes=sizes;
-        if (api.CreateDescriptorPool(d,&info,nullptr,&bank.pool)!=VK_SUCCESS) return false;
+        if (api.CreateDescriptorPool(d,&info,nullptr,&bank.pool)!=VK_SUCCESS) return fail(CutoutError::Pool);
         recording.descriptors.push_back(bank.pool);
         bank.remaining=32;
     }
@@ -56,13 +59,13 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     if (used[0]) {
         const auto params=legacy?std::span<const float>(*packet.params):std::span<const float>(shift);
         auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(params.data()),params.size_bytes()});
-        if (!data.buffer) return false;
+        if (!data.buffer) return fail(CutoutError::Upload);
         buffer={data.buffer,data.offset,params.size_bytes()};
     }
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool=bank.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&rt->fxLayout;
     VkDescriptorSet set{};
-    if (api.AllocateDescriptorSets(d,&ai,&set)!=VK_SUCCESS) return false;
+    if (api.AllocateDescriptorSets(d,&ai,&set)!=VK_SUCCESS) return fail(CutoutError::Set);
     --bank.remaining;
     VkDescriptorImageInfo images[3]{};
     VkWriteDescriptorSet writes[4]{};
@@ -96,21 +99,25 @@ bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const e
     return packet.params && bind_effect(cmd,layout,layout.script,packet,draw,false,used);
 }
 
-void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw) {
+void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &input,const ef::Packet &packet,BatchDraw &draw) {
     const bool rain=bool(packet.rainSample.data);
+    if (packet.cutout.data && input.depth && !input.outputs && !layout.masked.enabled[0])
+        prepare_depth_cutout(layout);
     auto &effect=layout.effect(bool(packet.glow),bool(packet.cutout.data),rain);
-    bool bound=bind_effect(cmd,layout,effect,packet,draw,rain);
+    CutoutError failure{};
+    bool bound=bind_effect(cmd,layout,effect,packet,draw,rain,0,&failure);
     if (rain) {
         if (bound) ++rt->metrics.rainSamples;
         else {
             ++rt->metrics.unavailableRain;
-            if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,layout,effect,packet,draw,false);
+            if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,layout,effect,packet,draw,false,0,&failure);
         }
     }
     if (packet.cutout.data) {
         if (bound) ++rt->metrics.cutouts;
         else {
             ++rt->metrics.unavailableCutouts;
+            rt->metrics.cutoutMisses.note(input,layout,draw.wide,failure);
             if (packet.glow) bound=bind_effect(cmd,layout,layout.glow,packet,draw,false);
         }
     }

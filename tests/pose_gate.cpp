@@ -30,7 +30,7 @@ int main() {
     std::filesystem::create_directories(dir);
     auto manifest=[&](bool enabled) {
         std::ofstream(dir/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,skeleton,pose-status"
-            <<(enabled?",pose-dependencies":"")<<"\nentry=model.ini\n";
+            <<(enabled?",pose-dependencies,pose-pass":"")<<"\nentry=model.ini\n";
     };
     std::ofstream(dir/"model.efvk")<<R"(namespace=Test
 [NativeSkeletonBody]
@@ -62,6 +62,10 @@ skeleton.observe=NativeSkeletonBody,0,1,first_index,0,vs-cb2,vs-t0
 [TextureOverrideScale]
 hash=12345674
 skeleton.observe=NativeSkeletonBody,1,1,first_index,0,vs-cb2,vs-t0,2
+[TextureOverridePass]
+hash=12345675
+match_index_count=3
+$id=skeleton.pass_id
 )";
     Scripts vm;
     manifest(false);vm.load(dir);
@@ -144,5 +148,23 @@ skeleton.observe=NativeSkeletonBody,1,1,first_index,0,vs-cb2,vs-t0,2
     CHECK(missing.poses && !call(1,0,3,11).poses);
     vm.load(dir);
     CHECK(!call(1,0,3,12).poses && !vm.stats().errors);
+    uint64_t serial=1ull<<44;
+    PoseGates other;
+    auto id=[&](PoseGates &p) {
+        Input in{0x12345675,3};
+        in.posePass=p.identity(serial);
+        auto result=vm.execute(in);
+        if (!result.matched || result.failed) return -1.f;
+        return vm.value("$\\test\\id");
+    };
+    CHECK(id(other)==0 && id(pass)==1);
+    other.begin(true);
+    CHECK(id(other)==2 && id(pass)==1);
+    pass.begin(true);
+    CHECK(id(pass)==3 && id(other)==2);
+    other.begin(false);
+    CHECK(id(other)==0);
+    vm.present();
+    CHECK(id(pass)==1);
     rt=nullptr;
 }

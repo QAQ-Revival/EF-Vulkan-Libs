@@ -60,6 +60,7 @@ void Machine::present_frame(const Frame &f) {
     }
     ++frameNo;
     waiting.clear();
+    posePasses.clear();
     serial=0;
     slots={};
     targets={};

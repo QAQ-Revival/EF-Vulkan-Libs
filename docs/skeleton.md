@@ -113,6 +113,8 @@ When the other component has already supplied those lanes this frame, drawing pr
 
 Late resolution needs a direct reference to the full native palette or inline configuration. CPU calculations and copies performed by the script see the snapshot available at that instruction. Pending batches require a single inline render pass or ordinary dynamic rendering, indexed draws with first instance zero, and no translucent replay. An unsupported pending batch keeps the original.
 
+Declare `pose-pass` to read `skeleton.pass_id`. Combine it with `FRAME_NUMBER` and the actor slot when counting paired draws. The positive ID is stable within a render pass, distinct across passes and command buffers in the same frame, and readable before the first import. Zero means the recording cannot coordinate late poses. Keep the independent draw in that case. IDs can repeat in later frames.
+
 ## Per-LOD bind correction
 
 For meshes whose authored bind basis differs by LOD, declare `skeleton` and `bind-correction`. Associate a table with a zero-based component and LOD. Several LODs may share the same table.

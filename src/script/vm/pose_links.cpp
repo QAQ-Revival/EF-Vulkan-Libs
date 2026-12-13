@@ -3,6 +3,17 @@
 #include <cstring>
 
 namespace ef::script {
+float Machine::pose_pass() {
+    if (!input || !input->posePass) return 0;
+    // Script numbers are floats. Compact only the pass keys requested
+    // this frame and never round or truncate a recording serial.
+    if (auto it=posePasses.find(input->posePass);it!=posePasses.end()) return float(it->second);
+    if (posePasses.size()>=1u<<24) return 0;
+    const auto id=u32(posePasses.size()+1);
+    posePasses.emplace(input->posePass,id);
+    return float(id);
+}
+
 Machine::PoseKey Machine::pose_key(u32 component) const {
     auto pool=identities.find(poseLayout);
     auto generation=pool==identities.end()?0:pool->second.generations[*poseSlot];

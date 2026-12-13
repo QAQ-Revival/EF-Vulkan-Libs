@@ -15,6 +15,7 @@
 #include "iteration_fixture.h"
 #include "inline_fixture.h"
 #include "pose_gate_fixture.h"
+#include "gpu_depth_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -361,14 +362,15 @@ ${end} = OpLabel\n
     VkDescriptorSetLayoutBinding ub[]={{4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
         {6,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
         {7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
-        {5,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT}};
+        {5,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
+        {8,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount=4; dl.pBindings=ub;
+    dl.bindingCount=5; dl.pBindings=ub;
     VkDescriptorSetLayout sl;
     VK(CreateDescriptorSetLayout(d,&dl,nullptr,&sl));
-    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,3},{ub[1].descriptorType,6},{ub[3].descriptorType,3}};
+    VkDescriptorPoolSize poolSize[]={{ub[0].descriptorType,3},{ub[1].descriptorType,6},{ub[3].descriptorType,3},{ub[4].descriptorType,3}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets=3; dp.poolSizeCount=3; dp.pPoolSizes=poolSize;
+    dp.maxSets=3; dp.poolSizeCount=4; dp.pPoolSizes=poolSize;
     VkDescriptorPool descriptors;
     VK(vkCreateDescriptorPool(d,&dp,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -376,6 +378,13 @@ ${end} = OpLabel\n
     alloc.descriptorPool=descriptors;alloc.descriptorSetCount=3;alloc.pSetLayouts=layouts;
     VkDescriptorSet sets[3];
     VK(AllocateDescriptorSets(d,&alloc,sets));
+    VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    VkDescriptorImageInfo sampler{};
+    VK(vkCreateSampler(d,&samplerInfo,nullptr,&sampler.sampler));
+    VkWriteDescriptorSet samplerWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    samplerWrite.dstBinding=8;samplerWrite.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLER;
+    samplerWrite.descriptorCount=1;samplerWrite.pImageInfo=&sampler;
+    for (auto set:sets) {samplerWrite.dstSet=set;UpdateDescriptorSets(d,1,&samplerWrite,0,nullptr);}
     VkDescriptorBufferInfo cbInfo{b,0,16};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstBinding=4;write.descriptorCount=1;write.descriptorType=ub[0].descriptorType;write.pBufferInfo=&cbInfo;
@@ -488,6 +497,12 @@ ${end} = OpLabel\n
     VkPipeline camera;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&camera));
     CHECK(metrics.deferred==4 && !metrics.builtVariants && !metrics.patched);
+    DepthFixture depth;
+    std::string clipError;
+    auto clip=shader(d,ef::compile_hlsl("void main(float4 p:SV_Position){if (p.y<16) discard;}",
+        VK_SHADER_STAGE_FRAGMENT_BIT,clipError,false));
+    CHECK(clip && depth.create(d,mem,pi,clip));
+    DestroyShaderModule(d,clip,nullptr);
     // Only the original pipeline survives. A later Mod draw must use
     // private copies, even after the game releases its shader modules.
     for (auto &stage:stages) {
@@ -500,7 +515,8 @@ ${end} = OpLabel\n
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
-    constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6,totalQueries=poseQuery+4;
+    constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
+    constexpr u32 depthQuery=poseQuery+4,totalQueries=depthQuery+2;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -648,6 +664,7 @@ ${end} = OpLabel\n
     vkCmdEndQuery(cmd,qp,queries);
     CmdDrawIndexed(cmd,3,1,9,0,3);
     vkCmdEndRenderPass(cmd);
+    depth.record(cmd,qp,depthQuery);
     CHECK(glow.record(d,mem,cmd,targets[0]));
     VK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -688,6 +705,7 @@ ${end} = OpLabel\n
     CHECK(samples[vertexQuery+5]==2*samples[0]);
     CHECK(samples[poseQuery]==samples[0] && samples[poseQuery+1]==samples[0]);
     CHECK(samples[poseQuery+2]*4==samples[0] && samples[poseQuery+3]*2==samples[0]);
+    CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);
@@ -716,10 +734,12 @@ ${end} = OpLabel\n
         CHECK(reload_fixture::verify(k));
         CHECK(iteration_fixture::verify(k));
     }
+    depth.release(d);
     DestroyPipeline(d,camera,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
     DestroyPipelineLayout(d,layout,nullptr);
     DestroyDescriptorPool(d,descriptors,nullptr);
+    vkDestroySampler(d,sampler.sampler,nullptr);
     DestroyDescriptorSetLayout(d,sl,nullptr);
     DestroyFramebuffer(d,fb,nullptr);
     for (u32 i=0;i<2;++i) {

@@ -26,8 +26,13 @@ class PoseGates {
     friend class PoseUploads;
     std::vector<Pending> pending;
     bool active{};
+    uint64_t serial{};
 public:
-    void begin(bool allow) {pending.clear();active=allow;}
+    void begin(bool allow) {pending.clear();active=allow;serial=0;}
+    uint64_t identity(uint64_t &next) {
+        if (active && !serial) serial=++next;
+        return serial;
+    }
     void publish(const rig::PoseLinks &links);
 };
 

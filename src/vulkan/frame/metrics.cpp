@@ -61,10 +61,13 @@ void log_frame() {
                <<" storedInputs="<<std::exchange(rt->metrics.ttlInputs,0ull)
                <<" estimatedFits="<<std::exchange(rt->metrics.ttlBudgetFits,0ull)
                <<" limited="<<std::exchange(rt->metrics.ttlBudgetLimited,0ull)<<'\n';
-    if (rt->metrics.cutouts || rt->metrics.unavailableCutouts || rt->metrics.discardMaps)
+    if (rt->metrics.cutouts || rt->metrics.unavailableCutouts || rt->metrics.discardMaps) {
         rt->log<<"cutouts="<<std::exchange(rt->metrics.cutouts,0ull)<<" unavailableCutouts="
                <<std::exchange(rt->metrics.unavailableCutouts,0ull)
-               <<" discardMaps="<<std::exchange(rt->metrics.discardMaps,0ull)<<'\n';
+               <<" discardMaps="<<std::exchange(rt->metrics.discardMaps,0ull);
+        rt->metrics.cutoutMisses.append(rt->log);
+        rt->log<<'\n';
+    }
     if (rt->metrics.rainSamples || rt->metrics.rainMaps || rt->metrics.unavailableRain)
         rt->log<<"rainMaps="<<std::exchange(rt->metrics.rainMaps,0ull)
                <<" rainSamples="<<std::exchange(rt->metrics.rainSamples,0ull)

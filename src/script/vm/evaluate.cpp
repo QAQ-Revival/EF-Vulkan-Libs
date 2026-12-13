@@ -13,6 +13,7 @@ float Machine::read(Id id) {
     if (n=="false" || n=="iniparams") return 0;
     if (n.front()=='$' || n.front()=='#') return s.val;
     if (n.starts_with("skeleton.")) {
+        if (n=="skeleton.pass_id") return pose_pass();
         if (n=="skeleton.slot" && input && poseSlot) return float(*poseSlot);
         if (input && poseLayout && n=="skeleton.slot") return -1.f;
         if (pose_field(n)) return pose_status(n);

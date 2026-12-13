@@ -115,6 +115,8 @@ add_library(efruntime STATIC
 
   src/shader/cutout.cpp
   src/shader/discard.cpp src/shader/discard.h
+  src/shader/depth_uv.cpp src/shader/depth_uv.h
+  src/shader/vertex_passthrough.cpp src/shader/vertex_passthrough.h
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/graphics.cpp src/shader/graphics.h
   src/shader/glow.cpp
@@ -206,6 +208,9 @@ add_library(efruntime STATIC
   src/vulkan/frame/menu_shader.h
   src/vulkan/frame/memory_budget.cpp src/vulkan/frame/memory_budget.h
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
+  src/vulkan/frame/cutout_misses.h src/vulkan/frame/cutout_misses.cpp
+  src/vulkan/draw/depth_cutout.cpp src/vulkan/draw/depth_cutout.h
+  src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
   src/vulkan/frame/text_shader.h
 
@@ -258,6 +263,13 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report)
+  add_executable(${test}_tests tests/${test}.cpp)
+  target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
+  target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)
+  target_link_libraries(${test}_tests PRIVATE efruntime SPIRV-Tools-static user32)
+  add_test(NAME ${test} COMMAND ${test}_tests)
+endforeach()
 add_executable(residency_tests tests/residency.cpp)
 target_compile_definitions(residency_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(residency_tests PRIVATE efruntime user32)
@@ -376,7 +388,7 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
-  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h)
+  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD
