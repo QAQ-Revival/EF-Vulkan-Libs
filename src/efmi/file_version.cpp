@@ -6,7 +6,7 @@
 namespace ef {
 namespace {
 // A same-size write can share a clock tick with its predecessor. Without
-// a journal sequence, keep normal caching only within this script load.
+// a journal sequence, re-read the file rather than assuming it is current.
 USN change_number(HANDLE file) {
     READ_FILE_USN_DATA versions{2,3};
     struct {USN_RECORD_UNION record; WCHAR tail[MAX_PATH];} data{};

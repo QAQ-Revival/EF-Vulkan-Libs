@@ -5,7 +5,14 @@
 
 namespace ef::script {
 struct Section { string name; std::vector<string> lines; };
-struct File { string ns; fs::path dir; std::vector<Section> sections; bool native{}; };
+struct File {
+    string ns;
+    fs::path dir;
+    std::vector<Section> sections;
+    bool native{};
+    std::optional<bool> enabled=true;
+};
+File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined);
 bool graphics_state(SV key);
 std::optional<VertexSignature> vertex_signature(SV pattern);
 
@@ -13,6 +20,7 @@ class Compiler {
 public:
     explicit Compiler(Program &output) : program(output) {}
     void load(const fs::path &mods,std::stop_token stop={});
+    static std::optional<bool> include_condition(SV expression);
     static string check_native(const fs::path &root,const std::vector<fs::path> &paths,MaterialFeatures features,
                                const JoinedEntries &joined);
 private:

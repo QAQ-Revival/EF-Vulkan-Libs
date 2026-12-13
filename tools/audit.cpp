@@ -2,6 +2,7 @@
 #include "script/scripts.h"
 #include "material_report.h"
 #include "shader_report.h"
+#include <algorithm>
 #include <iostream>
 #ifdef EF_GPU_TEST
 #include "compute/kernels.h"
@@ -134,11 +135,19 @@ int wmain(int argc, wchar_t **argv) {
             }
             return {};
         };
+        // Use the same draw sequence across loader revisions. A hash table
+        // changes iteration order when file discovery or insertion changes.
+        std::vector<std::array<ef::u32,3>> sequence;
+        for (const auto &[hash,selectors]:p.pending) for (const auto &t:selectors)
+            sequence.push_back({hash,t.count,t.first.value_or(0)});
+        std::sort(sequence.begin(),sequence.end());
+        std::cout<<"Replay inputs="<<sequence.size()<<" inputCRC="<<std::hex
+                 <<ef::crc32c(sequence.data(),sequence.size()*sizeof(sequence.front()))<<std::dec<<'\n';
         for (unsigned pass=0;pass<4;++pass) {
             size_t errors=0, changed=0, emitted=0, skips=0;
             MaterialReport materials;
-            for(auto &[hash,selectors]:p.pending) for(auto &t:selectors) {
-                input.hash=hash; input.count=t.count; input.first=t.first.value_or(0);
+            for (const auto &[hash,count,first]:sequence) {
+                input.hash=hash; input.count=count; input.first=first;
                 auto plan=vm.execute(input);
                 errors+=plan.failed;
                 skips+=plan.skip && plan.draws.empty();

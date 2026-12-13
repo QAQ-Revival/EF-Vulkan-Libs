@@ -5,20 +5,20 @@ namespace ef {
 namespace fs = std::filesystem;
 
 bool script::Machine::LegacyValues::current(const fs::path &file) const {
-    std::error_code ec;
-    return fs::last_write_time(file,ec)==modified && !ec && fs::file_size(file,ec)==size && !ec;
+    return version && file_version(file)==version;
+}
+
+fs::path script::Machine::legacy_file(const fs::path &root) const {
+    return program.userConfig.empty()?root/"d3dx_user.ini":program.userConfig;
 }
 
 // The shared legacy file can be many megabytes. Parse only declared
 // persistent variables, retaining file order and the last assignment.
 std::optional<script::Machine::LegacyValues> script::Machine::preload_legacy(const fs::path &root) const {
-    const auto file=root/"d3dx_user.ini";
-    std::error_code ec;
+    const auto file=legacy_file(root);
     LegacyValues out;
-    out.modified=fs::last_write_time(file,ec);
-    if (ec) return {};
-    out.size=fs::file_size(file,ec);
-    if (ec) return {};
+    out.version=file_version(file);
+    if (!out.version) return {};
     std::ifstream input(file);
     for (string line;std::getline(input,line);) {
         auto [key,value]=pair_of(line);
@@ -37,8 +37,9 @@ void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy
         budget=500000;
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}
     }
-    for(auto file:{root/"d3dx_user.ini",root/"ef-vulkan-user.ini"}) {
-        const bool native=file.filename()=="ef-vulkan-user.ini";
+    // DX11 and the bridge own user_config. Only the native overlay is writable.
+    for (bool native:{false,true}) {
+        const auto file=native?root/"ef-vulkan-user.ini":legacy_file(root);
         if (!native && legacy && legacy->current(file)) {
             for (auto [id,value]:legacy->values) program.symbols[id].val=value;
             continue;

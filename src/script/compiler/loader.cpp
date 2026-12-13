@@ -1,11 +1,34 @@
 #include "compiler.h"
 #include "entries.h"
+#include "recursive.h"
+#include "script/vm/machine.h"
 #include <algorithm>
-#include <fstream>
-#include <set>
 
 namespace ef::script {
-static File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined) {
+// Conditions before the first section apply to the whole file, including
+// nested includes. Do not resolve run-time state against an empty frame.
+std::optional<bool> Compiler::include_condition(SV text) {
+    try {
+        auto vm=std::make_unique<Machine>();
+        auto &program=vm->program;
+        Compiler compiler(program);
+        const auto id=compiler.expression(lower(string(text)));
+        if (!id) return {};
+        for (auto &expr:program.exprs) {
+            if (expr.op==Code::Query || expr.op==Code::Index || expr.op==Code::Identity) return {};
+            if (expr.op!=Code::Value) continue;
+            const auto &name=program.symbols[expr.a].name;
+            if (name=="true" || name=="false" || name.empty() || name.starts_with("dxgi_format_")) continue;
+            if (name!="sli" && name!="stereo_active" && name!="stereo_available" && name!="dx12") return {};
+            expr=Expr{Code::Num};
+        }
+        const auto result=vm->eval(id);
+        if (std::isfinite(result)) return result!=0;
+    } catch (const Fault &) {}
+    return {};
+}
+
+File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined) {
     auto logical=path.lexically_relative(base);
     const bool native=lower(utf(path.extension()))==".efvk";
     if (native) logical.replace_extension(".ini");
@@ -23,7 +46,14 @@ static File read_file(const fs::path &path,const fs::path &base,const JoinedEntr
         if (line.front()=='[' && line.back()==']') {
             f.sections.push_back({lower(trim(SV(line).substr(1,line.size()-2)))});
         } else if (!f.sections.empty()) f.sections.back().lines.emplace_back(std::move(line));
-        else if (lower(trim(line.substr(0,line.find('='))))=="namespace") f.ns=lower(trim(line.substr(line.find('=')+1)));
+        else {
+            auto [key,value]=pair_of(line);
+            if (key=="namespace") f.ns=lower(value);
+            if (key=="condition") {
+                f.enabled=Compiler::include_condition(value);
+                if (!f.enabled.value_or(false)) break;
+            }
+        }
     }
     return f;
 }
@@ -38,6 +68,8 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
     for (const auto &path:paths) {
         try {
             auto file=read_file(path,base,joined);
+            if (!file.enabled) return "invalid include condition in "+utf(path.filename());
+            if (!*file.enabled) continue;
             if (file.sections.empty()) return "empty "+utf(path.filename());
             check.load_file(file);
             if (candidate.stats.features.glow && !features.glow) return "missing glow capability";
@@ -110,47 +142,14 @@ void Compiler::find_compute_inputs() {
 
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
-    auto core=scan_entries(root/"Core"/"EFMI",false);
-    auto entries=scan_entries(fs::absolute(mods));
+    RecursiveIncludes search(fs::absolute(mods));
+    search.walk([&](const File &file){load_file(file);},stop);
+    if (stop.stop_requested()) return;
+    program.userConfig=std::move(search.userConfig);
+    auto &entries=search.entries;
     program.stats.fallbackPacks=entries.warnings.size();
     for (auto &warning:entries.warnings) ++program.failures["native fallback "+warning];
-    // Explicit includes are relative to the referring file. Follow the
-    // active bridge list rather than scanning state for disabled Mods.
-    std::set<std::wstring> loaded;
-    auto include=[&](auto &&self,fs::path path,unsigned depth)->void {
-        if (stop.stop_requested() || depth>48 || !inside(root,path)) return;
-        if (depth) {
-            const auto extension=lower(utf(path.extension()));
-            if (extension==".efvk" || extension==".efpart") return;
-        }
-        path=entries.select(path);
-        std::error_code ec;
-        if (!fs::is_regular_file(path,ec)) return;
-        auto key=path.native();
-        std::transform(key.begin(),key.end(),key.begin(),::towlower);
-        if (!loaded.insert(key).second) return;
-        auto file=read_file(path,root,entries.joined);
-        for (const auto &section:file.sections) {
-            if (!section.name.starts_with("include")) continue;
-            for (const auto &line:section.lines) {
-                auto [k,value]=pair_of(line);
-                if (k!="include") continue;
-                auto child=asset(root,file.dir,value);
-                if (child.empty()) continue;
-                auto sibling=child;
-                if (lower(utf(child.extension()))==".ini" && fs::is_regular_file(sibling.replace_extension(".vkini"),ec))
-                    child=std::move(sibling);
-                self(self,std::move(child),depth+1);
-            }
-        }
-        if (depth || path.filename()!="d3dx.ini") load_file(file);
-    };
-    include(include,root/"d3dx.ini",0);
-    for (auto *set:{&core,&entries})
-        for (const auto &path:set->files) {
-            if (stop.stop_requested()) return;
-            include(include,path,0);
-        }
+    for (auto &file:search.invalidConditions) ++program.failures["invalid include condition in "+file];
     find_compute_inputs();
     find_iterations();
     std::stable_sort(program.predicates.begin(),program.predicates.end(),

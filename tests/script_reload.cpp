@@ -12,6 +12,7 @@ int main() {
     using namespace std::chrono_literals;
     const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"ef-vulkan-user.ini";
     fs::create_directories(mods);
+    std::ofstream(root/"d3dx.ini")<<"[Include]\ninclude_recursive=Mods\n";
     std::ofstream(values)<<"[Constants]\n";
     auto rule=[&](int n) {
         std::ofstream(mods/"rule.ini")<<"[ShaderRegexTest]\nshader_model=ps_5_0\n"
@@ -74,6 +75,20 @@ dispatch=1,1,1
     CHECK(reload.activate(vm,build) && vm.value("$\\case\\fallback")==11);
     CHECK(build.rulesChanged);
     CHECK(wait(mods)==Status::Idle);
+
+    // The main INI can redirect the legacy baseline. A same-length change
+    // during preparation must be visible even with a restored write time.
+    fs::create_directories(root/"settings");
+    const auto custom=root/"settings"/"choice.ini";
+    std::ofstream(root/"d3dx.ini")<<"[Include]\nuser_config=settings/choice.ini\ninclude_recursive=Mods\n";
+    std::ofstream(custom)<<"[Constants]\n$\\case\\fallback=31\n";
+    const auto savedTime=fs::last_write_time(custom);
+    CHECK(reload.poll(mods,true)==Status::Working && wait(mods)==Status::Ready);
+    std::ofstream(custom)<<"[Constants]\n$\\case\\fallback=42\n";
+    fs::last_write_time(custom,savedTime);
+    CHECK(reload.activate(vm,build) && vm.value("$\\case\\fallback")==42);
+    CHECK(wait(mods)==Status::Idle);
+    CHECK(draw()==30 && vm.persist(values) && fs::last_write_time(custom)==savedTime);
 
     // A failed scan and a failed save both leave the live VM untouched.
     auto missing=root/"missing";

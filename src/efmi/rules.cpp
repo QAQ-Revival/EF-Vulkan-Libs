@@ -1,5 +1,6 @@
 #include "rules.h"
-#include "script/compiler/entries.h"
+#include "script/compiler/compiler.h"
+#include "script/compiler/recursive.h"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -124,18 +125,12 @@ struct Section {
     }
 };
 
-static std::vector<Section> read(const fs::path &ini,const script::JoinedEntries &joined) {
-    auto file=script::entry_stream(ini,joined);
-    string line;
+static std::vector<Section> static_sections(const script::File &file) {
     std::vector<Section> sections;
-    while (std::getline(*file, line)) {
-        if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
-        line = trim(string_view(line).substr(0, line.find(';')));
-        if (line.empty()) continue;
-        if (line.front() == '[' && line.back() == ']') {
-            sections.push_back({lower(trim(string_view(line).substr(1, line.size() - 2)))});
-        } else if (!sections.empty()) {
-            auto &section = sections.back();
+    for (const auto &source:file.sections) {
+        if (!source.name.starts_with("textureoverride") && !source.name.starts_with("resource")) continue;
+        auto &section=sections.emplace_back(Section{source.name});
+        for (const auto &line:source.lines) {
             const auto eq = line.find('=');
             if (eq == string::npos ||
                 !section.values.emplace(lower(trim(line.substr(0, eq))), trim(line.substr(eq + 1))).second)
@@ -204,11 +199,11 @@ static bool compile(const fs::path &dir, const std::vector<Section> &sections, c
 
 Program load(const fs::path &mods) {
     Program result;
-    auto entries=script::scan_entries(fs::absolute(mods));
-    for (const auto &logical:entries.files) {
-        auto path=entries.select(logical);
-        auto sections = read(path,entries.joined);
-        auto dir = fs::canonical(path.parent_path());
+    script::RecursiveIncludes search(fs::absolute(mods));
+    search.walk([&](const script::File &file) {
+        auto sections=static_sections(file);
+        if (sections.empty()) return;
+        auto dir=fs::canonical(file.dir);
         for (auto &s : sections) if (s.name.starts_with("textureoverride")) {
             Rule r;
             if (!compile(dir, sections, s, r)) {
@@ -231,7 +226,7 @@ Program load(const fs::path &mods) {
             else result.any_count = true;
             result.by_hash[r.hash].push_back(std::move(r));
         }
-    }
+    });
     return result;
 }
 }

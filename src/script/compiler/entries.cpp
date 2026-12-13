@@ -1,5 +1,6 @@
 #include "entries.h"
 #include "compiler.h"
+#include "recursive.h"
 #include <algorithm>
 #include <cwctype>
 #include <fstream>
@@ -119,7 +120,7 @@ Entries::Path Entries::select(const Path &logical) const {
     return found==replacements.end()?logical:found->second;
 }
 
-Entries scan_entries(const fs::path &directory,bool native) {
+Entries scan_directory(const fs::path &directory,bool native,const Exclusions &exclude) {
     Entries result;
     std::error_code ec;
     if (!fs::is_directory(directory,ec)) return result;
@@ -128,16 +129,21 @@ Entries scan_entries(const fs::path &directory,bool native) {
     for (fs::recursive_directory_iterator it(directory,fs::directory_options::skip_permission_denied),end;it!=end;++it) {
         auto path=it->path();
         auto name=lower(utf(path.filename()));
-        if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".")) {
+        if (it->is_symlink() || name.starts_with("disabled") || name.starts_with(".") ||
+            exclude.matches(name)) {
             it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file()) continue;
         if (native && name=="ef-vulkan.mod") manifests.push_back(path);
-        else if (native && (name.ends_with(".efvk") || name.ends_with(".efpart"))) available.emplace(key(path),path);
+        else if (native && (name.ends_with(".efvk") || name.ends_with(".efpart"))) {
+            if (name.ends_with(".efvk") && exclude.matches(name.substr(0,name.size()-5)+".ini")) continue;
+            available.emplace(key(path),path);
+        }
         else if (name.ends_with(".ini") || name.ends_with(".vkini")) {
             auto sibling=path;
-            if (name.ends_with(".ini") && fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
+            if (name.ends_with(".ini") && !exclude.matches(name.substr(0,name.size()-4)+".vkini") &&
+                fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
             result.files.push_back(path);
         }
     }
@@ -175,7 +181,7 @@ Entries scan_entries(const fs::path &directory,bool native) {
     }
     // Native entries and their legacy equivalents must enumerate the same
     // selectors in the same order, including during offline replay.
-    std::sort(result.files.begin(),result.files.end());
+    order_recursive(result.files);
     return result;
 }
 } // namespace ef::script

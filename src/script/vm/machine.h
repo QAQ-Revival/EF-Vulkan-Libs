@@ -1,5 +1,6 @@
 #pragma once
 #include "script/program.h"
+#include "efmi/file_version.h"
 #include "script/material_fields.h"
 #include "rig/skeleton.h"
 
@@ -95,10 +96,10 @@ struct Machine {
 
     struct LegacyValues {
         std::vector<std::pair<Id,float>> values;
-        fs::file_time_type modified{};
-        std::uintmax_t size{};
+        FileVersion version;
         bool current(const fs::path &file) const;
     };
+    fs::path legacy_file(const fs::path &root) const;
     std::optional<LegacyValues> preload_legacy(const fs::path &root) const;
     void initialize(const fs::path &root,const LegacyValues *legacy=nullptr);
     bool omit_unavailable_texture();

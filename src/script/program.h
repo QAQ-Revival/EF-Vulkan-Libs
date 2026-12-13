@@ -135,6 +135,7 @@ struct NativeMenu {
 // compiler's per-file scope and parser are released before the first draw.
 struct Program {
     Statistics stats;
+    fs::path userConfig;
     std::unordered_map<string,Id> names;
     std::deque<Symbol> symbols{Symbol{}};
     std::vector<Expr> exprs{Expr{}};

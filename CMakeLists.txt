@@ -54,6 +54,7 @@ add_library(efrules STATIC
   src/efmi/rules.cpp src/efmi/rules.h
   src/efmi/shader_rule.h
   src/efmi/small_kernels.cpp src/efmi/small_kernels.h
+  src/efmi/file_version.cpp src/efmi/file_version.h
   src/efmi/weighted_bones.cpp src/efmi/weighted_bones.h
   src/efmi/views.cpp
 
@@ -72,6 +73,7 @@ add_library(efrules STATIC
   src/script/compiler/menu_actions.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
+  src/script/compiler/recursive.cpp src/script/compiler/recursive.h
   src/script/compiler/loader.cpp
   src/script/compiler/iterations.cpp
   src/script/compiler/material.cpp
@@ -97,7 +99,7 @@ add_library(efrules STATIC
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
 )
-target_link_libraries(efrules PRIVATE windowscodecs ole32)
+target_link_libraries(efrules PRIVATE windowscodecs ole32 pcre2-8-static)
 target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
@@ -126,7 +128,7 @@ add_library(efruntime STATIC
   src/compute/context.h
   src/compute/iterations.cpp
   src/compute/iteration_storage.cpp
-  src/compute/file_textures.h src/compute/file_version.h src/compute/file_version.cpp
+  src/compute/file_textures.h
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
   src/compute/image_upload.cpp
@@ -307,6 +309,9 @@ add_test(NAME materials COMMAND material_tests)
 add_executable(entry_parts_tests tests/entry_parts.cpp)
 target_link_libraries(entry_parts_tests PRIVATE efrules)
 add_test(NAME entry_parts COMMAND entry_parts_tests)
+add_executable(recursive_tests tests/recursive.cpp)
+target_link_libraries(recursive_tests PRIVATE efrules)
+add_test(NAME recursive COMMAND recursive_tests)
 add_executable(material_state_tests tests/material_state.cpp)
 target_link_libraries(material_state_tests PRIVATE efrules)
 add_test(NAME material_state COMMAND material_state_tests)
