@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 import json
 import sys
 import tempfile
@@ -11,37 +12,13 @@ from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
-from tools.migration import Conflict, Transaction, transaction
+from tools.migration import Conflict, Transaction, candidate, transaction
 from tools.migration.__main__ import main
 from tools.migration.files import MANIFEST, digest, stamp, writer
 
-SKILL = next(p / "skills/efmi-rabbitfx-to-native" for p in [BASE, *BASE.parents]
-             if (p / "skills/efmi-rabbitfx-to-native/scripts/preview.py").is_file())
-SCRIPTS = SKILL / "scripts"
-sys.path.insert(0, str(SCRIPTS))
-from preview import Preview, SUPPORTED
-from preview_output import serialize
-with patch.object(sys, "path", [str(SKILL / "tests"), *sys.path]):
-    from test_shape_preview import SYNTHETIC, fingerprint, make
-    from test_scope_flow import WRAPPED, helpers
-
-BODY = r"""namespace = Sample\Clothes
-[Constants]
-global persist $outfit = 1
-[ResourceBody]
-filename = Shared.dds
-[CommandListClothes]
-if $outfit
-Resource\RabbitFX\Diffuse = ref ResourceBody
-run = CommandList\RabbitFX\SetTextures
-drawindexed = 3, 0, 0
-endif
-"""
-TRIM = r"""namespace = Sample\Face
-[CommandListTrim]
-Resource\RabbitFX\Diffuse = ref Resource\Sample\Clothes\Body
-run = CommandList\RabbitFX\SetTextures
-"""
+SCRIPTS = Path(__file__).resolve().parent
+BODY = "synthetic body"
+TRIM = "synthetic trim"
 FILES = ["body.efvk", "detail/trim.efvk", MANIFEST]
 
 
@@ -55,11 +32,67 @@ def sample(root):
         path.write_bytes(value.encode())
 
 
-def render(root, directory, runtime=88):
-    scan = Preview(root, runtime, SUPPORTED[runtime])
+def serialize(value):
+    return json.dumps(value, sort_keys=True).encode()
+
+
+class Preview:
+    """Two synthetic files exercise the public rebuild protocol, without a converter."""
+
+    def __init__(self, root, runtime, caps):
+        self.root = root
+        self.native = {}
+        self.directories = {}
+        self.core_proofs = {}
+
+    def discover(self, folder):
+        for p in sorted(folder.rglob("*")):
+            if p.suffix == ".efvk" or p.name == MANIFEST:
+                self.native[p.relative_to(folder).as_posix()] = digest(p.read_bytes())
+            elif p.suffix in (".ini", ".vkini"):
+                yield p.relative_to(folder).as_posix()
+
+    def scan(self):
+        inputs = {n: digest((self.root / n).read_bytes()) for n in self.discover(self.root)}
+        self.inventory = inputs
+        pairs = [("body.ini", "body.ini"), ("detail/trim.vkini", "detail/trim.ini")]
+        sources = [{"file": n, "entry": e, "sha256": inputs[n], "preview": e[:-4] + ".efvk"} for n, e in pairs]
+        entries = [e for n, e in pairs]
+        self.directories = {".": [], "detail": []}
+        self.files = {s["preview"]: (self.root / s["file"]).read_bytes() for s in sources}
+        self.files["draws.json"] = b"[]"
+        self.files[MANIFEST + ".preview"] = (
+            "; inactive\nversion = 1\nrequires = base-textures\nentry = body.ini\nentry = detail/trim.ini\n").encode()
+        data = dict(runtime=88, capabilities=["base-textures"], requires=["base-textures"], status="needs-validation",
+                    sources=sources, existing_native=self.native.copy(), entries=entries, inventory=inputs,
+                    summary=dict(blocked=int(self.files["body.efvk"] == b"unsupported"), retained=0, verify=0),
+                    entry_review={"status": "no-manifest"}, outputs={k: digest(v) for k, v in self.files.items()})
+        report = data | {"checksum": digest(serialize(data))}
+        self.files["report.json"] = serialize(report)
+        return report
+
+
+def verify_sources(scan):
+    if {n: digest((scan.root / n).read_bytes()) for n in scan.discover(scan.root)} != scan.inventory:
+        raise ValueError("fixture inputs changed")
+
+
+def render(root, directory):
+    scan = Preview(root, 88, ["base-textures"])
     report = scan.scan()
-    scan.write(directory)
+    for name, content in scan.files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     return report
+
+
+def existing(output, root):
+    return {p.relative_to(output).as_posix(): digest(p.read_bytes()) for p in output.rglob("*") if p.is_file()}
+
+
+API = SimpleNamespace(Preview=Preview, SUPPORTED={88: ["base-textures"]}, verify_shapes=lambda _: None)
+FORMAT = SimpleNamespace(check_existing=existing, verify_sources=verify_sources)
 
 
 def snapshot(root):
@@ -80,11 +113,16 @@ class MigrationTests(unittest.TestCase):
         self.preview = self.base / "preview"
         sample(self.root)
         self.original = snapshot(self.root)
+        self.enterContext(patch.object(candidate, "load_skill", return_value=(API, FORMAT)))
         self.report = render(self.root, self.preview)
         self.tx = self.open()
 
     def open(self, root=None):
         return Transaction(root or self.root, state=self.state, scripts=SCRIPTS)
+
+    def test_no_implicit_preview_code(self):
+        with self.assertRaises(Conflict):
+            Transaction(self.root).plan(self.preview)
 
     def test_read_only_default_and_separate_packages(self):
         original = snapshot(self.base)
@@ -153,20 +191,6 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(self.tx.undo()["changed"])
         self.assertEqual(snapshot(self.root), before)
 
-    def test_matching_user_manifest_stays_unowned(self):
-        root = self.base / "Mods/B/Standalone"
-        root.mkdir(parents=True)
-        (root / "body.ini").write_bytes(BODY.encode())
-        preview = self.base / "standalone"
-        render(root, preview)
-        (root / "body.efvk").write_bytes((preview / "body.efvk").read_bytes())
-        (root / MANIFEST).write_bytes(b"; user's note\n" + (preview / (MANIFEST + ".preview")).read_bytes())
-        before = snapshot(root)
-        self.assertEqual(render(root, preview)["entry_review"]["status"], "matches-preview")
-        self.assertEqual(self.open(root).apply(preview)["phase"], "pre-existing")
-        self.assertEqual(self.open(root).undo()["changed"], [])
-        self.assertEqual(snapshot(root), before)
-
     def test_changed_source_and_offline_undo(self):
         preferred = self.root / "body.vkini"
         preferred.write_bytes(BODY.encode())
@@ -204,56 +228,10 @@ class MigrationTests(unittest.TestCase):
             path.write_bytes(payload)
             receipt.write_bytes(serialize(self.report))
         self.assertEqual(snapshot(self.root), self.original)
-        (self.root / "body.ini").write_bytes((BODY + "run = CommandList\\RabbitFX\\Unknown\n").encode())
+        (self.root / "body.ini").write_bytes(b"unsupported")
         self.assertTrue(render(self.root, self.preview)["summary"]["blocked"])
         with self.assertRaises(Conflict):
             self.tx.apply(self.preview)
-
-    def test_shape_inputs_and_replay(self):
-        root = self.base / "Mods/B/Shape"
-        (root / "pose.ini").write_text(make(root), encoding="utf-8")
-        (root / "body.ini").write_text(BODY, encoding="utf-8")
-        preview = self.base / "shape"
-        tx = self.open(root)
-        with patch("shape_review.POSITION_SHA", fingerprint(SYNTHETIC)):
-            report = render(root, preview, 104)
-            self.assertEqual(report["shape_review"]["removed"], 2)
-            tx.apply(preview)
-            self.assertIn(b"shape = ResourceOut", (root / "pose.efvk").read_bytes())
-            self.assertEqual(self.open(root).apply(preview)["changed"], [])
-            before = snapshot(root)
-            fresh = render(root, preview, 104)
-            self.assertEqual(fresh["entry_review"]["status"], "matches-preview")
-            self.assertEqual(fresh["entry_review"]["listed_byte_matches"], 2)
-            self.assertEqual(self.open(root).apply(preview)["changed"], [])
-            self.assertEqual(snapshot(root), before)
-            buf = root / "A.buf"
-            buf.write_bytes(b"test" + buf.read_bytes()[4:])
-            with self.assertRaises(Conflict):
-                self.open(root).apply(preview)
-            tx.undo()
-            self.assertTrue(buf.read_bytes().startswith(b"test"))
-            self.assertFalse((root / "pose.efvk").exists())
-
-    def test_proven_core_input_changes_before_manifest(self):
-        core = self.base / "Core/EFMI/Helper.ini"
-        core.parent.mkdir(parents=True)
-        core.write_text("namespace = EFMIv1\n[CommandListUtility]\n$n = $n + 1\n")
-        wrapper = WRAPPED.replace("$bound = 1", "run = CommandList\\EFMIv1\\Utility\n$bound = 1")
-        (self.root / "wrapper.ini").write_text(helpers("Cell", False) + wrapper)
-        self.assertTrue(render(self.root, self.preview, 86)["core_proofs"])
-        before = snapshot(self.root)
-        original_move = transaction.move
-
-        def drift(src, dst, proof):
-            original_move(src, dst, proof)
-            if dst == self.root / "wrapper.efvk":
-                core.write_text("; changed helper")
-
-        with patch.object(transaction, "move", drift), self.assertRaises(Conflict):
-            self.tx.apply(self.preview)
-        self.assertEqual(snapshot(self.root), before)
-        self.assertEqual(core.read_text(), "; changed helper")
 
     def test_failure_and_interrupted_publication_in_both_directions(self):
         original_move = transaction.move

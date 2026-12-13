@@ -1,6 +1,5 @@
 """Publish one verified package, with a private journal outside Mods."""
 
-from pathlib import Path
 import os
 import re
 from uuid import uuid4
@@ -22,9 +21,6 @@ class Transaction:
             if folder.name.lower() == "mods":
                 break
             require(not folder.name.lower().startswith((".", "disabled")), "不处理隐藏或禁用的 Mod。")
-        tools = Path(__file__).resolve().parents[1]
-        if scripts is None and tools.name == "tools":
-            scripts = tools.parent / "skills/efmi-rabbitfx-to-native/scripts"
         self.scripts = scripts
         self.state = external(state, self.root) if state is not None else None
         self.key = digest(os.fsencode(os.path.normcase(str(self.root))))
