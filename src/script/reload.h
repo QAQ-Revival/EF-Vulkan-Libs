@@ -13,6 +13,7 @@ public:
     struct Build {
         std::vector<std::filesystem::path> shaders;
         double backgroundMs{};
+        bool rulesChanged{};
     };
     ScriptReload();
     ~ScriptReload();

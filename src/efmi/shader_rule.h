@@ -6,9 +6,13 @@
 
 namespace ef {
 struct ShaderRule {
-    struct Step { std::string search,replace; };
+    struct Step {
+        std::string search,replace;
+        bool operator==(const Step &) const=default;
+    };
     std::string name,pattern,temporaries,declarations;
     std::vector<Step> steps;
+    bool operator==(const ShaderRule &) const=default;
 };
 struct ShaderCommands {
     std::uint32_t before{},after{};

@@ -64,6 +64,7 @@ struct GraphicsPipeline {
         VkPipeline get(bool wide,bool rain) const {return pipeline[wide][rain];}
     };
     Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
+    std::shared_ptr<CustomPipeline> scriptOwners[2];
     Variant rain{FragmentMode::Rain};
     std::map<std::tuple<FragmentMode,bool,bool>,VkPipeline> noFade;
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
@@ -75,10 +76,18 @@ struct GraphicsPipeline {
         const auto &self=*this;
         return const_cast<Variant &>(self.effect(emission,cutout,singleSample));
     }
-    void release_variants(VkDevice device) const {
+    void clear_script(VkDevice device) {
+        for (unsigned i=0;i<2;++i) {
+            if (scriptOwners[i]) scriptOwners[i].reset();
+            else if (script.pipeline[i][0]) api.DestroyPipeline(device,script.pipeline[i][0],nullptr);
+        }
+        script=Variant{FragmentMode::Script};
+    }
+    void release_variants(VkDevice device) {
+        clear_script(device);
         if (wide) api.DestroyPipeline(device,wide,nullptr);
         for (auto &[_,handle]:noFade) if (handle) api.DestroyPipeline(device,handle,nullptr);
-        for (auto *variant:{&script,&glow,&masked,&rain})
+        for (auto *variant:{&glow,&masked,&rain})
             for (const auto &width:variant->pipeline) for (auto handle:width)
                 if (handle) api.DestroyPipeline(device,handle,nullptr);
     }

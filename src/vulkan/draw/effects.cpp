@@ -19,6 +19,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     std::array<std::shared_ptr<ef::Texture>,3> textures;
     std::array<VkImageView,3> views{};
     const bool legacy=effect.mode==FragmentMode::Script;
+    if (legacy && !custom) pin_script(cmd,layout,draw.wide);
     // A cutout-only shader uses binding 2 directly. Avoid allocating a
     // parameter buffer or a dummy emission texture for depth passes.
     const bool uniform=legacy || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;

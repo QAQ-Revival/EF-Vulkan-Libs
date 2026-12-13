@@ -24,7 +24,7 @@ VkShaderModule module(std::span<const u32> words) {
 }
 
 VkShaderModule fragment_module(GraphicsShader &shader,const GraphicsPipeline &layout,FragmentMode mode,bool rain,bool noFade) {
-    if ((!shader.effects && mode!=FragmentMode::NoFade) || (rain && !shader.rain)) return nullptr;
+    if ((!shader.effects && mode!=FragmentMode::NoFade && mode!=FragmentMode::Script) || (rain && !shader.rain)) return nullptr;
     const auto set=mode==FragmentMode::NoFade?0:layout.layout->extras;
     auto [it,created]=shader.variants.try_emplace(std::tuple{set,mode,rain,noFade});
     if (!created) return it->second;

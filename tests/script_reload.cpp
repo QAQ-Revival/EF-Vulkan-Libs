@@ -13,6 +13,12 @@ int main() {
     const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"ef-vulkan-user.ini";
     fs::create_directories(mods);
     std::ofstream(values)<<"[Constants]\n";
+    auto rule=[&](int n) {
+        std::ofstream(mods/"rule.ini")<<"[ShaderRegexTest]\nshader_model=ps_5_0\n"
+            "[ShaderRegexTest.SpirvPatternA]\n^@zz_globals$\n[ShaderRegexTest.SpirvPatternA.Replace]\n"
+            "%value = OpConstant %zz_int "<<n<<"\n@zz_globals\n";
+    };
+    rule(1);
     std::ofstream(root/"d3dx_user.ini")<<"[Constants]\n$\\case\\fallback=8\n$\\case\\fallback=9\n";
     auto write=[&](int version) {
         std::ofstream(mods/"version.ini")<<"namespace=Case\n[Constants]\nglobal $version="<<version<<R"(
@@ -57,13 +63,16 @@ dispatch=1,1,1
     CHECK(wait(mods)==Status::Ready && draw()==10);
     CHECK(vm.value("$\\case\\choice")==4 && vm.persist(values));
     CHECK(reload.activate(vm,build));
+    CHECK(!build.rulesChanged && vm.shader_rules().size()==1);
     CHECK(build.shaders.size()==1 && build.shaders.front().filename()=="sample.hlsl");
     CHECK(vm.value("$\\case\\choice")==4 && draw()==30);
     CHECK(vm.value("$\\case\\fallback")==9);
     CHECK(wait(mods)==Status::Idle);
+    rule(2);
     CHECK(reload.poll(mods,true)==Status::Working && wait(mods)==Status::Ready);
     std::ofstream(root/"d3dx_user.ini")<<"[Constants]\n$\\case\\fallback=11\n";
     CHECK(reload.activate(vm,build) && vm.value("$\\case\\fallback")==11);
+    CHECK(build.rulesChanged);
     CHECK(wait(mods)==Status::Idle);
 
     // A failed scan and a failed save both leave the live VM untouched.

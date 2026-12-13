@@ -1,5 +1,6 @@
 #include "frame.h"
 #include "vulkan/runtime_state.h"
+#include "vulkan/draw/variants.h"
 #include "uid/service.h"
 
 namespace ef::vk {
@@ -29,11 +30,7 @@ void reload_scripts(bool pressed) {
     }
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
-    rt->graphicsSources.clear();
-    for (auto &[_,pipeline]:rt->pipelines) {
-        pipeline.custom.clear();
-        pipeline.shaderMatches.reset();
-    }
+    reload_graphics(build.rulesChanged);
     rt->reloadUI.store(true);
     rt->activity.configure(rt->scripts);
     rt->uiProbe.configure(rt->base,rt->log);

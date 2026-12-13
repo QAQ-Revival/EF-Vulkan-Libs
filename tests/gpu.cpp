@@ -7,6 +7,7 @@
 #include "efmi/rules.h"
 #include "vulkan/runtime.h"
 #include "vulkan/runtime_state.h"
+#include "vulkan/draw/variants.h"
 #include "glow_fixture.h"
 #include "custom_graphics_fixture.h"
 #include "camera_fixture.h"
@@ -540,6 +541,19 @@ ${end} = OpLabel\n
     vkCmdEndRenderPass(cmd);
     VK(vkEndCommandBuffer(cmd));
     memset(static_cast<char*>(dst)+288,0,8);
+    // Reload after recording but before queue submission. An unchanged
+    // ruleset shares the pipeline. A changed one must leave this recording
+    // valid even though the original shader handles were destroyed earlier.
+    auto &savedLayout=ef::vk::rt->pipelines.at(pipeline);
+    auto oldPipeline=savedLayout.script.get(false,false);
+    std::weak_ptr oldOwner=savedLayout.scriptOwners[0];
+    CHECK(oldPipeline && !oldOwner.expired());
+    ef::vk::reload_graphics(false);
+    CHECK(savedLayout.script.get(false,false)==oldPipeline);
+    ef::vk::reload_graphics(true);
+    CHECK(!oldOwner.expired() && !savedLayout.script.get(false,false));
+    auto rebuilt=ef::vk::effect_pipeline(savedLayout,savedLayout.script,false,false);
+    CHECK(rebuilt && rebuilt!=oldPipeline);
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VkSemaphoreCreateInfo semInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -623,6 +637,7 @@ ${end} = OpLabel\n
     CHECK(metrics.customBuilt==2 && metrics.customRejected==1 && metrics.customDraws==2);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
+    CHECK(oldOwner.expired());
     {
         // Force a small budget only in this test device. The first trim
         // must preserve a draw pin, the second can reclaim and re-upload.
