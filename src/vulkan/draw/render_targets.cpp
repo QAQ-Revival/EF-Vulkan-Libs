@@ -21,7 +21,8 @@ static void remember_pass(VkDevice device,VkRenderPass pass,const auto &info,aut
         targets.known=true;
         auto attach=[&](u32 slot,u32 index) {
             if (index>=info.attachmentCount) return;
-            targets.slots[slot]={index,ef::dxgi_format(info.pAttachments[index].format)};
+            const auto format=info.pAttachments[index].format;
+            targets.slots[slot]={index,ef::dxgi_format(format),format};
             if (slot==8) targets.depth=true;
             else targets.colors|=1u<<slot;
         };

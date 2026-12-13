@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include <sstream>
 
 namespace ef::script {
 bool graphics_state(SV key) {
@@ -7,6 +8,32 @@ bool graphics_state(SV key) {
            key=="depth_write_mask" || key=="depth_clip_enable" || key=="depth_func" || key=="front" ||
            key=="back" || key.starts_with("mask[") || key=="alpha_to_coverage" ||
            key.starts_with("blend_factor[") || key=="stencil_write_mask" || key=="depth_stencil_state_merge";
+}
+
+namespace {
+// A fixed-function override leaves the original shader pair in place.
+// Require all four explicit values and no other state or output edits.
+bool constant_blend(const GraphicsPass &pass,std::array<SV,4> &values) {
+    if (pass.unsupported || pass.redirected || !pass.vertex.empty() || !pass.pixel.empty() ||
+        pass.states.size()!=5) return false;
+    bool equation=false;
+    for (const auto &[key,value]:pass.states) {
+        if (key=="blend") {
+            std::istringstream in(value);
+            string op,src,dst,extra;
+            if (equation || !(in>>op>>src>>dst) || (in>>extra) || op!="add" ||
+                src!="blend_factor" || dst!="inv_blend_factor") return false;
+            equation=true;
+            continue;
+        }
+        if (!key.starts_with("blend_factor[") || key.size()!=15 || key[14]!=']' ||
+            key[13]<'0' || key[13]>'3' || value.empty()) return false;
+        auto &slot=values[key[13]-'0'];
+        if (!slot.empty()) return false;
+        slot=value;
+    }
+    return equation;
+}
 }
 
 void Compiler::graphics_pass(List &list,const Section &section,const fs::path &dir) {
@@ -28,6 +55,14 @@ void Compiler::graphics_pass(List &list,const Section &section,const fs::path &d
         } else if (graphics_state(key)) pass->states.emplace_back(key,value);
     }
     pass->vertex=list.vertex;pass->pixel=list.pixel;
+    std::array<SV,4> values{};
+    if (constant_blend(*pass,values)) {
+        try {
+            std::array<Id,4> ids{};
+            for (unsigned i=0;i<ids.size();++i) ids[i]=expression(values[i]);
+            pass->blendExpressions=ids;
+        } catch (const Fault &) {pass->unsupported=true;}
+    }
     if (!pass->vertex.empty() || !pass->pixel.empty() || !pass->states.empty() || pass->unsupported || pass->redirected) {
         list.graphics=std::move(pass);
         if (draws) ++program.stats.graphicsPasses;

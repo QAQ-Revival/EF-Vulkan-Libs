@@ -79,10 +79,19 @@ void Machine::capture(Packet &packet) {
         if (drawing->graphics->redirected) throw Fault{"custom render target"};
         if (drawing->graphics->unsupported) throw Fault{"unsupported graphics stage"};
         packet.graphics=drawing->graphics;
-        packet.params=std::make_shared<std::array<float,1024>>(cs.params);
-        // A vertex-only override still runs the game's fragment stage.
-        // Keep the same material inputs as the ordinary indexed draw.
-        if (!packet.graphics->vertex_only() || !native || !native->applied) return;
+        if (auto &ids=packet.graphics->blendExpressions;ids) {
+            // The VM can update a variable before the next draw in this batch.
+            auto &color=packet.blendConstants.emplace();
+            for (unsigned i=0;i<color.size();++i) {
+                color[i]=eval((*ids)[i]);
+                if (!(color[i]>=0.f && color[i]<=1.f)) throw Fault{"invalid blend factor"};
+            }
+        } else {
+            packet.params=std::make_shared<std::array<float,1024>>(cs.params);
+            if (!packet.graphics->vertex_only()) return;
+        }
+        // A state-only operation still needs the current pixel resources.
+        if (!packet.blendConstants && (!native || !native->applied)) return;
     }
     if (native && native->applied) {
         native->capture(*input,packet);

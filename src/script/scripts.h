@@ -46,6 +46,7 @@ struct GraphicsPass {
     std::filesystem::path vertex,pixel;
     std::vector<std::pair<std::string,std::string>> states;
     bool redirected{},unsupported{};
+    std::optional<std::array<u32,4>> blendExpressions;
     bool vertex_only() const {
         return !vertex.empty() && pixel.empty() && states.empty() && !redirected && !unsupported;
     }
@@ -68,6 +69,7 @@ struct Packet {
     std::shared_ptr<const Opacity> opacity;
     bool nonIndexed{};
     u32 maskRule{};
+    std::optional<std::array<float,4>> blendConstants;
 };
 struct Output {
     std::vector<Packet> draws;

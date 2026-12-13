@@ -48,7 +48,7 @@ struct UseSet {
     std::vector<u32> offsets;
 };
 struct PassTargets {
-    struct Slot { u32 attachment=VK_ATTACHMENT_UNUSED,format{}; };
+    struct Slot { u32 attachment=VK_ATTACHMENT_UNUSED,format{}; VkFormat native{}; };
     std::array<Slot,9> slots{};
     u32 colors{};
     bool depth{},known{};

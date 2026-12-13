@@ -20,6 +20,7 @@ struct BatchDraw {
     struct Set { u32 slot; VkDescriptorSet original, replacement; std::vector<u32> offsets; };
     std::vector<Set> sets;
     Bound indirect{};
+    std::optional<std::array<float,4>> blendConstants;
 };
 
 ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::string_view name);

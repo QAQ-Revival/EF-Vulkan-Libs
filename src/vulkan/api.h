@@ -20,7 +20,8 @@ namespace ef::vk {
     X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateSampler) X(DestroySampler) \
     X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) \
-    X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences)
+    X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences) \
+    X(CmdSetBlendConstants) X(GetPhysicalDeviceFormatProperties)
 struct Loader {
     PFN_vkGetInstanceProcAddr instance;
     PFN_vkGetDeviceProcAddr device;

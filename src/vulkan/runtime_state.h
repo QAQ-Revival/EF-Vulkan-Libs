@@ -29,6 +29,7 @@ namespace fs = std::filesystem;
 struct Runtime {
     std::shared_mutex guard;
     VkDevice device{};
+    VkPhysicalDevice physical{};
     VkPhysicalDeviceMemoryProperties memory{};
     MemoryBudget budget;
     ef::Scripts scripts;

@@ -70,12 +70,21 @@ void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
         state.pipeline=p;
-        if (state.raster.any()) {
+        if (state.raster.any() || state.blendConstants) {
             const auto it=rt->pipelines.find(p);
             state.raster.bind(it==rt->pipelines.end()?RasterRequirements{}:it->second.raster);
+            if (it==rt->pipelines.end() || !it->second.dynamicBlend) state.blendConstants.reset();
         }
     }
     api.CmdBindPipeline(cmd, point, p);
+}
+void VKAPI_CALL onCmdSetBlendConstants(VkCommandBuffer cmd,const float values[4]) {
+    if (track_meshes.load(std::memory_order_relaxed)) {
+        std::unique_lock lock(rt->guard);
+        auto state=rt->commands.find(cmd);
+        if (state!=rt->commands.end()) std::copy_n(values,4,state->second.blendConstants.emplace().begin());
+    }
+    api.CmdSetBlendConstants(cmd,values);
 }
 void VKAPI_CALL onCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer b, VkDeviceSize off, VkIndexType type) {
     if (active.load()) {
@@ -127,6 +136,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
         std::unique_lock lock(rt->guard);
         auto &parent=rt->commands[cmd];
         parent.raster={};
+        parent.blendConstants.reset();
         for (u32 i=0;i<count;++i) {
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;

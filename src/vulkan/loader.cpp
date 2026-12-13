@@ -121,6 +121,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(DestroyDescriptorPool)
     ENTRY(DestroyPipeline)
     ENTRY(CmdBindPipeline)
+    ENTRY(CmdSetBlendConstants)
     ENTRY(CmdBindIndexBuffer)
     ENTRY(CmdBindVertexBuffers)
     ENTRY(CmdDrawIndexed)

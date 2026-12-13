@@ -219,6 +219,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/cutout_misses.h src/vulkan/frame/cutout_misses.cpp
   src/vulkan/draw/depth_cutout.cpp src/vulkan/draw/depth_cutout.h
   src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
+  src/vulkan/draw/constant_blend.h src/vulkan/draw/constant_blend.cpp
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
   src/vulkan/frame/text_shader.h
 
@@ -271,6 +272,10 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
+add_executable(constant_graphics_tests tests/constant_graphics.cpp tests/blend_case.h)
+target_compile_definitions(constant_graphics_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(constant_graphics_tests PRIVATE efruntime user32)
+add_test(NAME constant_graphics COMMAND constant_graphics_tests)
 foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule single_shadow material_rule)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
@@ -397,7 +402,8 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
-  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h tests/mask_fixture.h)
+  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
+    tests/gpu_blend_fixture.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD

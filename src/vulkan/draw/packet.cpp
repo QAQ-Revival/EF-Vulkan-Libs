@@ -2,6 +2,7 @@
 #include "vulkan/ttl/replay.h"
 #include "packet.h"
 #include "variants.h"
+#include "constant_blend.h"
 #include <algorithm>
 #include <cstring>
 
@@ -129,7 +130,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         if (s.sized[j]) available=std::min(available,s.sizes[j]);
         if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
     }
-    if (packet.graphics) {
+    if (packet.graphics && !packet.blendConstants) {
         draw.step="custom";
         auto variant=custom_pipeline(layout,packet.graphics,draw.wide,s.raster);
         if (variant && variant->pipeline) {
@@ -146,7 +147,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         }
     }
     draw.step="effect";
-    if (!draw.pipeline && ((!packet.graphics && packet.params) || packet.glow ||
+    if (!draw.pipeline && (((!packet.graphics || packet.blendConstants) && packet.params) || packet.glow ||
                            packet.cutout.data || packet.rainSample.data))
         prepare_fx(cmd,layout,in,packet,draw);
     if (!draw.pipeline && packet.noFade) {
@@ -156,6 +157,10 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     // An effect variant already carries the right vertex format.
     draw.step="wide";
     if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;
+    if (packet.blendConstants && in.outputs) {
+        draw.step="constant-blend";
+        if (!prepare_blend(cmd,s,layout,packet,draw)) return false;
+    }
     draw.step="bindings";
     return prepare_sets(cmd,s,layout,slots,draw,poses);
 }
@@ -164,6 +169,7 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
     for (auto &set:draw.sets) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->layout,set.slot,1,&set.replacement,u32(set.offsets.size()),set.offsets.data());
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
+    if (draw.blendConstants) api.CmdSetBlendConstants(cmd,draw.blendConstants->data());
     if (draw.extra) api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
         layout.layout->extended,layout.layout->extras,1,&draw.extra,0,nullptr);
     for (u32 i=0;i<draw.vb.size();++i) if (draw.vb[i].buffer) {
@@ -185,6 +191,7 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
         else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
     }
     if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
+    if (draw.blendConstants && layout.dynamicBlend) api.CmdSetBlendConstants(cmd,s.blendConstants->data());
     for (auto &set:draw.sets) {
         auto &offsets=s.sets[set.slot].offsets;
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout.layout->layout,set.slot,

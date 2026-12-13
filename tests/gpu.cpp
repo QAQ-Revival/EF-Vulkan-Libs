@@ -16,6 +16,7 @@
 #include "inline_fixture.h"
 #include "pose_gate_fixture.h"
 #include "gpu_depth_fixture.h"
+#include "gpu_blend_fixture.h"
 #include "mask_fixture.h"
 #include "fade_fixture.h"
 
@@ -233,6 +234,7 @@ ${end} = OpLabel\n
     custom_graphics_fixture(ef::crc32c(indices+30,6));
     mask_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     fade_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
+    BlendFixture::write(ef::crc32c(indices+30,6));
     vertex_draw_fixture(ef::crc32c(vertices,sizeof(vertices)));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -677,6 +679,9 @@ ${end} = OpLabel\n
     vkCmdEndRenderPass(cmd);
     depth.record(cmd,qp,depthQuery);
     CHECK(glow.record(d,mem,cmd,targets[0]));
+    BlendFixture blendReadback;
+    BlendFixture::draw(cmd,rbi,pipeline);
+    CHECK(blendReadback.record(d,mem,cmd,targets[0]));
     VK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     submit.signalSemaphoreCount=0;
@@ -684,6 +689,7 @@ ${end} = OpLabel\n
     VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
+    CHECK(blendReadback.check(d));
     CHECK(metrics.builtVariants && !metrics.failedVariants);
     CHECK(metrics.indirectCalls==3 && metrics.indirectDraws==3 && !metrics.indirectUnresolved);
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
@@ -720,7 +726,7 @@ ${end} = OpLabel\n
     CHECK(!samples[depthQuery+2] && samples[depthQuery+3]==samples[0] && !samples[depthQuery+4]);
     CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
-    CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
+    CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);
     DestroyPipeline(d,orientation.fixed,nullptr);
     vkDestroyQueryPool(d,qp,nullptr);

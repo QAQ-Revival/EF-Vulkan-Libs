@@ -21,6 +21,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     std::unique_lock lock(rt->guard);
     if (rt->device) return result;
     rt->device = *device;
+    rt->physical=gpu;
     rt->independentBlend=info->pEnabledFeatures && info->pEnabledFeatures->independentBlend;
     for (auto p=static_cast<const VkBaseInStructure *>(info->pNext);p;p=p->pNext)
         if (p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
@@ -130,6 +131,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         if (rt->fxLayout) api.DestroyDescriptorSetLayout(d,rt->fxLayout,nullptr);
         rt->fxLayout=nullptr;
         rt->device = nullptr;
+        rt->physical=nullptr;
     }
     api.DestroyDevice(d, a);
 }

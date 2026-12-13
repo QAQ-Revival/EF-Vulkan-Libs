@@ -21,6 +21,7 @@ struct CommandState {
     uint64_t lastScript{};
     ef::SampledDepth depth;
     RecordedRaster raster;
+    std::optional<std::array<float,4>> blendConstants;
     ef::ttl::Sequence transparency;
     ef::ttl::PassScope passScope;
     PoseGates poseGates;
@@ -57,6 +58,9 @@ struct GraphicsPipeline {
     std::shared_ptr<PipelineRecipe> recipe;
     // The same dynamic pipeline may be used with either viewport sign.
     std::map<std::tuple<std::shared_ptr<const GraphicsPass>,bool,bool>,std::shared_ptr<CustomPipeline>> custom;
+    // Only material variants of this pipeline can be keys. Floating-point
+    // values are dynamic state, never part of the cache.
+    std::vector<std::pair<VkPipeline,std::shared_ptr<CustomPipeline>>> blends;
     VkPipeline wide{};
     bool wideTried{};
     u32 blendOffset=UINT32_MAX;
@@ -99,6 +103,7 @@ struct GraphicsPipeline {
     std::array<u32, 16> stride{};
     std::array<bool,16> perVertex{};
     bool dynamicStride{};
+    bool dynamicBlend{};
     bool fixed = true;
 };
 
