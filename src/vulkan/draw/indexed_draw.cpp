@@ -113,7 +113,9 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
                 const auto &v=result.draws[i].slots.vb[j];
                 msg<<" vb"<<j<<"="<<layout.stride[j]<<"/"<<(v.data?v.data->stride:0);
             }
-            msg<<" wide="<<result.draws[i].slots.wideBlend<<" variant="<<bool(layout.wide);
+            msg<<" wide="<<result.draws[i].slots.wideBlend<<" variant="<<bool(layout.wide)
+               <<" step="<<batch[i].step<<" outputs="<<in.outputs<<" custom="<<bool(result.draws[i].graphics)
+               <<" vs="<<std::hex<<layout.vs.fingerprint<<" ps="<<layout.ps.fingerprint;
             ++rt->metrics.reasons[msg.str()];
         }
         ++rt->metrics.fallback;
@@ -153,7 +155,8 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
         record_packet(cmd,s,layout,batch[i]);
         if (result.draws[i].opacity) observe_translucent(s,layout,result.draws[i],batch[i]);
         if (batch[i].noFade) ++rt->metrics.noFade;
-        if (result.draws[i].graphics) ++rt->metrics.customDraws;
+        if (batch[i].keptMesh) ++rt->metrics.customKept;
+        else if (result.draws[i].graphics) ++rt->metrics.customDraws;
     }
     ++rt->metrics.replaced;
     return result.skip;

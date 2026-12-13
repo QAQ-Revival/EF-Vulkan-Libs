@@ -41,6 +41,7 @@ x180=0.999
 draw=from_caller
 [CustomShaderScale]
 vs=scale.hlsl
+x237=0.25
 drawindexed=3,30,0
 [CustomShaderMismatch]
 ps=wrong.hlsl
@@ -59,10 +60,11 @@ Result main(float4 p:SV_Position,float2 uv:TEXCOORD0) {
 }
 )";
     std::ofstream("gpu-case/Mods/scale.hlsl")<<R"(
+Texture1D<float4> IniParams : register(t120);
 struct Output {float4 position:SV_Position;float2 uv:TEXCOORD0;};
 Output main(float2 a:POSITION0,float2 b:POSITION1) {
     Output r;
-    r.position=float4((a+b)*0.25,0,1);
+    r.position=float4((a+b)*IniParams.Load(int2(237,0)).x,0,1);
     r.uv=a*0.5+0.5;
     return r;
 }

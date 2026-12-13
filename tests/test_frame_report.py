@@ -30,6 +30,25 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_actor_deltas_and_listed_compute_times_do_not_double_count(self):
+        def scene(n):
+            return (f"native rig totals imports={n} reused={n} rejected=1\n"
+                    f"native identity totals original={n} ambiguous=0 recycled=0\n"
+                    f"native shape totals built=1 reused={n}\n"
+                    "nativeDraws=5 nativeGlow=3 unavailableGlow=1\n"
+                    "custom graphics built=2 rejected=1 recorded=3 retainedMesh=1\n")
+        raw = HEADER + window(extra=scene(4)) + window(extra=scene(10))
+        raw += "F10 reloaded 10 scripts nativeEntries=5 fallbackPacks=0\n" + window(extra=scene(20))
+        raw = raw.replace("interval calls:\n", "interval calls: Fit A.hlsl 0.4ms/5 B.hlsl 0.02ms/4\n")
+        session, = parse(raw)
+        self.assertEqual([row["bone_imports"] for row in session.windows], [4, 6, 20])
+        stats = report.summarize(session.windows)
+        self.assertEqual((stats["bone_rejected"], stats["shape_builds"], stats["native_draws"]), (2, 2, 15))
+        self.assertEqual((stats["identity_original"], stats["glow_failures"]), (30, 3))
+        self.assertEqual((stats["custom_draws"], stats["retained_mesh_draws"]), (9, 3))
+        self.assertEqual(stats["listed_shaders"][0], dict(shader="Fit A.hlsl", calls=15, cpu_ms=120, windows=3))
+        self.assertNotIn("rain_samples", stats)
+
     def test_sparse_compute_and_pass_counters_and_separate_reload_costs(self):
         extra = ("compute batches=2 deviceLocal=1 avoidedSubmissions=38\n"
                  "indirect calls=9 known=7 expandedDraws=10 unresolved=2 drawIndex=1\n"

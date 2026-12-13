@@ -78,7 +78,9 @@ void Machine::capture(Packet &packet) {
         if (drawing->graphics->unsupported) throw Fault{"unsupported graphics stage"};
         packet.graphics=drawing->graphics;
         packet.params=std::make_shared<std::array<float,1024>>(cs.params);
-        return;
+        // A vertex-only override still runs the game's fragment stage.
+        // Keep the same material inputs as the ordinary indexed draw.
+        if (!packet.graphics->vertex_only() || !native || !native->applied) return;
     }
     if (native && native->applied) {
         native->capture(*input,packet);

@@ -487,7 +487,7 @@ ${end} = OpLabel\n
     attr[0].location=7;
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    constexpr u32 queries=25,fadeQuery=queries+5,totalQueries=fadeQuery+4;
+    constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,totalQueries=meshQuery+1;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -591,6 +591,11 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,fadeQuery+i);
     }
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    // One ordinary draw and one incompatible vertex-only override. Both
+    // should keep the replacement mesh, the second with the native cutout.
+    vkCmdBeginQuery(cmd,qp,meshQuery,0);
+    CmdDrawIndexed(cmd,3,1,9,0,15);
+    vkCmdEndQuery(cmd,qp,meshQuery);
     // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
@@ -633,8 +638,9 @@ ${end} = OpLabel\n
     CHECK(!samples[fadeQuery] && samples[fadeQuery+1]==samples[0]);
     CHECK(samples[fadeQuery+2]*2==samples[0] && !samples[fadeQuery+3]);
     CHECK(metrics.noFade==2 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
-    CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==3);
-    CHECK(metrics.customBuilt==2 && metrics.customRejected==1 && metrics.customDraws==2);
+    CHECK(samples[meshQuery]==samples[0]+samples[0]/2);
+    CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
+    CHECK(metrics.customBuilt==2 && metrics.customRejected==2 && metrics.customDraws==2 && metrics.customKept==1);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     CHECK(oldOwner.expired());

@@ -87,10 +87,11 @@ void log_frame() {
                <<" reloadHits="<<compute.reloadHits<<std::endl;
     }
     auto &m=rt->metrics;
-    if (m.customBuilt || m.customRejected || m.customDraws)
+    if (m.customBuilt || m.customRejected || m.customDraws || m.customKept)
         rt->log<<"custom graphics built="<<std::exchange(m.customBuilt,0ull)
                <<" rejected="<<std::exchange(m.customRejected,0ull)
-               <<" recorded="<<std::exchange(m.customDraws,0ull)<<'\n';
+               <<" recorded="<<std::exchange(m.customDraws,0ull)
+               <<" retainedMesh="<<std::exchange(m.customKept,0ull)<<'\n';
     if (m.indirectCalls)
         rt->log<<"indirect calls="<<std::exchange(m.indirectCalls,0ull)<<" known="<<std::exchange(m.indirectKnown,0ull)
                <<" expandedDraws="<<std::exchange(m.indirectDraws,0ull)<<" unresolved="<<std::exchange(m.indirectUnresolved,0ull)

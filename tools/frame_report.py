@@ -15,13 +15,19 @@ from pathlib import Path
 import re
 import sys
 
+if __package__:
+    from .frame_events import MATERIAL_COUNTS, VM_FIELDS, VM_TOTALS, summarize_events, timings
+else:
+    from frame_events import MATERIAL_COUNTS, VM_FIELDS, VM_TOTALS, summarize_events, timings
+
 
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?"
 PAIR = re.compile(rf"(?:^|\s)([\w./()-]+)=({NUMBER})(?=\s|;|$)")
 READY = "EF-Vulkan-Libs ready "
-SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures")
+SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures", *VM_FIELDS)
 PATCH_COUNTERS = ("patched", "patchFailures")
 OPTIONAL_COUNTS = {
+    **MATERIAL_COUNTS,
     "compute batches=": {"batches": "compute_batches", "deviceLocal": "device_batches",
                          "avoidedSubmissions": "avoided_submissions"},
     "indirect calls=": {"calls": "indirect_calls", "known": "indirect_known",
@@ -45,6 +51,11 @@ def copy_values(row, values, fields):
 
 
 def add_line(row, line):
+    if line.startswith("native "):
+        for prefix, columns in VM_TOTALS.items():
+            if line.startswith(prefix):
+                copy_values(row, numbers(line), {k: v + "_total" for k, v in columns.items()})
+                return
     for prefix, columns in OPTIONAL_COUNTS.items():
         if line.startswith(prefix):
             copy_values(row, numbers(line), columns)
@@ -60,6 +71,7 @@ def add_line(row, line):
             "binding": "binding_ms_f", "shader(included)": "shader_included_ms_f", "UI": "ui_ms_f",
             "uploadKB": "upload_kb_f", "constantKB": "constant_kb_f", "storageKB": "storage_kb_f",
             "reusedBlockKB": "reused_block_kb_f", "mirrorKB": "mirror_kb",
+            "menus": "menus", "recorded": "menu_recorded", "replayed": "menu_replayed", "menuCPU": "menu_ms_f",
         })
     elif line.startswith("scripts=") and "fallback=" in line:
         values = numbers(line)
@@ -107,6 +119,8 @@ def add_line(row, line):
     elif line.startswith("snapshot hits="):
         values = numbers(line.partition(";")[0].replace("patch failures=", "patchFailures="))
         copy_values(row, values, {k: k + "_total" for k in PATCH_COUNTERS})
+        if listed := timings(line):
+            row["shader_times"] = listed
     elif line.startswith("fallback "):
         if reason := re.fullmatch(r"fallback (\d+) x (.+)", line):
             row.setdefault("fallback_reasons", {})[reason[2]] = int(reason[1])
@@ -235,6 +249,7 @@ def summarize(rows):
                worst_window=worst["window"], worst_p99_ms=worst["p99_ms"],
                counter_resets=sum(bool(r["reset"]) for r in rows))
     common = set(rows[0]).intersection(*rows[1:])
+    summarize_events(out, rows)
     totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
               "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb",
@@ -319,7 +334,9 @@ def table(report, summary_only):
             columns += ("slowest_intervalMs", "slowest_gamePipelineMs", "slowest_setupMs", "slowest_firstDrawMs")
         if "max_files_mib" in s:
             columns += ("usage_mib", "budget_mib", "files_mib", "evicted", "released_mib")
-        for group in OPTIONAL_COUNTS.values():
+        for prefix, group in OPTIONAL_COUNTS.items():
+            if prefix in MATERIAL_COUNTS:
+                continue
             columns += tuple(key for key in group.values() if key in s)
         columns += tuple(k for k in ("reload_switch_ms", "reload_background_ms", "reload_hits",
                                      "reload_failures") if k in s)
@@ -348,9 +365,14 @@ def table(report, summary_only):
             continue
         print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
     events = ("reload_switch_ms", "reload_longest_ms", "reload_background_ms", "reload_hits", "reload_failures")
-    for label, keys in [("F10", events)] + [(name.split()[0], group.values()) for name, group in OPTIONAL_COUNTS.items()]:
+    additional = [("F10", events), ("Character", VM_FIELDS), ("Menu", ("menus", "menu_recorded", "menu_replayed", "menu_ms_f"))]
+    for prefix, group in OPTIONAL_COUNTS.items():
+        additional.append((prefix.split()[0].rstrip("="), group.values()))
+    for label, keys in additional:
         if any(k in s for k in keys):
             print("  " + label, " ".join(f"{k}={fmt(s[k])}" for k in keys if k in s))
+    for stat in s.get("listed_shaders", ()):
+        print(f'  Listed shader {stat["shader"]} cpu_ms={fmt(stat["cpu_ms"])} calls={stat["calls"]} windows={stat["windows"]}')
 
 
 def main(argv=None):

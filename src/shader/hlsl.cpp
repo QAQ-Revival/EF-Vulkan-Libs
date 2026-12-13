@@ -19,6 +19,12 @@ std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits sta
     static const std::regex params(R"(Texture1D\s*<\s*float4\s*>\s*IniParams\s*:\s*register\s*\(\s*t120\s*\)\s*;)",std::regex::icase);
     std::string src=std::regex_replace(std::string(source),params,
         "cbuffer EFParameters : register(b15) { float4 IniParams[256]; };");
+    // Texture1D.Load takes a (row, mip) pair. The parameter table has only
+    // mip zero. Keep unsupported operands invalid rather than dropping a mip.
+    if (src.find("cbuffer EFParameters : register(b15)")!=src.npos && src.find("Load")!=src.npos) {
+        static const std::regex load(R"(\bIniParams\s*\.\s*Load\s*\(\s*u?int2\s*\(\s*(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[uU]?\s*,\s*0[uU]?\s*\)\s*\))");
+        src=std::regex_replace(src,load,"IniParams[$1]");
+    }
     // D3D accepts an explicit zero semantic index for position. glslang
     // otherwise assigns it an ordinary varying location, leaving the
     // vertex stage without a Position output. Match both sides of the link.

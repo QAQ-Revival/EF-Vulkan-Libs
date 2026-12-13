@@ -73,6 +73,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         draw.maxVertex=int64_t(largest)+draw.draw.base;
     } else if (draw.draw.first<in.first || uint64_t(draw.draw.first)+draw.draw.count>uint64_t(in.first)+in.count ||
                draw.draw.base!=in.base) return false;
+    draw.step="vertex";
     const auto strideAt=[&](size_t j){return layout.dynamicStride?u32(s.strides[j]):layout.stride[j];};
     for (size_t j=0;j<16;++j) {
         if (!layout.perVertex[j]) continue;
@@ -124,19 +125,33 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
         if (uint64_t(draw.maxVertex)>=available/strideAt(j)) return false;
     }
     if (packet.graphics) {
+        draw.step="custom";
         auto variant=custom_pipeline(layout,packet.graphics,draw.wide);
-        if (!variant || !variant->pipeline) return false;
-        draw.pipeline=variant->pipeline;
-        if (variant->extra && !bind_custom_parameters(cmd,layout,packet,draw,variant->extra)) return false;
-        rt->recordings[cmd].pins.push_back(std::move(variant));
-    } else if (packet.params || packet.glow || packet.cutout.data || packet.rainSample.data)
+        if (variant && variant->pipeline) {
+            draw.pipeline=variant->pipeline;
+            if (variant->extra && !bind_custom_parameters(cmd,layout,packet,draw,variant->extra)) return false;
+            rt->recordings[cmd].pins.push_back(std::move(variant));
+        } else {
+            // A failed vertex replacement must not reintroduce the original
+            // body into just one pass. Only retain a fully bounded Mod mesh
+            // with its own positions and indices and no custom render state.
+            if (!packet.graphics->vertex_only() || !draw.ib.buffer || !draw.vb[0].buffer ||
+                draw.maxVertex<0 || !packet.namedMaterial) return false;
+            draw.keptMesh=true;
+        }
+    }
+    draw.step="effect";
+    if (!draw.pipeline && ((!packet.graphics && packet.params) || packet.glow ||
+                           packet.cutout.data || packet.rainSample.data))
         prepare_fx(cmd,layout,packet,draw);
     if (!draw.pipeline && packet.noFade) {
         draw.pipeline=no_fade_pipeline(layout,nullptr,draw.wide,false);
         draw.noFade=draw.pipeline!=nullptr;
     }
     // An effect variant already carries the right vertex format.
+    draw.step="wide";
     if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;
+    draw.step="bindings";
     return prepare_sets(cmd,s,layout,slots,draw);
 }
 

@@ -25,6 +25,15 @@ struct GlowFixture {
             <<std::hex<<std::setfill('0')<<std::setw(8)<<hash<<R"(
 match_first_index=9
 match_index_count=3
+if first_instance == 15
+handling=skip
+ib=ResourceTriangle
+vb0=ResourcePosition
+drawindexed=3,0,0
+material.cutout=ResourceCoverage
+material=effects
+run=CustomShaderUnsupportedVS
+endif
 if first_instance >= 20
 handling=skip
 ib=ResourceTriangle
@@ -55,11 +64,20 @@ drawindexed=3,0,0
 endif
 [ResourceCoverage]
 filename=coverage.dds
+[ResourcePosition]
+filename=m.vb
+stride=8
+[CustomShaderUnsupportedVS]
+vs=unsupported-vertex.hlsl
+drawindexed=3,0,0
 [ResourceTriangle]
 filename=m.ib
 format=R16_UINT
 [ResourceRed]
 filename=glow.dds
+)";
+        std::ofstream("gpu-case/Mods/unsupported-vertex.hlsl")<<R"(
+float4 main(float4 incompatible : POSITION) : SV_Position {return incompatible;}
 )";
     }
 

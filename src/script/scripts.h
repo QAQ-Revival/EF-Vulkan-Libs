@@ -35,6 +35,9 @@ struct GraphicsPass {
     std::filesystem::path vertex,pixel;
     std::vector<std::pair<std::string,std::string>> states;
     bool redirected{},unsupported{};
+    bool vertex_only() const {
+        return !vertex.empty() && pixel.empty() && states.empty() && !redirected && !unsupported;
+    }
 };
 struct Opacity {
     View mask;

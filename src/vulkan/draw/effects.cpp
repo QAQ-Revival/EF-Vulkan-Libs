@@ -9,7 +9,7 @@ namespace ef::vk {
 namespace {
 bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
                  BatchDraw &draw,bool rain,u32 customMask=0) {
-    const bool custom=bool(packet.graphics);
+    const bool custom=customMask!=0;
     auto visible=packet.noFade && !custom?no_fade_pipeline(layout,&effect,draw.wide,rain):nullptr;
     const auto pipeline=custom?draw.pipeline:visible?visible:effect_pipeline(layout,effect,draw.wide,rain);
     if (!pipeline) return false;
@@ -86,7 +86,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         recording.replay->rememberEffect(set,layout.layout->extended,layout.layout->extras,{writes,count},bank.pool);
     draw.extra=set;
     draw.pipeline=pipeline;
-    last={packet.params,shift,views,set,customMask};
+    last={legacy?packet.params:nullptr,shift,views,set,customMask};
     ++rt->metrics.effectsBuilt;
     return true;
 }

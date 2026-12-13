@@ -25,7 +25,7 @@ bool graphics_varyings(const Interface &vs,const Interface &ps) {
 
 namespace {
 // HLSL shifts match compile_hlsl(). Keep the game's stage-specific slot
-// ordering. Only the extra fragment bindings have a private descriptor set.
+// ordering. Both stages can read the private parameter table.
 const Register *match(const Register &r,const Interface &base) {
     if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.binding<base.cb.size()) return &base.cb[r.binding];
     if (r.type==VK_DESCRIPTOR_TYPE_SAMPLER && r.binding>=224) {
@@ -49,10 +49,10 @@ bool link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraS
     std::map<u32,Destination> slots;
     for (auto &r:iface.bindings) {
         if (r.set || r.descriptors!=1) return false;
+        if (extraSet && r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.binding==15 && r.size==4096) {
+            slots[r.id]={extraSet,0};usesExtra|=1;continue;
+        }
         if (iface.stage==VK_SHADER_STAGE_FRAGMENT_BIT && extraSet) {
-            if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.binding==15 && r.size==4096) {
-                slots[r.id]={extraSet,0};usesExtra|=1;continue;
-            }
             if (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.sampled2D && !r.uintImage &&
                 r.binding>=132 && r.binding<=134) {
                 slots[r.id]={extraSet,r.binding-131};usesExtra|=1u<<(r.binding-131);continue;
