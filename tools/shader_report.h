@@ -39,6 +39,9 @@ inline std::vector<u32> bridge_sample(const std::filesystem::path &file) {
 inline int shader_report(const std::filesystem::path &mods) {
     Scripts vm;
     vm.load(mods);
+    for (const auto &issue:vm.shader_issues())
+        std::cout<<"Unsupported "<<issue.name<<" ("<<issue.reason<<")\n";
+    std::cout<<"Converted DXBC masks="<<vm.stats().maskRules<<"\n";
     const auto dir=mods.parent_path()/"ShaderCache";
     if (!std::filesystem::is_directory(dir)) {std::cerr<<"Missing ShaderCache\n";return 2;}
     size_t modules=0,vertices=0,skipped=0,matched=0,unknown=0,copies=0;

@@ -142,7 +142,8 @@ void enable_effects(const VkGraphicsPipelineCreateInfo &info,GraphicsPipeline &l
         const auto &features=rt->scripts.stats().features;
         const bool rain=ps.singleRainSample && shader->rain.has_value();
         const bool emission=features.glow && ps.uv0 && ps.outputs==3 && ps.color0;
-        layout.script.enabled[0]=(ps.outputs==3 || ps.outputs==31) && !rt->scripts.shader_rules().empty();
+        layout.script.enabled[0]=((ps.outputs==3 || ps.outputs==31) && !rt->scripts.shader_rules().empty()) ||
+            rt->scripts.stats().maskRules;
         layout.rain.enabled[1]=rain;
         layout.glow.enabled[0]=emission;
         layout.glow.enabled[1]=emission && rain;

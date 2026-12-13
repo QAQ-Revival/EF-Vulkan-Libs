@@ -90,7 +90,15 @@ void Machine::capture(Packet &packet) {
         return;
     }
     if (out->nativeOnly) return;
-    if (!program.patches.empty() && (slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
+    if (program.stats.maskRules) for (size_t i=0;i<program.patches.size();++i) {
+        auto &mask=program.patches[i].mask;
+        if (!mask || cs.params[mask->parameter*4+mask->lane]!=mask->value) continue;
+        auto &image=slots.ps[mask->slot];
+        if (!image.data || image.original>=0 || !image.data->image) continue;
+        packet.maskRule=u32(i+1);
+        break;
+    }
+    if (!program.patches.empty() && (packet.maskRule || slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
         packet.params=std::make_shared<std::array<float,1024>>(cs.params);
     if (!material || !cs.params[material->when]) return;
     for (size_t i=0;i<input->materials.size();++i) {

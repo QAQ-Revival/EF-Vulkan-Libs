@@ -41,7 +41,8 @@ void reload_graphics(bool rulesChanged) {
         if (p.pixelSource) clear_script_modules(*p.pixelSource);
         p.clear_script(rt->device);
         p.script.enabled[0]=enabled && p.recipe && p.layout && p.layout->extended &&
-            p.pixelSource && p.perVertex[0] && p.perVertex[2] && (p.ps.outputs==3 || p.ps.outputs==31);
+            p.pixelSource && p.perVertex[0] && p.perVertex[2] &&
+            (p.ps.outputs==3 || p.ps.outputs==31 || rt->scripts.stats().maskRules);
     }
 }
 }

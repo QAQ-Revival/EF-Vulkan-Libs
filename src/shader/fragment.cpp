@@ -116,25 +116,28 @@ Patched validate_fragment(Words words,Patched result,string &error) {
     }
     return result;
 }
-Patched rewrite_fragment(Words words,u32 set,const std::function<Patched(string &)> &rewrite,string &error) {
+Patched rewrite_fragment(Words words,u32 set,const std::function<Patched(string &)> &rewrite,string &error,bool maskBinding) {
     if (!fragment_header(words)) return {};
     FragmentSource module(words,error);
     auto &text=module.text;
     if (text.empty()) return {};
     auto declarations=fragment_types(module.types)+
-        "%ef_len = OpConstant %zz_uint 256\n"
+        "%ef_len = OpConstant %zz_uint "+(maskBinding?"257\n":"256\n")+
         "%ef_array = OpTypeArray %zz_v4float %ef_len\n"
         "%ef_struct = OpTypeStruct %ef_array\n"
         "%ef_ptr = OpTypePointer Uniform %ef_struct\n"
         "%IniParams = OpVariable %ef_ptr Uniform\n"
         "%t60 = OpVariable %zz_ptr_UniformConstant_image2d_float UniformConstant\n"
         "%t61 = OpVariable %zz_ptr_UniformConstant_image2d_float UniformConstant\n";
+    if (maskBinding)
+        declarations+="%ef_mask = OpVariable %zz_ptr_UniformConstant_image2d_float UniformConstant\n";
     string decorations="OpDecorate %ef_array ArrayStride 16\nOpDecorate %ef_struct Block\nOpMemberDecorate %ef_struct 0 Offset 0\n";
     u32 index=0;
     for(auto name:{"%IniParams","%t60","%t61"}) {
         decorations+="OpDecorate "+string(name)+" DescriptorSet "+std::to_string(set)+"\n";
         decorations+="OpDecorate "+string(name)+" Binding "+std::to_string(index++)+"\n";
     }
+    if (maskBinding) decorations+="OpDecorate %ef_mask DescriptorSet "+std::to_string(set)+"\nOpDecorate %ef_mask Binding 3\n";
     auto globals=text.find(" = OpFunction ");
     if (globals==text.npos) return {};
     text.insert(text.rfind('\n',globals)+1,declarations+"@zz_globals\n");
@@ -150,7 +153,7 @@ Patched rewrite_fragment(Words words,u32 set,const std::function<Patched(string 
     if (words[1]>=0x10400) {
         auto entry=text.find("OpEntryPoint Fragment ");
         if(entry==text.npos) return {};
-        text.insert(text.find('\n',entry)," %IniParams %t60 %t61");
+        text.insert(text.find('\n',entry),maskBinding?" %IniParams %t60 %t61 %ef_mask":" %IniParams %t60 %t61");
     }
     auto result=rewrite(text);
     if (!result.matched) return {};

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <sstream>
 #include "regex.h"
+#include "mask_patch.h"
 
 namespace ef {
 namespace {
@@ -50,6 +51,13 @@ static Patched apply_rules(string &text,const std::vector<ShaderRule> &rules,con
     for (auto index:candidates) {
         const auto &rule=rules[index];
         const auto group=index+1;
+        if (rule.mask) {
+            if (insert_mask(text,*rule.mask,group)) {
+                ++result.matched;
+                result.mask=true;
+            }
+            continue;
+        }
         string work;
         bool match=true,changed=false;
         for (auto &step:rule.steps) {
@@ -77,14 +85,20 @@ static Patched apply_rules(string &text,const std::vector<ShaderRule> &rules,con
 
 Patched patch_fragment(std::span<const u32> words,const Interface &interface,u32 set,
                        const std::vector<ShaderRule> &rules,string &error) {
-    if (rules.empty() || words.size()<6 || !interface.outputs) return {};
+    if (rules.empty() || words.size()<6) return {};
     auto desc=declarations(interface);
     std::vector<size_t> candidates;
-    for (size_t i=0;i<rules.size();++i)
-        if (apply_pattern(desc,rules[i].pattern,"")) candidates.push_back(i);
+    bool masks=false;
+    for (size_t i=0;i<rules.size();++i) {
+        if (rules[i].mask) {
+            if (!mask_matches(words,interface,rules[i])) continue;
+            masks=true;
+        } else if (!interface.outputs || !apply_pattern(desc,rules[i].pattern,"")) continue;
+        candidates.push_back(i);
+    }
     if (candidates.empty()) return {};
     return rewrite_fragment(words,set,[&](string &text) {
         return apply_rules(text,rules,candidates);
-    },error);
+    },error,masks);
 }
 }

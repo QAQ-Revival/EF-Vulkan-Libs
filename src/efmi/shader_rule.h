@@ -5,6 +5,11 @@
 #include <cstdint>
 
 namespace ef {
+struct MaskRule {
+    std::uint32_t parameter{},lane{},slot{},location{},channel{};
+    float value{},threshold{};
+    bool operator==(const MaskRule &) const=default;
+};
 struct ShaderRule {
     struct Step {
         std::string search,replace;
@@ -12,10 +17,14 @@ struct ShaderRule {
     };
     std::string name,pattern,temporaries,declarations;
     std::vector<Step> steps;
+    std::optional<MaskRule> mask;
     bool operator==(const ShaderRule &) const=default;
 };
 struct ShaderCommands {
     std::uint32_t before{},after{};
+};
+struct ShaderIssue {
+    std::string name,reason;
 };
 struct SampleCondition {
     unsigned firstMin{},firstMax{},channelsMin{},channelsMax{};

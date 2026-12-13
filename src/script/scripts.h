@@ -65,6 +65,7 @@ struct Packet {
     bool namedMaterial{},noFade{};
     std::shared_ptr<const Opacity> opacity;
     bool nonIndexed{};
+    u32 maskRule{};
 };
 struct Output {
     std::vector<Packet> draws;
@@ -84,6 +85,7 @@ struct Statistics {
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
+    size_t maskRules{};
     bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
@@ -123,6 +125,7 @@ public:
     void present(const Frame &frame = {});
     const std::vector<OverlayItem> &overlay() const;
     const std::vector<ShaderRule> &shader_rules() const;
+    const std::vector<ShaderIssue> &shader_issues() const;
     const std::vector<ShaderPredicate> &shader_predicates() const;
     bool persist(const std::filesystem::path &path);
     bool interested(u32 hash,const DrawArgs &draw) const;

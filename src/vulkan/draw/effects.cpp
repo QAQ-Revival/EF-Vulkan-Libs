@@ -4,6 +4,7 @@
 #include "packet.h"
 #include "depth_cutout.h"
 #include "variants.h"
+#include <algorithm>
 #include <cstring>
 
 namespace ef::vk {
@@ -21,16 +22,22 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     std::array<std::shared_ptr<ef::Texture>,3> textures;
     std::array<VkImageView,3> views{};
     const bool legacy=effect.mode==FragmentMode::Script;
+    const bool translated=legacy && !custom && rt->scripts.stats().maskRules;
+    const auto activeMask=translated?packet.maskRule:0;
+    if (activeMask && (activeMask>rt->scripts.shader_rules().size() ||
+        !rt->scripts.shader_rules()[activeMask-1].mask)) return fail(CutoutError::Texture);
     if (legacy && !custom) pin_script(cmd,layout,draw.wide);
     // A cutout-only shader uses binding 2 directly. Avoid allocating a
     // parameter buffer or a dummy emission texture for depth passes.
     const bool uniform=legacy || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;
     const bool mask=legacy || effect.mode==FragmentMode::Cutout || effect.mode==FragmentMode::MaskedGlow;
-    bool used[]={uniform,uniform,mask,rain};
+    bool used[]={uniform,uniform,mask,rain || translated};
     if (custom) for (u32 i=0;i<4;++i) used[i]=(customMask&(1u<<i))!=0;
     for (u32 i=0;i<views.size();++i) {
         if (!used[i+1]) continue;
-        const auto &view=legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
+        const auto &view=i==2 && translated?(activeMask?packet.slots.get(ef::DrawSlots::PixelViews,
+            rt->scripts.shader_rules()[activeMask-1].mask->slot):rt->opaque):
+            legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
             i==2?packet.rainSample:i==1?packet.cutout:packet.glow?packet.glow->texture:rt->transparent;
         textures[i]=rt->kernels.image(view.data?view:((i && !custom)?rt->opaque:rt->transparent));
         if (!textures[i]) return fail(CutoutError::Texture);
@@ -38,7 +45,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     }
     const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
     auto &last=recording.effects;
-    if (last.set && last.customMask==customMask && last.views==views && (legacy?
+    if (last.set && last.customMask==customMask && last.maskRule==activeMask && last.views==views && (legacy?
         last.params && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params)):
         !last.params && last.shift==shift)) {
         draw.extra=last.set;
@@ -57,7 +64,14 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     }
     VkDescriptorBufferInfo buffer{};
     if (used[0]) {
-        const auto params=legacy?std::span<const float>(*packet.params):std::span<const float>(shift);
+        auto params=legacy?std::span<const float>(*packet.params):std::span<const float>(shift);
+        std::array<float,1028> extended;
+        if (translated) {
+            std::copy(params.begin(),params.end(),extended.begin());
+            extended[1024]=float(activeMask);
+            extended[1025]=extended[1026]=extended[1027]=0;
+            params=extended;
+        }
         auto data=stream(cmd,{reinterpret_cast<const unsigned char *>(params.data()),params.size_bytes()});
         if (!data.buffer) return fail(CutoutError::Upload);
         buffer={data.buffer,data.offset,params.size_bytes()};
@@ -89,7 +103,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         recording.replay->rememberEffect(set,layout.layout->extended,layout.layout->extras,{writes,count},bank.pool);
     draw.extra=set;
     draw.pipeline=pipeline;
-    last={legacy?packet.params:nullptr,shift,views,set,customMask};
+    last={legacy?packet.params:nullptr,shift,views,set,customMask,activeMask};
     ++rt->metrics.effectsBuilt;
     return true;
 }

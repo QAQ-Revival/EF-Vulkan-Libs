@@ -186,7 +186,7 @@ int wmain(int argc, wchar_t **argv) {
                  <<" ms image fence, "<<t.readbackNs/1e6<<" ms readback ("<<t.readbackBytes<<" bytes)\n";
     }
 #endif
-    std::cout << "Shader predicates="<<s.shaderPredicates<<" unsupported groups="<<s.unsupportedRegex
+    std::cout << "Shader predicates="<<s.shaderPredicates<<" translated masks="<<s.maskRules<<" unsupported groups="<<s.unsupportedRegex
               <<" custom graphics passes="<<s.graphicsPasses<<" vertex selectors="<<s.vertexSelectors<<'\n';
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "

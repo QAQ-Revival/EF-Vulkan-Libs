@@ -36,9 +36,11 @@ bool matches(const Interface &s,const VertexSignature &pattern) {
     return true;
 }
 
+}
+
 // Expose only the declaration evidence available from reflection. A
 // missing declaration must never be inferred from a neighbouring slot.
-std::string declarations(const Interface &s) {
+std::string shader_declarations(const Interface &s,bool pixelInputs) {
     std::string text=s.stage==VK_SHADER_STAGE_VERTEX_BIT?"vs_5_0\n":"ps_5_0\n";
     for (u32 i=0;i<s.cb.size();++i) {
         auto &r=s.cb[i];
@@ -57,13 +59,19 @@ std::string declarations(const Interface &s) {
             text+="dcl_resource_structured t"+std::to_string(i)+", "+std::to_string(r.stride)+"\n";
         }
     }
+    if (pixelInputs && s.stage==VK_SHADER_STAGE_FRAGMENT_BIT && !s.complexIO) {
+        for (u32 i=0;i<s.inputFormat.size();++i) {
+            auto f=s.inputFormat[i];
+            if (f!=VK_FORMAT_R32G32_SFLOAT && f!=VK_FORMAT_R32G32B32A32_SFLOAT) continue;
+            text+="dcl_input_ps linear v"+std::to_string(i+1)+"."+std::string(components(f))+"\n";
+        }
+    }
     if (s.stage==VK_SHADER_STAGE_FRAGMENT_BIT && !s.complexIO)
         for (u32 i=0;i<s.outputFormat.size();++i) {
             const auto mask=components(s.outputFormat[i]);
             if (!mask.empty()) text+="dcl_output o"+std::to_string(i)+"."+std::string(mask)+"\n";
         }
     return text;
-}
 }
 
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
@@ -90,7 +98,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
                 }
                 return false;
             })) continue;
-            if (!rule.patterns.empty() && evidence.empty()) evidence=declarations(shader);
+            if (!rule.patterns.empty() && evidence.empty()) evidence=shader_declarations(shader);
             if (!std::all_of(rule.patterns.begin(),rule.patterns.end(),[&](const auto &pattern) {
                 return apply_pattern(evidence,pattern,{});
             })) continue;

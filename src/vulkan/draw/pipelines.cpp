@@ -13,7 +13,9 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
             std::unique_lock lock(rt->guard);
-            const bool legacy=(reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty();
+            const bool legacy=reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT &&
+                (((reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty()) ||
+                 rt->scripts.stats().maskRules);
             const auto &features=rt->scripts.stats().features;
             if (features.discard && reflected.outputs==31)
                 reflected.discardSlot=discard_texture({ci->pCode,ci->codeSize/4},reflected);

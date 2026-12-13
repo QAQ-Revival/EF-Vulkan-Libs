@@ -196,6 +196,7 @@ struct Program {
     std::map<Id,Preset> presets;
     std::map<string,size_t> failures;
     std::vector<ShaderRule> patches;
+    std::vector<ShaderIssue> shaderIssues;
     std::vector<ShaderPredicate> predicates;
     std::vector<NativeMenu> menus;
     std::vector<Id> menuCommands;

@@ -16,6 +16,7 @@
 #include "inline_fixture.h"
 #include "pose_gate_fixture.h"
 #include "gpu_depth_fixture.h"
+#include "mask_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -229,6 +230,7 @@ ${end} = OpLabel\n
     GlowFixture glow;
     glow.write(ef::crc32c(indices+9,6),retain);
     custom_graphics_fixture(ef::crc32c(indices+30,6));
+    mask_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     vertex_draw_fixture(ef::crc32c(vertices,sizeof(vertices)));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -516,7 +518,7 @@ ${end} = OpLabel\n
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
-    constexpr u32 depthQuery=poseQuery+4,totalQueries=depthQuery+2;
+    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+2,totalQueries=maskQuery+3;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -653,6 +655,11 @@ ${end} = OpLabel\n
     CmdDrawIndirect(cmd,deviceIB,128,1,sizeof(viaBuffer));
     vkCmdEndQuery(cmd,qp,vertexQuery+5);
     CHECK(pose_fixture::record(cmd,qp,poseQuery));
+    for (u32 i=0;i<3;++i) {
+        vkCmdBeginQuery(cmd,qp,maskQuery+i,0);
+        CmdDrawIndexed(cmd,3,1,30,0,41+i);
+        vkCmdEndQuery(cmd,qp,maskQuery+i);
+    }
     // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
@@ -706,6 +713,7 @@ ${end} = OpLabel\n
     CHECK(samples[poseQuery]==samples[0] && samples[poseQuery+1]==samples[0]);
     CHECK(samples[poseQuery+2]*4==samples[0] && samples[poseQuery+3]*2==samples[0]);
     CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);
+    CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);

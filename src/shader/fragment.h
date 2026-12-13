@@ -18,7 +18,7 @@ bool fragment_header(std::span<const u32> words);
 std::string fragment_types(const std::set<std::string> &defined={});
 Patched validate_fragment(std::span<const u32> words,Patched result,std::string &error);
 Patched rewrite_fragment(std::span<const u32> words,u32 set,
-    const std::function<Patched(std::string &)> &rewrite,std::string &error);
+    const std::function<Patched(std::string &)> &rewrite,std::string &error,bool maskBinding=false);
 
 struct MaterialCode {
     std::string globals,functions;

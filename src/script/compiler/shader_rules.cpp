@@ -87,6 +87,10 @@ void Compiler::load_shader_rules(const File &f) {
             else actions.lines.push_back(line);
         }
         if (!vertex && !fragment) continue;
+        auto unsupported=[&](const char *reason) {
+            ++program.stats.unsupportedRegex;
+            program.shaderIssues.push_back({group.name,reason});
+        };
         if (fragment && !routing.empty() && filter && hasFilter) {
             std::istringstream tokens(routing);
             string kind;
@@ -123,6 +127,8 @@ void Compiler::load_shader_rules(const File &f) {
         }
         std::map<string,ShaderRule::Step> sections;
         std::map<string,string> patterns;
+        string replacement;
+        unsigned replacements=0;
         bool rewrite=false;
         for(const auto &sub:f.sections) {
             if (!sub.name.starts_with(group.name+".")) continue;
@@ -130,7 +136,11 @@ void Compiler::load_shader_rules(const File &f) {
             for(auto &line:sub.lines) content+=line;
             auto key=sub.name.substr(group.name.size()+1);
             if (key.starts_with("pattern")) {
-                if (key.ends_with(".replace")) rewrite=true;
+                if (key.ends_with(".replace")) {
+                    ++replacements;
+                    rewrite=true;
+                    if (key=="pattern.replace") replacement=std::move(content);
+                }
                 else {
                     if (key=="pattern") rule.pattern=content;
                     patterns[key]=std::move(content);
@@ -148,10 +158,19 @@ void Compiler::load_shader_rules(const File &f) {
             continue;
         }
         if (!routing.empty()) continue;
+        if (fragment && !vertex && !hasFilter && actions.lines.empty() && sections.empty() &&
+            patterns.size()==1 && replacements==1 && !replacement.empty()) {
+            rule.mask=mask_rule(rule,replacement);
+            if (rule.mask) {
+                ++program.stats.maskRules;
+                program.patches.emplace_back(std::move(rule));
+                continue;
+            }
+        }
         // A DXBC replacement cannot be applied as a command-only filter.
         // Restrict the declaration matcher to information we can reflect.
         if (rewrite || !rule.declarations.empty() || !sections.empty()) {
-            ++program.stats.unsupportedRegex;
+            unsupported(!sections.empty()?"SPIR-V stage or pattern":rewrite?"DXBC replacement":"DXBC declarations");
             continue;
         }
         ShaderPredicate predicate;
@@ -183,7 +202,7 @@ void Compiler::load_shader_rules(const File &f) {
                 pattern.find("dcl_temps")!=string::npos) {rewrite=true;break;}
             predicate.patterns.emplace_back(std::move(pattern));
         }
-        if (rewrite) {++program.stats.unsupportedRegex;continue;}
+        if (rewrite) {unsupported("DXBC predicate");continue;}
         if (actions.lines.empty() && !hasFilter) continue;
         // The indexed entry point already performs the global IB check.
         if (!hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {

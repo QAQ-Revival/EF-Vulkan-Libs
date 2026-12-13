@@ -45,7 +45,7 @@ struct Recording {
         std::array<float,4> shift{};
         std::array<VkImageView,3> views{};
         VkDescriptorSet set{};
-        u32 customMask{};
+        u32 customMask{},maskRule{};
     } effects;
     std::vector<Replacement> scratch;
     std::unordered_map<VkDescriptorSetLayout,Bank> setPools;

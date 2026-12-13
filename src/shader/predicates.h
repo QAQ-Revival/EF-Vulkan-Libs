@@ -3,6 +3,7 @@
 #include "shader.h"
 
 namespace ef {
+std::string shader_declarations(const Interface &stage,bool pixelInputs=false);
 struct TextureSample {
     u32 slot{},channels{};
 };
