@@ -39,6 +39,11 @@ struct Selection {
     // Static rolling offsets and duplicate constant history stay untouched.
     u32 currentRow{}, historyRow{}, lod{};
     u32 currentLod=UINT32_MAX,historyLod=UINT32_MAX;
+    u32 written{};
+    float currentScale=1,historyScale=1;
+    bool scaled(u32 lanes,float scale) const {
+        return (!(lanes&1) || currentScale==scale) && (!(lanes&2) || historyScale==scale);
+    }
     u32 mask() const {
         return (currentLod!=UINT32_MAX?1u:0u) | (historyLod!=UINT32_MAX?2u:0u);
     }

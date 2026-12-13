@@ -41,7 +41,7 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
 }
 
 bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &layout,
-    const ef::Input &in,const ef::Packet &packet,BatchDraw &draw) {
+    const ef::Input &in,const ef::Packet &packet,BatchDraw &draw,PoseUploads *poses) {
     draw.draw=packet.draw;draw.instances=packet.instances;draw.start=packet.start;
     if (!draw.instances || !draw.draw.count) return false;
     const auto &slots=packet.slots;
@@ -157,7 +157,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     draw.step="wide";
     if (draw.wide && !draw.pipeline && !(draw.pipeline=wide_pipeline(layout))) return false;
     draw.step="bindings";
-    return prepare_sets(cmd,s,layout,slots,draw);
+    return prepare_sets(cmd,s,layout,slots,draw,poses);
 }
 
 void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPipeline &layout, const BatchDraw &draw) {
@@ -171,7 +171,9 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
         else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
     }
     if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
-    if (draw.nonIndexed) api.CmdDraw(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.start);
+    if (draw.indirect.buffer)
+        api.CmdDrawIndexedIndirect(cmd,draw.indirect.buffer,draw.indirect.offset,1,sizeof(VkDrawIndexedIndirectCommand));
+    else if (draw.nonIndexed) api.CmdDraw(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.start);
     else api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
     if (draw.ib.buffer) {
         if (s.indexSize) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);

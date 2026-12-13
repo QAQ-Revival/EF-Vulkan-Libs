@@ -61,6 +61,7 @@ struct Metrics {
     uint64_t deferred{},immediate{},possibleVariants{},builtVariants{},failedVariants{},longestVariantNs{};
     uint64_t indirectCalls{},indirectKnown{},indirectDraws{},indirectUnresolved{},indirectDrawIndex{};
     uint64_t customBuilt{},customRejected{},customDraws{},customKept{};
+    uint64_t poseDeferred{},poseActivated{};
     uint64_t textureHashBytes{},gameImagesRead{};
     uint64_t lockStalls{},longestLockNs{};
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};

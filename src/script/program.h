@@ -27,7 +27,7 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent, Preset,
+    ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
     Abort, ResetLimit, CheckRange, FillPool
 };
 struct Instruction {

@@ -58,7 +58,7 @@ struct NewBinding {
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
 static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,
-                     BatchDraw::Set &made,VkPipelineLayout extended) {
+                     BatchDraw::Set &made,VkPipelineLayout extended,PoseUploads *poses) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
     auto it=rt->desc.sets.find(use.set);
@@ -109,11 +109,12 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
             continue;
         }
         const auto before=rt->metrics.streamBytes;
-        auto buffer=snapshot(cmd,v,change.minimum,change.readOnly);
+        auto special=poses?poses->bind(cmd,v,change.minimum,uniform || change.readOnly):std::nullopt;
+        auto buffer=special?*special:snapshot(cmd,v,change.minimum,change.readOnly);
         if (!buffer.buffer) return false;
         (uniform?rt->metrics.constantBytes:rt->metrics.storageBytes)+=rt->metrics.streamBytes-before;
         entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
-        if (replay && !uniform && change.readOnly)
+        if (replay && !uniform && change.readOnly && !special)
             replay->storageUploads.emplace(buffer.buffer,buffer.offset,entry.buffer.range);
         if (dynamic(b->descriptorType)) made.offsets[b->dynamicFirst]=0;
     }
@@ -177,7 +178,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     ++rt->metrics.setsBuilt;
     return true;
 }
-bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,BatchDraw &draw) {
+bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
+                  BatchDraw &draw,PoseUploads *poses) {
     SetChanges changes;
     for (const auto &[stage,i,v]:slots.bindings) {
         if (!ef::DrawSlots::changed(v,stage,i)) continue;
@@ -223,7 +225,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
     for(auto &[index,bindings]:changes)
-        if (!make_set(cmd,s,index,bindings,draw.sets.emplace_back(),layout.layout->extended)) return false;
+        if (!make_set(cmd,s,index,bindings,draw.sets.emplace_back(),layout.layout->extended,poses)) return false;
     return true;
 }
 } // namespace ef::vk

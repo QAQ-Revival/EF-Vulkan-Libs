@@ -95,6 +95,8 @@ void Machine::import_skeleton(Id command) {
     }
     if (pose.status==rig::Status::Reused) ++program.stats.skeletonReuses;
     else ++program.stats.skeletonImports;
+    poseScale=event.scale;
+    if (pose.written && !waiting.empty()) publish_pose(event.component,it->second);
     if (op.observe) return;
     palette=it->second.record();
     poseConfig={};

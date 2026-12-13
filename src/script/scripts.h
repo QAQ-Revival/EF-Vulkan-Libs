@@ -3,6 +3,7 @@
 #include "efmi/shader_rule.h"
 
 namespace ef {
+namespace rig {struct PoseLinks;}
 using Dispatch = std::function<bool(const std::filesystem::path &, Compute &)>;
 struct DrawArgs {
     u32 count{},first{};
@@ -70,11 +71,12 @@ struct Output {
     std::string reason;
     bool missingTexture{};
     bool nativeOnly{};
+    std::shared_ptr<rig::PoseLinks> poses;
 };
 struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
-    bool sparseShape{},bindCorrection{};
+    bool sparseShape{},bindCorrection{},poseDependencies{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

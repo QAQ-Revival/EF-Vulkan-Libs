@@ -39,6 +39,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 add_library(efrules STATIC
   src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
   src/rig/skeleton.cpp src/rig/skeleton.h
+  src/rig/pose_links.h
   src/rig/bind_correction.cpp src/rig/bind_correction.h
   src/rig/identity.cpp src/rig/identity.h
   src/uid/controller.cpp src/uid/controller.h
@@ -96,6 +97,7 @@ add_library(efrules STATIC
   src/script/vm/material.cpp
   src/script/vm/overlay.cpp
   src/script/vm/skeleton.cpp
+  src/script/vm/pose_links.cpp
   src/script/vm/identity.cpp
   src/script/vm/shape.cpp
   src/script/vm/proportions.cpp
@@ -170,6 +172,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/effects.cpp
   src/vulkan/draw/indexed_draw.cpp
   src/vulkan/draw/scripted_draw.cpp src/vulkan/draw/vertex_draw.cpp
+  src/vulkan/draw/pose_gate.cpp src/vulkan/draw/pose_gate.h
   src/vulkan/draw/indirect.cpp src/vulkan/draw/indirect.h
   src/vulkan/draw/materials.cpp
   src/vulkan/draw/mesh_cache.h
@@ -247,6 +250,10 @@ endforeach()
 add_executable(uid_unity_tests tests/uid_unity.cpp)
 target_link_libraries(uid_unity_tests PRIVATE efruntime)
 add_test(NAME uid_unity COMMAND uid_unity_tests)
+add_executable(pose_gate_tests tests/pose_gate.cpp)
+target_compile_definitions(pose_gate_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(pose_gate_tests PRIVATE efruntime user32)
+add_test(NAME pose_gate COMMAND pose_gate_tests)
 add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
@@ -369,7 +376,7 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
-  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h)
+  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD

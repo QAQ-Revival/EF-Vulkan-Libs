@@ -92,7 +92,26 @@ The optional argument is a zero-based component index in the selected actor's la
 | `skeleton.current_lod` | Selected LOD for the current pose, or -1 when absent. |
 | `skeleton.history_lod` | Selected LOD for history, or -1 when absent. |
 
-Previously recorded draws retain their snapshots. A component arriving later in the frame does not retroactively update an earlier draw. The mask excludes stale rows, cleared slots, implicit rolling offsets and duplicated inline history.
+Ordinary draws retain their snapshots. The mask excludes stale rows, cleared slots, implicit rolling offsets and duplicated inline history.
+
+## Cross-component poses
+
+Declare `skeleton,pose-dependencies` when a replacement uses bones supplied by another component. After selecting the actor and before binding the buffers, request the source component by its zero-based declaration index.
+
+```ini
+handling=skip
+skeleton=NativeSkeletonBody,0,$lod,$slot,$record,vs-cb2,vs-t0,$scale
+skeleton.require=1
+vs-cb2=ref skeleton.config
+vs-t0=ref skeleton.palette
+drawindexed=auto
+```
+
+The optional second argument is the required lane mask. Rolling inputs default to both lanes (3). Inline inputs consume the current lane (1) through `skeleton.config`. For rolling inputs the requested configuration offsets select the merged rows even if the two lanes were imported at different LODs. The game CB is unchanged. The selected component must already have the requested lanes at the specified scale.
+
+When the other component has already supplied those lanes this frame, drawing proceeds immediately. Otherwise the original indexed draw and all replacements keep their positions in the pass. The replacements start disabled. Only new imports for the same VM, frame, actor generation, scale and component in that recording and render pass can fill the missing rows. They may come from `skeleton.observe`. The whole batch switches together once its dependencies are satisfied. If a lane never arrives the original draws once with its original instance count. Earlier unrelated snapshots stay fixed. Keep a single owner for shared mesh parts to avoid drawing them again on the supplier.
+
+Late resolution needs a direct reference to the full native palette or inline configuration. CPU calculations and copies performed by the script see the snapshot available at that instruction. Pending batches require a single inline render pass or ordinary dynamic rendering, indexed draws with first instance zero, and no translucent replay. An unsupported pending batch keeps the original.
 
 ## Per-LOD bind correction
 

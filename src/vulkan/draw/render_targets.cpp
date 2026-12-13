@@ -81,10 +81,13 @@ static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,boo
     std::unique_lock lock(rt->guard);
     auto &state=rt->commands[cmd];
     bind_framebuffer(state,info.framebuffer,info.pNext);
+    const bool gated=rt->scripts.stats().features.poseDependencies;
+    const bool store=direct && !info.pNext && rt->watchRaster.load(std::memory_order_relaxed);
+    auto original=(store || gated)?rt->desc.passes.find(info.renderPass):rt->desc.passes.end();
+    state.poseGates.begin(gated && direct && original!=rt->desc.passes.end() && original->second->subpasses.size()==1);
     ttl::StoredTargets stored{};
-    if (direct && !info.pNext && rt->watchRaster.load(std::memory_order_relaxed)) {
-        const auto pass=rt->desc.passes.find(info.renderPass);
-        if (pass!=rt->desc.passes.end()) stored=pass->second->stored;
+    if (store) {
+        if (original!=rt->desc.passes.end()) stored=original->second->stored;
     }
     state.passScope.begin(stored,info.renderArea);
 }
@@ -102,6 +105,7 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         std::unique_lock lock(rt->guard);
         auto &s=rt->commands[cmd];
         s.framebuffer.reset();
+        s.poseGates.begin(!i->flags && !i->viewMask);
         s.passScope.begin(ttl::StoredTargets::dynamic(*i),i->renderArea);
         auto &targets=s.dynamicTargets;
         targets={};targets.known=true;

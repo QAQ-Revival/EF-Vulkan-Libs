@@ -3,6 +3,7 @@
 #include "efmi/file_version.h"
 #include "script/material_fields.h"
 #include "rig/skeleton.h"
+#include "rig/pose_links.h"
 
 namespace ef::script {
 struct Machine {
@@ -37,6 +38,12 @@ struct Machine {
     rig::Selection pose;
     View palette,poseConfig,poseSource;
     bool rollingPose{};
+    float poseScale{};
+    using PoseKey=std::tuple<Id,u32,uint64_t,u32,float>;
+    std::map<PoseKey,std::weak_ptr<const rig::PoseTicket>> waiting;
+    PoseKey pose_key(u32 component) const;
+    void require_pose(Id part,Id mask);
+    void publish_pose(u32 component,const rig::Skeleton &rig);
     void import_skeleton(Id command);
     float pose_status(SV field,std::optional<u32> component={}) const;
     View &skeleton_config();

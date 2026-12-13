@@ -104,12 +104,19 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     ++rt->metrics.scripted;
     if (result.failed) {++rt->metrics.fallback;return false;}
     if (result.draws.empty()) {
+        if (result.poses) s.poseGates.publish(*result.poses);
         if (result.skip) ++rt->metrics.skipped;
         return result.skip;
     }
     if (!layout.fixed) {++rt->metrics.unavailable;return false;}
+    std::optional<PoseUploads> poses;
+    if (result.poses && !result.poses->waits.empty()) {
+        if (!result.skip || std::any_of(result.draws.begin(),result.draws.end(),
+                [](const auto &p){return bool(p.opacity);})) {++rt->metrics.fallback;return false;}
+        poses.emplace(result.poses->waits);
+    }
     std::vector<BatchDraw> batch(result.draws.size());
-    for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i])) {
+    for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i],poses?&*poses:nullptr)) {
         if (rt->metrics.reasons.size()<512) {
             std::ostringstream msg;
             msg<<"ib="<<std::hex<<hash<<std::dec<<" count="<<count<<" draw="<<i<<" strides(game/mod)";
@@ -148,6 +155,12 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
     }
     if (!vertices && rt->metrics.sampleStart) sample_draw(s,layout,in,result,batch);
+    if (poses) {
+        auto original=poses->arm(cmd,s.poseGates,draw,batch);
+        if (!original) {++rt->metrics.fallback;return false;}
+        api.CmdDrawIndexedIndirect(cmd,original->buffer,original->offset,1,sizeof(VkDrawIndexedIndirectCommand));
+    }
+    if (result.poses) s.poseGates.publish(*result.poses);
     if (result.nativeOnly) rt->metrics.nativeDraws+=batch.size();
     if (in.rainSlot>=0 && !in.singleRainSample)
         for (const auto &packet:result.draws)
@@ -162,7 +175,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         if (batch[i].keptMesh) ++rt->metrics.customKept;
         else if (result.draws[i].graphics) ++rt->metrics.customDraws;
     }
-    ++rt->metrics.replaced;
+    if (!poses) ++rt->metrics.replaced;
     return result.skip;
 }
 } // namespace ef::vk

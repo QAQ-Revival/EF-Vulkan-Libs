@@ -56,7 +56,8 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size=p.capacity;
     info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|
-        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     auto d=rt->device;
     if (api.CreateBuffer(d,&info,nullptr,&p.buffer)!=VK_SUCCESS) return {};
     VkMemoryRequirements r;

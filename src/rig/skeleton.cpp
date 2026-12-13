@@ -52,7 +52,11 @@ struct Borrowed {
 }
 
 struct Skeleton::State {
-    struct Last { uint64_t frame{}; u32 current=UINT32_MAX,history=UINT32_MAX; };
+    struct Last {
+        uint64_t frame{};
+        u32 current=UINT32_MAX,history=UINT32_MAX;
+        float currentScale=1,historyScale=1;
+    };
     Layout layout;
     std::vector<Last> last;
     Compute cs;
@@ -101,7 +105,7 @@ Selection Skeleton::selected(uint64_t frame,u32 slot,u32 component) const {
     if (last.frame!=frame || best==UINT32_MAX) return {};
     const auto span=state->layout.bones*rowsPerBone;
     const auto base=implicitRows+2*span*slot;
-    return {Status::Reused,{},base,base+span,best,last.current,last.history};
+    return {Status::Reused,{},base,base+span,best,last.current,last.history,0,last.currentScale,last.historyScale};
 }
 
 Selection Skeleton::update(const Input &in) {
@@ -166,10 +170,11 @@ Selection Skeleton::update(const Input &in) {
     if (!part.corrections.empty())
         correct_bind(part,in.lod,*cs.uav[0].data->bytes,base,poseRows,selection.written);
     if (last.frame!=in.frame) last={in.frame};
-    if (selection.written&1) last.current=in.lod;
-    if (selection.written&2) last.history=in.lod;
+    if (selection.written&1) {last.current=in.lod;last.currentScale=in.scale;}
+    if (selection.written&2) {last.history=in.lod;last.historyScale=in.scale;}
     auto result=selected(in.frame,*in.slot,in.component);
     result.status=Status::Imported;
+    result.written=selection.written;
     return result;
 }
 

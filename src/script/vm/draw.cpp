@@ -220,12 +220,14 @@ Output Machine::execute(const Input &draw) {
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
     } catch (const KeepOriginal &) {
+        result.poses.reset();
         // Keep the identity observations across frames. Roll back all
         // ordinary script changes and discard the entire partial batch.
         result.draws.clear();
         result.skip=false;
         return result;
     } catch (const Fault &e) {
+        result.poses.reset();
         record_fault(e.what);
         result.draws.clear();
         result.skip=false;

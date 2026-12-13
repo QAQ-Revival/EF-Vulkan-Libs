@@ -176,6 +176,7 @@ void Machine::run(Id id,unsigned depth) {
             break;
         case Op::Wide: slots.wideBlend=true;break;
         case Op::ImportSkeleton: import_skeleton(i.a);break;
+        case Op::RequirePose: require_pose(i.a,i.b);break;
         case Op::Shape: apply_shape(i.a);break;
         case Op::Proportions: apply_proportions(i.a);break;
         case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:

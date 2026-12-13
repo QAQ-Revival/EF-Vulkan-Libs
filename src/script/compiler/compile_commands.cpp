@@ -85,6 +85,13 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(load_proportions(key=="head",value));
             } else if (native && (key=="shape" || key=="shape.sparse")) {
                 code.push_back(load_shape(value,key=="shape.sparse"));
+            } else if (native && key=="skeleton.require") {
+                auto fields=split(value);
+                if (section.name=="present" || section.name=="constants" || section.name=="key" ||
+                    fields.empty() || fields.size()>2 || fields.front().empty() || fields.back().empty())
+                    throw Fault{"invalid pose dependency"};
+                code.push_back({Op::RequirePose,expression(fields[0]),fields.size()==2?expression(fields[1]):none});
+                program.stats.features.poseDependencies=true;
             } else if (native && (key=="skeleton" || key=="skeleton.observe")) {
                 if (section.name=="present" || section.name=="constants" || section.name=="key")
                     throw Fault{"skeleton outside a draw"};

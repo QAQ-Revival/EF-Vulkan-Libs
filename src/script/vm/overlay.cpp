@@ -59,6 +59,7 @@ void Machine::present_frame(const Frame &f) {
         hiddenUidThisFrame=0;
     }
     ++frameNo;
+    waiting.clear();
     serial=0;
     slots={};
     targets={};

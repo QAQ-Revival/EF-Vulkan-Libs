@@ -3,6 +3,7 @@
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
 #include "raster.h"
+#include "pose_gate.h"
 #include "vulkan/ttl/sequence.h"
 #include "shader/predicates.h"
 
@@ -22,6 +23,7 @@ struct CommandState {
     RecordedRaster raster;
     ef::ttl::Sequence transparency;
     ef::ttl::PassScope passScope;
+    PoseGates poseGates;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
     std::shared_ptr<Framebuffer> framebuffer;

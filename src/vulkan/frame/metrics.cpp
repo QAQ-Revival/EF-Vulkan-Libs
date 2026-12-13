@@ -90,6 +90,9 @@ void log_frame() {
                <<" reloadHits="<<compute.reloadHits<<std::endl;
     }
     auto &m=rt->metrics;
+    if (m.poseDeferred || m.poseActivated)
+        rt->log<<"pose batches deferred="<<std::exchange(m.poseDeferred,0ull)
+               <<" activated="<<std::exchange(m.poseActivated,0ull)<<'\n';
     if (m.customBuilt || m.customRejected || m.customDraws || m.customKept)
         rt->log<<"custom graphics built="<<std::exchange(m.customBuilt,0ull)
                <<" rejected="<<std::exchange(m.customRejected,0ull)
