@@ -27,7 +27,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
     auto &code=list.code;
     const auto first=code.size();
     list.custom=section.name.starts_with("customshader");
-    if (!after || !list.custom) locals.clear();
+    if (!after) locals.clear();
     if (!after && list.custom) graphics_pass(list,section,dir);
     struct Block { size_t test; std::vector<size_t> ends; };
     std::vector<Block> blocks;
@@ -39,9 +39,14 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
     for (const auto &raw:section.lines) {
         string line=lower(raw);
         const bool postLine=take(line,"post ");
-        take(line,"pre ");
+        const bool preLine=take(line,"pre ");
+        const auto phase=preLine || postLine?Together:after?PostOnly:Inherit;
         if (postLine!=after && !line.starts_with("if ") && !line.starts_with("elif ") &&
-            !line.starts_with("else") && line!="endif") continue;
+            !line.starts_with("else") && line!="endif") {
+            if (phase!=PostOnly) continue;
+            const auto [key,value]=pair_of(line);
+            if (key!="checktextureoverride" && !(key=="run" && value.starts_with("commandlist"))) continue;
+        }
         try {
             if (take(line,"if ")) {
                 blocks.push_back({code.size(),{}});
@@ -88,7 +93,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                     throw Fault{"material outside a draw"};
                 code.push_back(material_command(key,std::move(value)));
             } else if (key=="run") {
-                code.push_back({Op::Call,resolve(value)});
+                code.push_back({Op::Call,resolve(value),0,value.starts_with("commandlist")?phase:Inherit});
             } else if (key=="handling" && value=="skip") {
                 // Annotate just the validated command in this file. Other
                 // Mods using the same geometry keep their own behaviour.
@@ -108,7 +113,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 }
             } else if (key=="checktextureoverride") {
                 auto a=address(value);
-                code.push_back({Op::Check,a.name,a.index});
+                code.push_back({Op::Check,a.name,a.index,phase});
             } else if (key=="store") {
                 auto p=split(value);
                 if (p.size()!=3) throw Fault{"store"};

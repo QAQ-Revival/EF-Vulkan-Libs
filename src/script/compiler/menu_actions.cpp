@@ -37,6 +37,7 @@ struct MenuGraph {
         if (visiting.size()>=128 || !visiting.insert(id).second) throw Fault{"recursive menu command"};
         auto list=program.lists.find(id);
         if (list==program.lists.end() || !list->second.nativeCommand) throw Fault{"missing or ambiguous menu command"};
+        if (list->second.post) visit(list->second.post);
         for (auto i:list->second.code) {
             switch (i.op) {
             case Op::Set:

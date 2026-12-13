@@ -109,6 +109,7 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     if (has_post(s)) {
         t.post=program.intern("#drawpost"+std::to_string(program.stats.sections));
         compile(t.post,s,dir,true);
+        program.lists.at(key).post=t.post;
     }
     program.triggers[hash].push_back(t);
 }
@@ -145,7 +146,7 @@ void Compiler::load_file(const File &f) {
             if (has_post(s)) {
                 auto id=program.intern("#post"+std::to_string(program.stats.sections));
                 compile(id,s,f.dir,true);
-                (s.name=="constants"?program.afterConstants:program.post).push_back(id);
+                program.lists.at(key).post=id;
             }
         } else if (s.name.starts_with("textureoverride")) {
             load_override(s,key,f.dir);
@@ -159,8 +160,15 @@ void Compiler::load_file(const File &f) {
                 // Both phases run inside this invocation. Appending the
                 // post phase keeps the shader, local values and nested calls
                 // in scope until all explicit restores have completed.
-                if (has_post(s))
+                if (has_post(s)) {
                     compile(id,s,f.dir,true);
+                    program.lists.at(id).inlinePost=true;
+                }
+            } else if (has_post(s)) {
+                auto &post=program.lists.at(id).post;
+                if (!post) post=program.intern("#commandpost"+std::to_string(id));
+                compile(post,s,f.dir,true);
+                program.lists.at(post).nativeCommand=unique;
             }
         }
     }

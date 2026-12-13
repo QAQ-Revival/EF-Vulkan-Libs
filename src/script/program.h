@@ -32,6 +32,8 @@ struct Instruction {
     Op op;
     Id a{},b{},c{};
 };
+// The third operand of Call and Check selects the callee's phases.
+enum Invocation : Id { Inherit, PostOnly, Together };
 struct Address { Id name{}, index{}, offset{}, length{}; };
 struct Proportions {
     Id output{},scale{},count{},bone{},weight{};
@@ -60,8 +62,9 @@ struct List {
     fs::path vertex,pixel;
     std::shared_ptr<GraphicsPass> graphics;
     u32 limit{},lastFrame{},executions{};
+    Id post{};
     CoreKernel kernel{};
-    bool custom{},core{},textLayout{},textDraw{},nativeCommand{};
+    bool custom{},core{},textLayout{},textDraw{},nativeCommand{},inlinePost{};
 };
 struct Decl {
     fs::path path;

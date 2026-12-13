@@ -94,6 +94,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }
     }
     try {check.check_skeletons();} catch (const Fault &e) {return e.what;}
+    check.link_phases();
     try {check.check_menu_commands();} catch (const Fault &e) {return e.what;}
     for (const auto &shape:candidate.shapes) {
         if (!candidate.declarations.contains(shape.base)) return "missing shape base";
@@ -150,6 +151,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     program.stats.fallbackPacks=entries.warnings.size();
     for (auto &warning:entries.warnings) ++program.failures["native fallback "+warning];
     for (auto &file:search.invalidConditions) ++program.failures["invalid include condition in "+file];
+    link_phases();
     find_compute_inputs();
     find_iterations();
     std::stable_sort(program.predicates.begin(),program.predicates.end(),

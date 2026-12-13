@@ -133,7 +133,7 @@ struct Machine {
     void emit(const Instruction &cmd);
     void capture(Packet &packet);
     void draw_text(u32 count,u32 start);
-    void check_texture(int i,unsigned depth);
+    void check_texture(int i,unsigned depth,Id phase);
     void record_fault(const string &reason) {
         ++program.stats.errors;
         if (program.failures.size()<512 || program.failures.contains(reason)) ++program.failures[reason];

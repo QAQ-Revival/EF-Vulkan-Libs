@@ -6,13 +6,18 @@
 #include <cstring>
 
 namespace ef::script {
-void Machine::check_texture(int i,unsigned depth) {
+void Machine::check_texture(int i,unsigned depth,Id phase) {
     if (!input || i<0 || i>=128 || !input->imageHashes[i]) return;
     const auto it=program.triggers.find(input->imageHashes[i]);
     if (it==program.triggers.end()) return;
-    auto before=std::exchange(textureSlot,i);
-    for (auto &t:it->second) if (!t.indexRule) run(t.command,depth+1);
-    textureSlot=before;
+    struct Restore {
+        int &slot,previous;
+        ~Restore(){slot=previous;}
+    } restore{textureSlot,std::exchange(textureSlot,i)};
+    if (phase!=PostOnly)
+        for (auto &t:it->second) if (!t.indexRule) run(t.command,depth+1);
+    if (phase!=Inherit)
+        for (auto &t:it->second) if (!t.indexRule && t.post) run(t.post,depth+1);
 }
 void Machine::dispatch_shader(const List &list,Id arguments) {
     auto &values=program.args[arguments];
@@ -106,6 +111,15 @@ void Machine::run(Id id,unsigned depth) {
                 break;
             }
             if (name=="builtincommandlistunbindallrendertargets") break;
+            if (i.c!=Inherit) {
+                const auto resolved=target(i.a);
+                if (!resolved) break;
+                auto callee=program.lists.find(resolved);
+                if (i.c==Together) run(i.a,depth+1);
+                if (callee!=program.lists.end() && callee->second.post)
+                    run(callee->second.post,depth+1);
+                break;
+            }
             if (i.b && dispatch && !program.symbols[i.a].alias && !program.symbols[commands[pc].a].alias) {
                 const auto &step=program.iterations.at(i.b-1);
                 if (budget>=step.instructions+program.lists.at(i.a).code.size()) {
@@ -159,7 +173,7 @@ void Machine::run(Id id,unsigned depth) {
         case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller: case Op::AutoIndexed: case Op::AutoInstanced:
             emit(i);break;
         case Op::Dispatch: dispatch_shader(list->second,i.a);break;
-        case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth);break;
+        case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth,i.c);break;
         case Op::Render:
             if (out) throw Fault{"non-indexed custom draw"};
             if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {

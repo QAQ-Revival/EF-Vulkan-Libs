@@ -74,6 +74,7 @@ add_library(efrules STATIC
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
   src/script/compiler/recursive.cpp src/script/compiler/recursive.h
+  src/script/compiler/phases.cpp
   src/script/compiler/loader.cpp
   src/script/compiler/iterations.cpp
   src/script/compiler/material.cpp
@@ -312,6 +313,9 @@ add_test(NAME entry_parts COMMAND entry_parts_tests)
 add_executable(recursive_tests tests/recursive.cpp)
 target_link_libraries(recursive_tests PRIVATE efrules)
 add_test(NAME recursive COMMAND recursive_tests)
+add_executable(command_phase_tests tests/command_phases.cpp)
+target_link_libraries(command_phase_tests PRIVATE efrules)
+add_test(NAME command_phases COMMAND command_phase_tests)
 add_executable(material_state_tests tests/material_state.cpp)
 target_link_libraries(material_state_tests PRIVATE efrules)
 add_test(NAME material_state COMMAND material_state_tests)
