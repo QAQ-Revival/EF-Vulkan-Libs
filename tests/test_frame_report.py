@@ -30,6 +30,28 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_sparse_compute_and_pass_counters_and_separate_reload_costs(self):
+        extra = ("compute batches=2 deviceLocal=1 avoidedSubmissions=38\n"
+                 "indirect calls=9 known=7 expandedDraws=10 unresolved=2 drawIndex=1\n"
+                 "TTL requests=8 lit=4 compatibleTargets=3 matchingDepthCopies=1 storedInputs=2 estimatedFits=0 limited=1\n"
+                 "setup interval ms HLSL=0 reloadHits=206\n")
+        reloads = ("F10 reloaded 7553 scripts nativeEntries=260 fallbackPacks=0\n"
+                   "F10 ms background=2300 switch=9.2\n"
+                   "F10 reloaded 7553 scripts nativeEntries=260 fallbackPacks=0\n"
+                   "F10 ms background=2400 switch=11.1\n"
+                   "F10 kept current scripts because background loading failed\n")
+        session, = parse(HEADER.replace(".90", ".127") + window() + reloads + window(extra=extra) + window())
+        stats = report.summarize(session.windows)
+        self.assertAlmostEqual(stats["reload_switch_ms"], 20.3)
+        self.assertEqual((stats["reload_longest_ms"], stats["reload_background_ms"]), (11.1, 4700))
+        self.assertEqual((stats["reloads"], stats["reload_failures"], stats["reload_hits"]), (2, 1, 206))
+        self.assertEqual((stats["compute_batches"], stats["device_batches"], stats["avoided_submissions"]), (2, 1, 38))
+        self.assertEqual((stats["indirect_calls"], stats["indirect_unknown"]), (9, 2))
+        self.assertEqual((stats["ttl_requests"], stats["ttl_copies"], stats["ttl_budget_limited"]), (8, 1, 1))
+        last = report.summarize(session.windows[-1:])
+        self.assertNotIn("reload_switch_ms", last)
+        self.assertNotIn("ttl_requests", last)
+
     def test_window_memory_pressure_and_absent_extension(self):
         first = window(extra="memory MiB usage=1100 budget=1024 fileImages=420 sharedFiles=2 evictedFiles=0 released=0\n")
         second = window(extra="memory MiB usage=960 budget=1000 fileImages=280 sharedFiles=3 evictedFiles=4 released=140\n")

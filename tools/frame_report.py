@@ -21,6 +21,16 @@ PAIR = re.compile(rf"(?:^|\s)([\w./()-]+)=({NUMBER})(?=\s|;|$)")
 READY = "EF-Vulkan-Libs ready "
 SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures")
 PATCH_COUNTERS = ("patched", "patchFailures")
+OPTIONAL_COUNTS = {
+    "compute batches=": {"batches": "compute_batches", "deviceLocal": "device_batches",
+                         "avoidedSubmissions": "avoided_submissions"},
+    "indirect calls=": {"calls": "indirect_calls", "known": "indirect_known",
+                        "expandedDraws": "expanded_draws", "unresolved": "indirect_unknown",
+                        "drawIndex": "indirect_draw_index"},
+    "TTL requests=": {"requests": "ttl_requests", "lit": "ttl_lit", "compatibleTargets": "ttl_targets",
+                      "matchingDepthCopies": "ttl_copies", "storedInputs": "ttl_inputs",
+                      "estimatedFits": "ttl_estimated_fits", "limited": "ttl_budget_limited"},
+}
 
 
 def numbers(line):
@@ -35,6 +45,10 @@ def copy_values(row, values, fields):
 
 
 def add_line(row, line):
+    for prefix, columns in OPTIONAL_COUNTS.items():
+        if line.startswith(prefix):
+            copy_values(row, numbers(line), columns)
+            return
     if line.startswith("game fps="):
         copy_values(row, numbers(line), {"fps": "fps", "presents/s": "presents_s",
                     "p50": "p50_ms", "p95": "p95_ms", "p99": "p99_ms"})
@@ -57,7 +71,7 @@ def add_line(row, line):
         row["_setup"] = True
         fields = {"graphicsSetup": "graphics_setup_ms", "patch(included)": "patch_ms",
                   "textureDecode": "decode_ms", "HLSL": "hlsl_ms", "computePipelines": "compute_pipelines_ms",
-                  "firstUse": "first_use_ms", "background": "background_ms"}
+                  "firstUse": "first_use_ms", "background": "background_ms", "reloadHits": "reload_hits"}
         # Preserve newly introduced counters without guessing whether they add up.
         row.update((fields.get(k, "setup_" + k), v) for k, v in values.items())
     elif line.startswith("variants "):
@@ -112,6 +126,7 @@ class Session:
     elapsed: float = 0
     previous: dict = field(default_factory=dict)
     reloads: int = 0
+    pending_events: dict = field(default_factory=dict)
     fallback_packs: int | None = None
 
     @property
@@ -132,6 +147,8 @@ class Session:
             return
         row.update(window=len(self.windows) + self.skipped + 1, start_s=start, end_s=self.elapsed)
         row["reloads"] = self.reloads
+        row.update(self.pending_events)
+        self.pending_events.clear()
         if self.fallback_packs is not None:
             row["fallback_packs"] = self.fallback_packs
         resets = ["F10"] if self.reloads else []
@@ -182,6 +199,17 @@ def parse(stream):
             session.fallback_packs = numbers(line).get("fallbackPacks")
             for key in SCRIPT_COUNTERS:
                 session.previous.pop(key, None)
+        elif line.startswith("F10 ms "):
+            times = numbers(line)
+            if "background" in times and "switch" in times and min(times["background"], times["switch"]) >= 0:
+                events = session.pending_events
+                for part in ("background", "switch"):
+                    key = f"reload_{part}_ms"
+                    events[key] = events.get(key, 0) + times[part]
+                events["reload_longest_ms"] = max(events.get("reload_longest_ms", 0), times["switch"])
+        elif line.startswith("F10 kept current scripts"):
+            events = session.pending_events
+            events["reload_failures"] = events.get("reload_failures", 0) + 1
         elif line.startswith("game fps="):
             session.finish(partial)
             partial = {}
@@ -214,6 +242,15 @@ def summarize(rows):
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)
+    # These event lines are absent on idle intervals. Missing launch-wide
+    # metrics stay absent for builds that did not support them.
+    sparse = {field for group in OPTIONAL_COUNTS.values() for field in group.values()}
+    sparse.update(("reload_switch_ms", "reload_background_ms", "reload_hits", "reload_failures"))
+    for key in sorted(sparse):
+        if any(key in row for row in rows):
+            out[key] = sum(row.get(key, 0) for row in rows)
+    if "reload_switch_ms" in out:
+        out["reload_longest_ms"] = max(row.get("reload_longest_ms", 0) for row in rows)
     for key in sorted(common):
         if key.endswith("_f") and frames:
             out[key] = sum(r[key] * r["frames"] for r in rows) / frames
@@ -282,6 +319,10 @@ def table(report, summary_only):
             columns += ("slowest_intervalMs", "slowest_gamePipelineMs", "slowest_setupMs", "slowest_firstDrawMs")
         if "max_files_mib" in s:
             columns += ("usage_mib", "budget_mib", "files_mib", "evicted", "released_mib")
+        for group in OPTIONAL_COUNTS.values():
+            columns += tuple(key for key in group.values() if key in s)
+        columns += tuple(k for k in ("reload_switch_ms", "reload_background_ms", "reload_hits",
+                                     "reload_failures") if k in s)
         print(" ".join(columns))
         for r in report["windows"]:
             print(" ".join(fmt(r.get(k)) for k in columns))
@@ -306,6 +347,10 @@ def table(report, summary_only):
         if label == "Memory" and "max_files_mib" not in s:
             continue
         print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
+    events = ("reload_switch_ms", "reload_longest_ms", "reload_background_ms", "reload_hits", "reload_failures")
+    for label, keys in [("F10", events)] + [(name.split()[0], group.values()) for name, group in OPTIONAL_COUNTS.items()]:
+        if any(k in s for k in keys):
+            print("  " + label, " ".join(f"{k}={fmt(s[k])}" for k in keys if k in s))
 
 
 def main(argv=None):
