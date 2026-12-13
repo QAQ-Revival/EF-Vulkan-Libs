@@ -38,6 +38,18 @@ bool matches(const Interface &s,const VertexSignature &pattern) {
 
 }
 
+static bool matches_fade(const Interface &ps,FadeRule::Scope guard) {
+    if (!ps.cameraFade || ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT || ps.complexIO) return false;
+    if (guard==FadeRule::Depth) return ps.outputs==0;
+    if (ps.outputs!=1 || ps.cb.empty()) return false;
+    if (guard==FadeRule::Volume) return ps.sampled3D;
+    if (!ps.color0) return false;
+    if (guard==FadeRule::Flat) return ps.flatInput;
+    return ps.linearXYZ && ps.fragCoord && std::any_of(ps.t.begin(),ps.t.end(),[](const auto &r) {
+        return r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.stride && r.readOnly;
+    });
+}
+
 // Expose only the declaration evidence available from reflection. A
 // missing declaration must never be inferred from a neighbouring slot.
 std::string shader_declarations(const Interface &s,bool pixelInputs) {
@@ -84,6 +96,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
         auto &filter=vertex?result.vertex:result.pixel;
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
+            if (rule.fade && (vertex || result.fade || !matches_fade(shader,rule.fade->scope))) continue;
             if (rule.signature && !matches(shader,*rule.signature)) continue;
             if (rule.lodCopy && !shader.lodCopy) continue;
             if (rule.factor && std::none_of(shader.scalarProducts.begin(),shader.scalarProducts.end(),
@@ -103,6 +116,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
                 return apply_pattern(evidence,pattern,{});
             })) continue;
             if (rule.filter && !filter) filter=rule.filter;
+            if (rule.fade) result.fade=rule.fade;
             if (rule.compositePoint) {result.compositePoint=true;continue;}
             if (rule.commands.before || rule.commands.after) result.commands.push_back(rule.commands);
         }

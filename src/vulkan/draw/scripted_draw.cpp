@@ -2,6 +2,7 @@
 #include "vulkan/hooks.h"
 #include "packet.h"
 #include "pose_sample.h"
+#include "shader/camera_fade.h"
 #include "uid/service.h"
 #include "vulkan/slot.h"
 #include "vulkan/frame/frame.h"
@@ -34,6 +35,10 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (rt->scripts.stats().shaderPredicates) {
         if (!layout.shaderMatches) {
             const auto &rules=rt->scripts.shader_predicates();
+            if (auto &source=layout.pixelSource;source && rt->scripts.stats().fadeRules && layout.ps.outputs<=1) {
+                if (!source->fadeOperand) source->fadeOperand=camera_fade_operand(source->original);
+                layout.ps.cameraFade=*source->fadeOperand!=0;
+            }
             std::span<const TextureSample> samples;
             if (auto source=layout.pixelSource;source && !layout.ps.sampled.empty() &&
                 std::any_of(rules.begin(),rules.end(),[](const auto &r){return !r.samples.empty();})) {
@@ -44,6 +49,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
         const auto &matched=*layout.shaderMatches;
         in.shaderCommands=matched.commands;
+        in.fade=matched.fade;
         if (matched.vertex) in.vertexFilter=*matched.vertex;
         if (matched.pixel && in.pixelFilter==-1.f) in.pixelFilter=*matched.pixel;
     }

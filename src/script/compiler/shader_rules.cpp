@@ -167,13 +167,22 @@ void Compiler::load_shader_rules(const File &f) {
                 continue;
             }
         }
+        std::optional<FadeRule> fade;
+        if (fragment && !vertex && sections.empty() && patterns.size()==1 && replacements==1)
+            fade=fade_rule(rule,replacement);
         // A DXBC replacement cannot be applied as a command-only filter.
         // Restrict the declaration matcher to information we can reflect.
-        if (rewrite || !rule.declarations.empty() || !sections.empty()) {
+        if (!fade && (rewrite || !rule.declarations.empty() || !sections.empty())) {
             unsupported(!sections.empty()?"SPIR-V stage or pattern":rewrite?"DXBC replacement":"DXBC declarations");
             continue;
         }
         ShaderPredicate predicate;
+        if (fade) {
+            predicate.fade=fade;
+            ++program.stats.fadeRules;
+            patterns.clear();
+            rewrite=false;
+        }
         predicate.name=group.name;
         predicate.vertex=vertex;predicate.pixel=fragment;
         if (hasFilter) predicate.filter=filter;
@@ -203,9 +212,9 @@ void Compiler::load_shader_rules(const File &f) {
             predicate.patterns.emplace_back(std::move(pattern));
         }
         if (rewrite) {unsupported("DXBC predicate");continue;}
-        if (actions.lines.empty() && !hasFilter) continue;
+        if (!fade && actions.lines.empty() && !hasFilter) continue;
         // The indexed entry point already performs the global IB check.
-        if (!hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
+        if (!fade && !hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
             auto [k,v]=pair_of(line);
             return k.starts_with("if ") || k.starts_with("elif ") || k=="else" || k=="endif" ||
                    (k=="checktextureoverride" && lower(v)=="ib");

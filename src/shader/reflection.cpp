@@ -103,6 +103,11 @@ Interface reflect(std::span<const u32> words) {
     if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT) {
         for (u32 i=0;i<module.input_variable_count;++i) {
             const auto &input=*module.input_variables[i];
+            if (input.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN)
+                out.fragCoord|=input.built_in==SpvBuiltInFragCoord;
+            else if (input.decoration_flags&SPV_REFLECT_DECORATION_FLAT) out.flatInput=true;
+            else if (!(input.decoration_flags&SPV_REFLECT_DECORATION_NOPERSPECTIVE) &&
+                     input.format==SPV_REFLECT_FORMAT_R32G32B32_SFLOAT) out.linearXYZ=true;
             if (!input.location && (input.format==SPV_REFLECT_FORMAT_R32G32_SFLOAT ||
                 input.format==SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT)) out.uv0=true;
         }
@@ -171,6 +176,7 @@ Interface reflect(std::span<const u32> words) {
     for (auto *b:bindings) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
         r.descriptors=b->count;r.id=b->spirv_id;
+        out.sampled3D|=r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && b->image.dim==SpvDim3D;
         r.readOnly=r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
             (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
              ((b->decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE) ||

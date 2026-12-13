@@ -87,6 +87,7 @@ add_library(efrules STATIC
   src/script/compiler/sections.cpp
   src/script/compiler/shader_rules.cpp
   src/script/compiler/mask_rule.cpp
+  src/script/compiler/dxbc_tokens.h src/script/compiler/fade_rule.cpp
   src/script/compiler/vertex_signature.cpp
   src/script/compiler/translucency.cpp
 
@@ -265,14 +266,14 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
-foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
   target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)
   target_link_libraries(${test}_tests PRIVATE efruntime SPIRV-Tools-static user32)
   add_test(NAME ${test} COMMAND ${test}_tests)
 endforeach()
-set_tests_properties(mask_rule PROPERTIES TIMEOUT 10)
+set_tests_properties(mask_rule fade_rule PROPERTIES TIMEOUT 10)
 add_executable(residency_tests tests/residency.cpp)
 target_compile_definitions(residency_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(residency_tests PRIVATE efruntime user32)

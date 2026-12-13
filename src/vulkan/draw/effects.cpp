@@ -26,7 +26,10 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     const auto activeMask=translated?packet.maskRule:0;
     if (activeMask && (activeMask>rt->scripts.shader_rules().size() ||
         !rt->scripts.shader_rules()[activeMask-1].mask)) return fail(CutoutError::Texture);
-    if (legacy && !custom) pin_script(cmd,layout,draw.wide);
+    if (legacy && !custom) {
+        if (visible) recording.pins.push_back(layout.visibleScripts[draw.wide]);
+        else pin_script(cmd,layout,draw.wide);
+    }
     // A cutout-only shader uses binding 2 directly. Avoid allocating a
     // parameter buffer or a dummy emission texture for depth passes.
     const bool uniform=legacy || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;

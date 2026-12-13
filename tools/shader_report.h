@@ -1,4 +1,5 @@
 #pragma once
+#include "shader/camera_fade.h"
 #include "shader/predicates.h"
 #include "script/scripts.h"
 #include <chrono>
@@ -41,10 +42,10 @@ inline int shader_report(const std::filesystem::path &mods) {
     vm.load(mods);
     for (const auto &issue:vm.shader_issues())
         std::cout<<"Unsupported "<<issue.name<<" ("<<issue.reason<<")\n";
-    std::cout<<"Converted DXBC masks="<<vm.stats().maskRules<<"\n";
+    std::cout<<"Converted DXBC masks="<<vm.stats().maskRules<<" fade="<<vm.stats().fadeRules<<"\n";
     const auto dir=mods.parent_path()/"ShaderCache";
     if (!std::filesystem::is_directory(dir)) {std::cerr<<"Missing ShaderCache\n";return 2;}
-    size_t modules=0,vertices=0,skipped=0,matched=0,unknown=0,copies=0;
+    size_t modules=0,vertices=0,skipped=0,matched=0,unknown=0,copies=0,fades=0;
     std::map<std::string,size_t> hits;
     double ms=0;
     for (auto &file:std::filesystem::directory_iterator(dir)) {
@@ -56,6 +57,8 @@ inline int shader_report(const std::filesystem::path &mods) {
         if (!vertex && reflected.stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
         ++modules;
         if (vertex) ++vertices;
+        if (!vertex && vm.stats().fadeRules && reflected.outputs<=1)
+            reflected.cameraFade=camera_fade_operand(words)!=0;
         const auto start=std::chrono::steady_clock::now();
         std::vector<TextureSample> samples;
         if (!vertex && !reflected.sampled.empty()) samples=direct_samples(words,reflected);
@@ -63,7 +66,8 @@ inline int shader_report(const std::filesystem::path &mods) {
         const Interface empty{};
         auto actions=match_declarations(vertex?reflected:empty,vertex?empty:reflected,vm.shader_predicates(),samples);
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-        if (!actions.commands.empty() || actions.vertex || actions.pixel || actions.compositePoint) ++matched;
+        if (!actions.commands.empty() || actions.vertex || actions.pixel || actions.compositePoint || actions.fade) ++matched;
+        if (actions.fade) ++fades;
         if (actions.compositePoint) ++copies;
         for (auto &action:actions.commands)
             for (auto &rule:vm.shader_predicates()) if (rule.commands.before==action.before) ++hits[rule.name];
@@ -71,7 +75,8 @@ inline int shader_report(const std::filesystem::path &mods) {
     std::cout<<"Active predicates="<<vm.stats().shaderPredicates<<" unsupported groups="<<vm.stats().unsupportedRegex
              <<" bridge modules="<<modules<<" empty or invalid="<<skipped<<" matched="<<matched
              <<" unknown sample widths="<<unknown<<" classification ms="<<ms<<"\n";
-    std::cout<<"Bridge vertex modules="<<vertices<<" fragment modules="<<modules-vertices<<" copy candidates="<<copies<<"\n";
+    std::cout<<"Bridge vertex modules="<<vertices<<" fragment modules="<<modules-vertices<<" copy candidates="<<copies
+             <<" fade candidates="<<fades<<"\n";
     for (auto &[name,count]:hits) std::cout<<name<<" "<<count<<"\n";
     return modules?0:2;
 }

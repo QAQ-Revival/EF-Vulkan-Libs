@@ -26,6 +26,11 @@ struct ShaderCommands {
 struct ShaderIssue {
     std::string name,reason;
 };
+struct FadeRule {
+    enum Scope { Depth,Volume,Flat,Structured } scope{};
+    std::uint32_t parameter{};
+    int maskSwitch=-1,maskSlot=-1;
+};
 struct SampleCondition {
     unsigned firstMin{},firstMax{},channelsMin{},channelsMax{};
     int slot=-1;
@@ -45,6 +50,7 @@ struct ShaderPredicate {
     struct Factor {float begin,end;};
     std::optional<Factor> factor;
     bool lodCopy{},compositePoint{};
+    std::optional<FadeRule> fade;
     ShaderCommands commands;
 };
 } // namespace ef

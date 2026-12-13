@@ -32,8 +32,6 @@ VkShaderModule fragment_module(GraphicsShader &shader,const GraphicsPipeline &la
     std::string error;
     auto patch=[&] {
         Timing::Measure timer{layout.recipe?rt->metrics.variantPatch:rt->metrics.patchCost};
-        if (mode==FragmentMode::Script)
-            return ef::patch_fragment(shader.original,layout.ps,set,rt->scripts.shader_rules(),error);
         if (noFade) {
             if (!shader.fadeOperand) shader.fadeOperand=camera_fade_operand(shader.original);
             const auto at=*shader.fadeOperand;
@@ -41,8 +39,12 @@ VkShaderModule fragment_module(GraphicsShader &shader,const GraphicsPipeline &la
             Patched edited{shader.original,1};
             edited.words[at]=edited.words[at+1];
             if (mode==FragmentMode::NoFade) return validate_fragment(shader.original,std::move(edited),error);
+            if (mode==FragmentMode::Script)
+                return ef::patch_fragment(edited.words,layout.ps,set,rt->scripts.shader_rules(),error);
             return material_fragment(edited.words,set,mode,error,rain?&*shader.rain:nullptr);
         }
+        if (mode==FragmentMode::Script)
+            return ef::patch_fragment(shader.original,layout.ps,set,rt->scripts.shader_rules(),error);
         return ef::material_fragment(shader.original,set,mode,error,rain?&*shader.rain:nullptr);
     }();
     if (patch.words.empty()) {
@@ -171,9 +173,10 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
         if (enabled) candidates+=wide?2:1;
     const auto &scripts=rt->scripts.stats();
     const bool canFade=scripts.nativeEntries && layout.perVertex[2] && (layout.ps.outputs==3 || layout.ps.outputs==31);
+    const bool legacyFade=scripts.fadeRules && layout.perVertex[2] && layout.ps.outputs<=1 && layout.pixelSource;
     const bool depthMask=scripts.features.cutout && layout.perVertex[2] && !layout.ps.outputs &&
         !layout.ps.inputFormat[0] && layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT;
-    if (!candidates && !((scripts.graphicsPasses || canFade || depthMask) && layout.perVertex[0])) return;
+    if (!candidates && !((scripts.graphicsPasses || canFade || depthMask || legacyFade) && layout.perVertex[0])) return;
     rt->metrics.possibleVariants+=candidates;
     layout.recipe=capture(info,layout,pass);
     if (scripts.features.cutout && layout.recipe) remember_uv_source(layout);
@@ -207,9 +210,19 @@ VkPipeline effect_pipeline(GraphicsPipeline &layout,GraphicsPipeline::Variant &e
 
 VkPipeline no_fade_pipeline(GraphicsPipeline &layout,const GraphicsPipeline::Variant *effect,bool wide,bool rain) {
     if (!layout.recipe || !layout.pixelSource || !layout.perVertex[0] || !layout.perVertex[2] ||
-        (layout.ps.outputs!=3 && layout.ps.outputs!=31) ||
-        (effect && (!effect->enabled[rain] || effect->mode==FragmentMode::Script))) return nullptr;
+        (layout.ps.outputs!=3 && layout.ps.outputs!=31 && !layout.ps.cameraFade) ||
+        (effect && (!effect->enabled[rain] || (effect->mode==FragmentMode::Script && !layout.ps.cameraFade)))) return nullptr;
     if (layout.pixelSource->fadeOperand==0) return nullptr;
+    if (effect && effect->mode==FragmentMode::Script) {
+        auto &owner=layout.visibleScripts[wide];
+        if (!owner) {
+            Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
+            owner=std::make_shared<CustomPipeline>();
+            owner->device=rt->device;
+            owner->pipeline=build_variant(layout,layout.recipe->snapshot.info,nullptr,wide,effect,false,true);
+        }
+        return owner->pipeline;
+    }
     auto [it,created]=layout.noFade.try_emplace(std::tuple{effect?effect->mode:FragmentMode::NoFade,wide,rain});
     if (created) {
         Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};

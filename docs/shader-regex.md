@@ -16,3 +16,11 @@ The compiler recognises a guarded, point-sampled mask in a pixel shader replacem
 * On each draw the first enabled rule with a bound script texture supplies the mask. The selected ID travels in a private row following the 256 script rows. The mask uses a separate descriptor so the original t60 and t61 remain available to other SPIR-V edits. Missing textures and inactive parameters leave that draw unchanged.
 
 The runtime keeps the original shader modules and validates the modified SPIR-V before constructing a replacement pipeline. On reload the old commands keep their private pipelines and bindings until the recording is released.
+
+## Conditional camera fade
+
+A second DX11 translation handles a parameter-controlled fade discard. The shader must compute the screen-space noise and the two distance thresholds, and the comparison may only feed the proven discard blocks. Texture-driven hair coverage and unrelated discard branches stay intact.
+
+For depth-only output the original pattern must describe the floor and noise multiplier. Single-output variants additionally require evidence for the corresponding shader family, such as a 3D texture, a flat input, or a structured buffer with a three-component varying and fragment coordinates. When an outline replacement explicitly discards all fragments on binding a mask, that decision applies to the current legacy draw and its texture only. Explicit native material settings take priority.
+
+The shader probe reports converted rules and matching cached modules separately. A shader group can compile successfully without any matching pipeline in the cache.

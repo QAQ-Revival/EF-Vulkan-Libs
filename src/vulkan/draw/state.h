@@ -68,6 +68,7 @@ struct GraphicsPipeline {
     };
     Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
     std::shared_ptr<CustomPipeline> scriptOwners[2];
+    std::shared_ptr<CustomPipeline> visibleScripts[2];
     Variant rain{FragmentMode::Rain};
     std::map<std::tuple<FragmentMode,bool,bool>,VkPipeline> noFade;
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
@@ -81,6 +82,7 @@ struct GraphicsPipeline {
     }
     void clear_script(VkDevice device) {
         for (unsigned i=0;i<2;++i) {
+            visibleScripts[i].reset();
             if (scriptOwners[i]) scriptOwners[i].reset();
             else if (script.pipeline[i][0]) api.DestroyPipeline(device,script.pipeline[i][0],nullptr);
         }

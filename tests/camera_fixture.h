@@ -89,4 +89,13 @@ inline std::vector<uint32_t> assemble(const std::string &text=source) {
         throw std::runtime_error("Invalid camera fixture");
     return words;
 }
+
+inline std::vector<uint32_t> depth_only() {
+    auto text=source;
+    for (const auto *line:{" %color %normal","OpDecorate %color Location 0","OpDecorate %normal Location 1",
+            "%color = OpVariable %pout Output","%normal = OpVariable %pout Output",
+            "OpStore %color %white","OpStore %normal %white"})
+        text.erase(text.find(line),std::string_view(line).size());
+    return assemble(text);
+}
 }

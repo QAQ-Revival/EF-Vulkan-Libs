@@ -34,6 +34,7 @@ struct Interface {
     std::array<VkFormat,16> inputFormat{},outputFormat{};
     bool complexIO{};
     bool instanceIndex{},position{};
+    bool cameraFade{},flatInput{},linearXYZ{},sampled3D{},fragCoord{};
     bool lodCopy{};
     std::vector<float> scalarProducts;
 };

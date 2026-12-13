@@ -17,6 +17,7 @@
 #include "pose_gate_fixture.h"
 #include "gpu_depth_fixture.h"
 #include "mask_fixture.h"
+#include "fade_fixture.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (0)
 #define VK(expr) CHECK((expr) == VK_SUCCESS)
@@ -231,6 +232,7 @@ ${end} = OpLabel\n
     glow.write(ef::crc32c(indices+9,6),retain);
     custom_graphics_fixture(ef::crc32c(indices+30,6));
     mask_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
+    fade_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     vertex_draw_fixture(ef::crc32c(vertices,sizeof(vertices)));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -503,7 +505,9 @@ ${end} = OpLabel\n
     std::string clipError;
     auto clip=shader(d,ef::compile_hlsl("void main(float4 p:SV_Position){if (p.y<16) discard;}",
         VK_SHADER_STAGE_FRAGMENT_BIT,clipError,false));
-    CHECK(clip && depth.create(d,mem,pi,clip));
+    auto fadeShader=shader(d,camera_fixture::depth_only());
+    CHECK(clip && fadeShader && depth.create(d,mem,pi,clip,fadeShader));
+    DestroyShaderModule(d,fadeShader,nullptr);
     DestroyShaderModule(d,clip,nullptr);
     // Only the original pipeline survives. A later Mod draw must use
     // private copies, even after the game releases its shader modules.
@@ -518,7 +522,7 @@ ${end} = OpLabel\n
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
-    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+2,totalQueries=maskQuery+3;
+    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,totalQueries=maskQuery+3;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -702,7 +706,7 @@ ${end} = OpLabel\n
     CHECK(samples[queries+3]*4==samples[0] && samples[queries+4]==samples[0]);
     CHECK(!samples[fadeQuery] && samples[fadeQuery+1]==samples[0]);
     CHECK(samples[fadeQuery+2]*2==samples[0] && !samples[fadeQuery+3]);
-    CHECK(metrics.noFade==2 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
+    CHECK(metrics.noFade==3 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
     CHECK(samples[meshQuery]==samples[0]+samples[0]/2);
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
     for (u32 i=topQuery;i<refQuery;++i) CHECK(samples[i]*4==samples[queries+3]);
@@ -713,6 +717,7 @@ ${end} = OpLabel\n
     CHECK(samples[poseQuery]==samples[0] && samples[poseQuery+1]==samples[0]);
     CHECK(samples[poseQuery+2]*4==samples[0] && samples[poseQuery+3]*2==samples[0]);
     CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);
+    CHECK(!samples[depthQuery+2] && samples[depthQuery+3]==samples[0] && !samples[depthQuery+4]);
     CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);

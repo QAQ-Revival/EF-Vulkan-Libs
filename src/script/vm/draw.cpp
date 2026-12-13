@@ -86,10 +86,12 @@ void Machine::capture(Packet &packet) {
     }
     if (native && native->applied) {
         native->capture(*input,packet);
-        packet.noFade=native->noFade.value_or(material && material->fadeSwitch && read(material->fadeSwitch)!=0);
+        packet.noFade=native->noFade.value_or(input->fade?cs.params[input->fade->parameter]!=0:
+            material && material->fadeSwitch && read(material->fadeSwitch)!=0);
         return;
     }
     if (out->nativeOnly) return;
+    if (input->fade) packet.noFade=cs.params[input->fade->parameter]!=0;
     if (program.stats.maskRules) for (size_t i=0;i<program.patches.size();++i) {
         auto &mask=program.patches[i].mask;
         if (!mask || cs.params[mask->parameter*4+mask->lane]!=mask->value) continue;
@@ -135,6 +137,11 @@ void Machine::emit(const Instruction &cmd) {
         if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
     }
     if (instances && d.count) {
+        // A legacy outline can discard every fragment when a mask exists.
+        // This belongs to this one emitted draw, never the whole trigger.
+        if (const auto &guard=input->fade;guard && !out->nativeOnly && !drawing &&
+            guard->maskSwitch>=0 && guard->maskSlot>=0 && cs.params[guard->maskSwitch]!=0 &&
+            slots.ps[guard->maskSlot].original<0 && slots.ps[guard->maskSlot].data && slots.ps[guard->maskSlot].data->image) return;
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         packet.nonIndexed=nonIndexed;
         capture(packet);

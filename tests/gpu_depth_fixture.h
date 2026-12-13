@@ -8,10 +8,10 @@ struct DepthFixture {
     VkImageView view{};
     VkRenderPass pass{};
     VkFramebuffer frame{};
-    VkPipeline pure{},clipped{};
+    VkPipeline pure{},clipped{},faded{};
 
     bool create(VkDevice d,const VkPhysicalDeviceMemoryProperties &mem,VkGraphicsPipelineCreateInfo info,
-                VkShaderModule clip) {
+                VkShaderModule clip,VkShaderModule fade) {
         using namespace ef::vk;
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType=VK_IMAGE_TYPE_2D;ci.format=VK_FORMAT_D32_SFLOAT;
@@ -50,7 +50,9 @@ struct DepthFixture {
         info.pStages=stages;info.stageCount=1;
         if (onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&pure)) return false;
         stages[1].module=clip;info.stageCount=2;
-        return onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&clipped)==VK_SUCCESS;
+        if (onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&clipped)) return false;
+        stages[1].module=fade;
+        return onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&faded)==VK_SUCCESS;
     }
 
     void record(VkCommandBuffer cmd,VkQueryPool qp,ef::u32 query) {
@@ -62,6 +64,12 @@ struct DepthFixture {
             onCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
             vkCmdBeginQuery(cmd,qp,query,0);
             onCmdDrawIndexed(cmd,3,1,9,0,4);
+            vkCmdEndQuery(cmd,qp,query++);
+        }
+        onCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,faded);
+        for (ef::u32 i=0;i<3;++i) {
+            vkCmdBeginQuery(cmd,qp,query,0);
+            onCmdDrawIndexed(cmd,3,1,30,0,36+i);
             vkCmdEndQuery(cmd,qp,query++);
         }
         vkCmdEndRenderPass(cmd);
@@ -76,6 +84,7 @@ struct DepthFixture {
         using namespace ef::vk;
         onDestroyPipeline(d,pure,nullptr);
         onDestroyPipeline(d,clipped,nullptr);
+        onDestroyPipeline(d,faded,nullptr);
         onDestroyFramebuffer(d,frame,nullptr);
         onDestroyRenderPass(d,pass,nullptr);
         vkDestroyImageView(d,view,nullptr);
