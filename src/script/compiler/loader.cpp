@@ -53,6 +53,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
             if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
             if (candidate.stats.features.menuActions && !features.menuActions) return "missing menu-actions capability";
+            if (candidate.stats.features.menuInput && !features.menuInput) return "missing menu-input capability";
             if (candidate.stats.features.cameraFade && !features.cameraFade) return "missing camera-fade capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }

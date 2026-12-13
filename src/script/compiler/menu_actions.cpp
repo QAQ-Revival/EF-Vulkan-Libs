@@ -40,6 +40,9 @@ struct MenuGraph {
         for (auto i:list->second.code) {
             switch (i.op) {
             case Op::Set:
+                // The VM's expression zero is the default initializer for
+                // a bare local declaration. Missing global values stay invalid.
+                if (!i.b && program.symbols[i.a].name.starts_with('#')) break;
                 if (!variable(i.a) || !scalar(i.b)) throw Fault{"non-scalar menu assignment"};
                 break;
             case Op::Branch:

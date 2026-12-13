@@ -116,7 +116,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
     auto hit=[&](Point p) {
         for (size_t i=model.controls.size();i>0;--i) {
             const auto &c=model.controls[i-1];
-            if (!visible(c) || (!c.slider && c.primary==none && c.secondary==none)) continue;
+            if (!visible(c) || (!c.slider && !c.pad && c.primary==none && c.secondary==none)) continue;
             if (contains(geometry.pixels(c.area),p)) return c.enabled?Id(i-1):none;
         }
         return none;
@@ -134,6 +134,15 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         edits.push_back({s.field,s.origin+fraction*s.length});
         if (s.yField!=none) edits.push_back({s.yField,s.y});
     };
+    auto apply=[&](Id action) {
+        if (action==none) return;
+        if (action>=model.actions.size()) {valid=false;return;}
+        const auto &a=model.actions[action];
+        edits.insert(edits.end(),a.fields.begin(),a.fields.end());
+        if (a.command!=none) commands.push_back(a.command);
+        if (a.page!=none) nextPage=a.page;
+        dismiss|=a.close;
+    };
     auto activate=[&](bool padInput,bool secondary,bool hold) {
         usingPad=padInput;
         // A reset or pad action must not be overwritten by a held mouse.
@@ -142,19 +151,16 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         const auto index=hit(point);
         if (index==none) return;
         const auto &c=model.controls[index];
+        if (c.pad && !secondary) {
+            if (!padInput) drag=index;
+            return;
+        }
         if (c.slider && !secondary) {
             if (padInput) slide(c,point);
             else drag=index;
         }
         if (hold) return;
-        const auto action=secondary?c.secondary:c.primary;
-        if (action==none) return;
-        if (action>=model.actions.size()) {valid=false;return;}
-        const auto &a=model.actions[action];
-        edits.insert(edits.end(),a.fields.begin(),a.fields.end());
-        if (a.command!=none) commands.push_back(a.command);
-        if (a.page!=none) nextPage=a.page;
-        dismiss|=a.close;
+        apply(secondary?c.secondary:c.primary);
     };
     const auto launcher=[&] {
         return active && !open && input.character && model.opener && model.opener->visible &&
@@ -199,10 +205,25 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
             break;
         }
     }
-    if (!open || !down || cancelDrag) drag=none;
-    if (drag!=none) slide(model.controls[drag],cursor);
-
     Result result;
+    if (!open || !down || cancelDrag || dismiss || (nextPage!=none && nextPage!=page)) drag=none;
+    if (drag!=none) {
+        const auto &c=model.controls[drag];
+        if (!c.pad) slide(c,cursor);
+        else {
+            const auto r=geometry.pixels(c.area);
+            if (!usable(r)) valid=false;
+            else {
+                // Do not clamp axes independently. A wheel needs the original
+                // direction even when the pointer is outside the rectangle.
+                edits.push_back({c.pad->x,(cursor.x-r.x)/r.width});
+                edits.push_back({c.pad->y,(cursor.y-r.y)/r.height});
+                edits.push_back({c.pad->held,1.f});
+                result.heldField=c.pad->held;
+                apply(c.primary);
+            }
+        }
+    }
     result.changes=valid?evaluate(edits,values,model.aspect):Changes{false,{}};
     if (result.changes.valid && !commands.empty()) {
         result.changes.valid=input.commit && input.commit(result.changes,commands);

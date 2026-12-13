@@ -35,8 +35,8 @@ void binding(menu::Definition &menu,SV name,const std::vector<string> &args) {
     else if (name=="accept") b.event=Accept;
     else if (name=="alternate") b.event=Alternate;
     else if (name=="close") b.event=Close;
-    else if (name=="shortcut" && args.size()>=2) {
-        b.event=Shortcut;b.gate=Gate::Character;b.page=index(args[0]);begin=1;
+    else if ((name=="shortcut" || name=="active_shortcut") && args.size()>=2) {
+        b.event=Shortcut;b.gate=name=="shortcut"?Gate::Character:Gate::Active;b.page=index(args[0]);begin=1;
     } else if (name=="move" && args.size()>=3) {
         b.event=Move;b.step={scalar(args[0]),scalar(args[1])};begin=2;
     } else throw Fault{"invalid menu binding"};
@@ -50,6 +50,7 @@ void Compiler::load_menu(const File &file,const Section &section) {
     model.owner=Id(program.menus.size()+1);
     model.design={1920,1080};
     Id enabled{},character{};
+    bool hasBounds=false;
     std::vector<Id> variables;
     std::unordered_map<Id,Id> fields;
     std::unordered_map<string,Id> actions;
@@ -98,6 +99,7 @@ void Compiler::load_menu(const File &file,const Section &section) {
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(lower(line));
         const auto args=split(value);
+        if (key=="active_shortcut" || key=="cursor_bounds" || key=="drag") program.stats.features.menuInput=true;
         if (key=="active") enabled=expression(value);
         else if (key=="character") character=expression(value);
         else if (key=="page") model.firstPage=index(value);
@@ -105,11 +107,17 @@ void Compiler::load_menu(const File &file,const Section &section) {
         else if (key=="canvas" && args.size()==4) model.canvas={rectangle(args,0),menu::Unit::Normalized};
         else if (key=="aspect") model.aspect=scalar(value);
         else if (key=="cursor" && args.size()==2) model.padStart={scalar(args[0]),scalar(args[1])};
-        else if (key=="panel" || key=="button" || key=="slider" || key=="opener") {
+        else if (key=="cursor_bounds" && args.size()==4 && !hasBounds) {
+            model.padMin={scalar(args[0]),scalar(args[1])};model.padMax={scalar(args[2]),scalar(args[3])};
+            if (model.padMin.x>model.padMax.x || model.padMin.y>model.padMax.y)
+                throw Fault{"invalid menu cursor bounds"};
+            hasBounds=true;
+        } else if (key=="panel" || key=="button" || key=="slider" || key=="opener" || key=="drag") {
             const bool opener=key=="opener";
             const size_t off=opener?0:1;
             if ((opener && args.size()!=5) || (key=="panel" && args.size()!=6) ||
                 (key=="button" && args.size()!=7 && args.size()!=8) ||
+                (key=="drag" && args.size()!=10 && args.size()!=11) ||
                 (key=="slider" && args.size()!=9 && args.size()!=10)) throw Fault{"invalid menu control"};
             menu::Control c;
             c.id=Id(model.controls.size()+1);
@@ -122,6 +130,12 @@ void Compiler::load_menu(const File &file,const Section &section) {
             if (key=="button") {
                 c.primary=action(args[6]);
                 if (args.size()==8) c.secondary=action(args[7]);
+            } else if (key=="drag") {
+                c.pad=menu::DragPad{field(args[6]),field(args[7]),field(args[8])};
+                if (c.pad->x==c.pad->y || c.pad->held==c.pad->x || c.pad->held==c.pad->y)
+                    throw Fault{"duplicate menu drag variable"};
+                c.primary=action(args[9]);
+                if (args.size()==11) c.secondary=action(args[10]);
             } else if (key=="slider") {
                 const auto origin=scalar(args[7]),length=scalar(args[8])-origin;
                 const auto inset=args.size()==10?scalar(args[9]):0.f;
@@ -136,7 +150,9 @@ void Compiler::load_menu(const File &file,const Section &section) {
     }
     if (!enabled || model.controls.empty() || model.design.x<=0 || model.design.y<=0)
         throw Fault{"incomplete native menu"};
-    model.padMax=model.design;
+    if (!hasBounds) model.padMax=model.design;
+    model.padStart.x=std::clamp(model.padStart.x,model.padMin.x,model.padMax.x);
+    model.padStart.y=std::clamp(model.padStart.y,model.padMin.y,model.padMax.y);
     auto ensure=[&](menu::Event type,menu::Gate gate,string key) {
         if (std::none_of(model.bindings.begin(),model.bindings.end(),[&](auto &b){return b.event==type;}))
             model.bindings.push_back({type,gate,{std::move(key)}});

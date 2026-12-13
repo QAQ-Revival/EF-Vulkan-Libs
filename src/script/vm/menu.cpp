@@ -1,4 +1,5 @@
 #include "machine.h"
+#include <algorithm>
 
 namespace ef::script {
 void Machine::update_menus() {
@@ -14,6 +15,7 @@ void Machine::update_menus() {
     for (auto &panel:program.menus) {
         budget=500000;
         try {
+            if (panel.held) set(std::exchange(panel.held,0),0.f);
             event.active=!occupied && eval(panel.enabled)!=0;
             event.character=event.active && (!panel.character || eval(panel.character)!=0);
             auto &values=panel.values;
@@ -38,6 +40,12 @@ void Machine::update_menus() {
             auto result=panel.controller.update(event,menuFocus,values);
             if (!result.changes.valid) throw Fault{"invalid native menu action"};
             for (auto edit:result.changes.writes) set(panel.variables.at(edit.field),edit.value);
+            if (result.heldField!=menu::none) {
+                const auto id=panel.variables.at(result.heldField);
+                if (result.open && std::any_of(result.items.begin(),result.items.end(),[](const auto &i){return i.dragging;}))
+                    panel.held=id;
+                else set(id,0.f);
+            }
             // A shortcut can transfer focus to a different menu in this
             // frame. Only its controls should cover the legacy overlay.
             if (result.open) menu.resize(begin);

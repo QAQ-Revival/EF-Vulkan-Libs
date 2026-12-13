@@ -51,6 +51,7 @@ struct Slider {
     Id yField=none;
     float y{};
 };
+struct DragPad {Id x,y,held;};
 struct Control {
     Id id;
     Area area;
@@ -59,6 +60,7 @@ struct Control {
     Id primary=none,secondary=none; // indices in Definition::actions
     std::optional<Slider> slider;
     bool visible=true,enabled=true;
+    std::optional<DragPad> pad;
 };
 
 enum class Gate { Active, Open, Character };
@@ -112,6 +114,7 @@ struct Result {
     Point pad{};
     Changes changes;
     std::vector<Item> items;
+    Id heldField=none;
 };
 
 // Keep one controller per loaded definition. Share Focus across all controllers

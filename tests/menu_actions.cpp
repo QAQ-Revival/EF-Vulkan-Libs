@@ -39,8 +39,9 @@ post $post=$result
     auto commands=[&](const char *body) {
         std::ofstream(pack/"commands.efvk")<<R"(namespace=Logic
 [CommandListChoose]
+local $seed
 local $which=$\Panel\ear
-if $which
+if $which && $seed==0
     $\Panel\hat=0
 endif
 run=CommandListPublish

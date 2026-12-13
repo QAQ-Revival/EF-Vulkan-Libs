@@ -62,4 +62,18 @@ if $ears
 endif
 ```
 
-The callback sees the edited values before the page changes and before the frame's `Present post` commands. A callback may use arithmetic, local variables, conditions, pointer coordinates, time and static calls to other unique command lists in the same native package. The loader checks all branches and nested targets, including those defined in later entries. Resource operations, rendering, compute dispatches and recursion are invalid. A runtime conflict or invalid assignment rolls the edit group back, including pending persistence changes.
+The callback sees the edited values before the page changes and before the frame's `Present post` commands. A callback may use arithmetic, local variables, conditions, pointer coordinates, time and static calls to other unique command lists in the same native package. Local declarations without an initializer start at zero. The loader checks all branches and nested targets, including those defined in later entries. Resource operations, rendering, compute dispatches and recursion are invalid. A runtime conflict or invalid assignment rolls the edit group back, including pending persistence changes.
+
+## Pointer pads and independent shortcuts
+
+Declare `menu-input` along with `menu` to use the following fields.
+
+```ini
+active_shortcut=2,ctrl b
+cursor_bounds=150,100,850,400
+drag=2,100,50,200,200,ResourceWheel,$x,$y,$held,NativeActionMove,NativeActionReset
+```
+
+An active shortcut can open a page outside the character screen. Like an explicit character shortcut, it transfers focus between native menus. A focused legacy menu retains priority. The opener still requires the character condition. Cursor bounds are left, top, right and bottom in design units.
+
+A drag starts inside the rectangle and updates the two variables relative to its top-left corner. Its bottom-right corner is (1,1). Coordinates can extend beyond the rectangle during capture so the action can apply a circular limit without losing direction. Use a nonpersistent variable for the held flag. Release, page changes and loss of focus clear it. The move action runs on each captured frame. The optional secondary action can reset the control. Gamepad confirmation does not sample the mouse position.

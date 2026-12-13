@@ -62,7 +62,7 @@ struct Output {
 };
 struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
-    bool identityConfig{},identityOnly{},menuActions{};
+    bool identityConfig{},identityOnly{},menuActions{},menuInput{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

@@ -126,6 +126,7 @@ struct NativeMenu {
     std::vector<Id> variables;
     Id enabled{},character{};
     std::vector<float> values;
+    Id held{};
 };
 
 // Compiled command lists, lookups and the symbols they reference. The
