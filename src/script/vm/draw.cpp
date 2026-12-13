@@ -1,4 +1,5 @@
 #include "machine.h"
+#include "script/redirect.h"
 #include <algorithm>
 
 namespace ef::script {
@@ -75,6 +76,8 @@ void Machine::finish_draw(bool failed) {
 }
 
 void Machine::capture(Packet &packet) {
+    if (!input->normalChecks.empty() && !out->nativeOnly && smooth_normal_enabled())
+        packet.smoothNormal=true;
     if (drawing && drawing->graphics) {
         if (drawing->graphics->redirected) throw Fault{"custom render target"};
         if (drawing->graphics->unsupported) throw Fault{"unsupported graphics stage"};
@@ -105,7 +108,7 @@ void Machine::capture(Packet &packet) {
 void Machine::emit(const Instruction &cmd) {
     if (cmd.op==Op::Caller && !input) return;
     if (!out || !input) throw Fault{"draw outside a render pass"};
-    if (out->draws.size()>=1024) throw Fault{"draw count"};
+    if (out->draws.size()+(input->redirect?input->redirect->commands.size():0)>=1024) throw Fault{"draw count"};
     Draw d{};
     u32 instances=1,start=0;
     const bool nonIndexed=cmd.op==Op::Render || (cmd.op==Op::Caller && input->vertices);
@@ -129,6 +132,15 @@ void Machine::emit(const Instruction &cmd) {
         if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
     }
     if (instances && d.count) {
+        if (drawing && drawing->graphics && drawing->graphics->redirected) {
+            if (!input->redirect) throw KeepOriginal{};
+            auto redirected=std::make_unique<Packet>(slots,d,instances,start);
+            redirected->graphics=drawing->graphics;
+            redirected->params=std::make_shared<std::array<float,1024>>(cs.params);
+            redirected->nonIndexed=nonIndexed;
+            if (!input->redirect->stage(out->draws.size(),targets,std::move(redirected))) throw KeepOriginal{};
+            return;
+        }
         // A legacy outline can discard every fragment when a mask exists.
         // This belongs to this one emitted draw, never the whole trigger.
         if (const auto &guard=input->fade;guard && !out->nativeOnly && !drawing &&
@@ -167,7 +179,13 @@ static bool changed_bindings(const Slots &slots) {
 Output Machine::execute(const Input &draw) {
     Output result;
     auto it=program.triggers.find(draw.hash);
-    if (it==program.triggers.end()) return result;
+    if (draw.redirectAfterCopy) {
+        if (!draw.redirect || !program.stats.opaqueTranslucency || !program.translucency.composite ||
+            !draw.resolve || draw.vertices!=3 || draw.count || draw.first || draw.base || draw.start || draw.instances!=1 ||
+            draw.outputs!=1 || draw.depth) return result;
+    } else if (it==program.triggers.end()) return result;
+    RedirectBatch::Scope redirects(draw.redirect);
+    if (!redirects.owns(draw.redirect)) return result;
     // Clear the registers materialized by the last draw. Avoid building
     // temporary arrays of empty views for every unused shader slot.
     auto unbind=[](auto &range) {
@@ -195,9 +213,23 @@ Output Machine::execute(const Input &draw) {
         }
     } scope{*this};
     budget=500000;
-    if (draw.number) serial=draw.number; else ++serial;
+    if (!draw.redirectAfterCopy) {
+        if (draw.number) serial=draw.number; else ++serial;
+    }
     try {
         material=nullptr;
+        if (draw.redirectAfterCopy) {
+            // Run just the deferred post list. No hash lookup, ordinary
+            // shader callbacks or second draw of the depth-copy triangle.
+            const auto post=program.translucency.composite;
+            if (target(post)!=post) throw KeepOriginal{};
+            run(post);
+            if (aborted || result.skip || !result.draws.empty() || !materialStack.empty() ||
+                !redirects.pending() || !redirects.finish(draw,result,frameNo)) throw KeepOriginal{};
+            result.matched=true;
+            scope.failed=false;
+            return result;
+        }
         // The same shader can serve native and legacy characters. Keep the
         // legacy material callbacks only for draws with a legacy participant.
         result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
@@ -214,10 +246,11 @@ Output Machine::execute(const Input &draw) {
             ++program.stats.matches;
             run(t.command);
         }
-        if (result.matched && result.draws.empty() && !result.skip) {
+        if (result.matched && result.draws.empty() && !result.skip && !redirects.pending()) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
-            if (changed_bindings(slots) || (native && native->bind(draw,nullptr))) {
+            if (changed_bindings(slots) || (native && native->bind(draw,nullptr)) ||
+                (!result.nativeOnly && smooth_normal_enabled())) {
                 emit({Op::Caller});
                 result.skip=true;
             }
@@ -226,6 +259,7 @@ Output Machine::execute(const Input &draw) {
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
+        if ((aborted && redirects.pending()) || !redirects.finish(draw,result,frameNo)) throw KeepOriginal{};
     } catch (const KeepOriginal &) {
         result.poses.reset();
         // Keep the identity observations across frames. Roll back all

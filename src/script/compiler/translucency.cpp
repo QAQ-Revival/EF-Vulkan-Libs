@@ -43,5 +43,35 @@ void Compiler::init_translucency(const File &file) {
     draw.front().op=Op::Translucent;
     program.translucency={resolve("resourcemask"),resolve("$alpha"),resolve("$mask_channel"),
                           resolve("$mask_invert"),resolve("$vs_kind")};
+
+    // An explicitly provided offscreen recorder may select only the guarded
+    // translucent branch. Keep the unconditional fully opaque call untouched.
+    if (!has("commandlistdraw",{"run=commandlistcapture"}) ||
+        !has("commandlistcapture",{"run=customshadercaptureback","run=customshadercapturefront"}) ||
+        !has("commandlistcapture",{"run=customshaderalphaback","run=customshaderalphafront"}) ||
+        !has("commandlistcomposite",{"run=customshadercomposite"}) ||
+        !std::any_of(program.predicates.begin(),program.predicates.end(),
+                     [](const auto &rule){return rule.name=="shaderregexefmittldepthcopy" && rule.compositePoint;})) return;
+    for (auto name:{"customshaderfillmask","customshadercaptureback","customshadercapturefront",
+                    "customshaderglowback","customshaderglowfront","customshaderalphaback",
+                    "customshaderalphafront","customshadercomposite"}) {
+        auto it=program.lists.find(resolve(name));
+        if (it==program.lists.end() || !it->second.graphics || it->second.graphics->unsupported ||
+            it->second.graphics->target.route!=TargetRoute::Resource) return;
+    }
+    auto &code=program.lists.at(resolve("commandlistdraw")).code;
+    const auto fallback=resolve("$fallback"),opaque=resolve("commandlistdrawopaque");
+    Instruction *call=nullptr;
+    for (size_t i=1;i<code.size();++i) {
+        auto &test=code[i-1],&next=code[i];
+        if (test.op!=Op::Branch || test.c || next.op!=Op::Call || next.a!=opaque || next.c!=Inherit) continue;
+        const auto &expr=program.exprs[test.a];
+        if (expr.op!=Code::Value || expr.a!=fallback) continue;
+        if (call) return;
+        call=&next;
+    }
+    if (!call) return;
+    *call={Op::CaptureOrOpaque,opaque,resolve("commandlistcapture")};
+    program.translucency.composite=resolve("commandlistcomposite");
 }
 } // namespace ef::script

@@ -86,16 +86,38 @@ std::string shader_declarations(const Interface &s,bool pixelInputs) {
     return text;
 }
 
+static std::string vertex_declarations(const Interface &vs) {
+    if (!vs.position || vs.complexIO) return {};
+    auto result=shader_declarations(vs);
+    for (u32 i=0;i<vs.inputFormat.size();++i) {
+        auto width=components(vs.inputFormat[i]);
+        if (!width.empty()) result+="dcl_input v"+std::to_string(i)+"."+std::string(width)+"\n";
+    }
+    result+="dcl_output_siv o0.xyzw, position\n";
+    for (u32 i=0;i<vs.outputFormat.size();++i) {
+        auto width=components(vs.outputFormat[i]);
+        if (!width.empty()) result+="dcl_output o"+std::to_string(i+1)+"."+std::string(width)+"\n";
+    }
+    return result;
+}
+
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
                                  std::span<const TextureSample> samples,ShadowSample single) {
     ShaderMatches result;
     for (bool vertex:{true,false}) {
         const auto &shader=vertex?vs:ps;
         if (shader.stage!=(vertex?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT)) continue;
-        std::string evidence;
+        std::string evidence,vertexHeader;
         auto &filter=vertex?result.vertex:result.pixel;
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
+            if (rule.normal) {
+                if (!vertex) continue;
+                if (vertexHeader.empty()) vertexHeader=vertex_declarations(shader);
+                if (!vertexHeader.empty() && apply_pattern(vertexHeader,rule.normal->header,{}))
+                    result.normalChecks.emplace_back(rule.normal->parameter,rule.normal->value);
+                continue;
+            }
             if (rule.fade && (vertex || result.fade || !matches_fade(shader,rule.fade->scope))) continue;
             if (rule.single && (vertex || result.single || single.role!=rule.single->role ||
                 single.slot<0 || size_t(single.slot)>=shader.t.size())) continue;

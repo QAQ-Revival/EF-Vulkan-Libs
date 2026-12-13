@@ -8,6 +8,7 @@ struct PipelineRecipe {
     std::shared_ptr<RenderPass> pass;
     std::array<std::shared_ptr<GraphicsShader>,2> sources;
     std::shared_ptr<GraphicsShader> depthFragment;
+    std::optional<std::vector<u32>> normalProgram;
     bool depthTried{};
     const VkViewport *viewport(const RecordedRaster &recorded,RasterMode mode) const {
         const auto *vp=snapshot.info.pViewportState;

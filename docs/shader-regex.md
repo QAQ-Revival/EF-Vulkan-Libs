@@ -32,3 +32,9 @@ For conditional texture substitutions the compiler follows the loaded parameter 
 When a file also declares a compatible Vulkan material route, that route owns the callbacks. Matching SPIR-V effects take precedence. A single redirected rain sample uses the combined native shader so unrelated reads of the original texture survive. Incompatible slots or additional instructions are reported by the shader probe.
 
 Single-target shadow draws need one texture sample at UV0 and a verified comparison controlling a discard. A red channel tested against a material threshold selects the discard map. Alpha multiplied by a uniform and tested against a second uniform selects the diffuse texture. Extra samples, unrelated branches and a binding shared with the vertex stage prevent the substitution.
+
+## Vertex normal selection
+
+For the conditional smooth normal pattern the compiler keeps the original declaration checks and the parameter comparison. The draw must also have a matching vertex shader. A material flag in the last row of CB3 must select a three-component vector derived from the two-channel colour and the square root of one minus its clamped squared length. The comparison must control just that selection.
+
+The enabled variant changes the comparison in a private vertex module. Other reads of the uniform, pending recordings and the original shader remain intact. A missing proof, a second selected value, a side effect in the branch or an explicit replacement vertex program leaves the original selection in place.

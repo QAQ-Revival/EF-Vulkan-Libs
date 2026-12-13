@@ -19,14 +19,15 @@ struct SampleGraph {
     };
     std::vector<Id> ids;
     u32 cursor{5};
-    bool fragment{},functions{};
+    SpvExecutionModel model=SpvExecutionModelFragment;
+    bool entry{},functions{};
 
     spv_result_t record(const spv_parsed_instruction_t &ins) {
         const auto p=ins.words;
         if (ins.result_id>=ids.size() || ids[ins.result_id].word) return SPV_ERROR_INVALID_ID;
         if (ins.opcode==SpvOpEntryPoint) {
-            if (fragment || p[1]!=SpvExecutionModelFragment) return SPV_ERROR_INVALID_DATA;
-            fragment=true;
+            if (entry || p[1]!=model) return SPV_ERROR_INVALID_DATA;
+            entry=true;
         }
         if (ins.opcode==SpvOpDecorate && ins.num_words==4) {
             if (p[1]>=ids.size()) return SPV_ERROR_INVALID_ID;
@@ -47,7 +48,8 @@ struct SampleGraph {
     }
 
     template<class Visitor>
-    bool parse(Words input,Visitor visit) {
+    bool parse(Words input,Visitor visit,SpvExecutionModel expected=SpvExecutionModelFragment) {
+        model=expected;
         if (input.size()<5 || input.size()>UINT32_MAX || input[0]!=SpvMagicNumber ||
             !input[3] || input[3]>kDefaultMaxIdBound) return false;
         words=input;
@@ -60,7 +62,7 @@ struct SampleGraph {
                 auto status=pass.graph.record(*ins);
                 if (status==SPV_SUCCESS) pass.visit(*ins);
                 return status;
-            },nullptr)==SPV_SUCCESS && fragment;
+            },nullptr)==SPV_SUCCESS && entry;
     }
 
     const u32 *op(u32 id,SpvOp code,u32 count=0) const {

@@ -160,7 +160,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     if (packet.blendConstants && in.outputs) {
         draw.step="constant-blend";
         if (!prepare_blend(cmd,s,layout,packet,draw)) return false;
-    }
+    } else if (packet.smoothNormal && !packet.graphics) apply_normal(cmd,s,layout,packet,draw);
     draw.step="bindings";
     return prepare_sets(cmd,s,layout,slots,draw,poses);
 }

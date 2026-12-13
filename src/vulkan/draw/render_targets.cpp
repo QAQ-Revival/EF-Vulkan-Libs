@@ -171,7 +171,10 @@ ef::View target_view(const CommandState &s,const PassTargets &targets,u32 slot) 
     auto found=rt->desc.imageViews.find(attachment_view(s,targets,slot));
     if (found!=rt->desc.imageViews.end()) {
         auto meta=rt->desc.images.find(found->second.image);
-        if (meta!=rt->desc.images.end()) image->identify_game_view(meta->second.serial);
+        if (meta!=rt->desc.images.end()) {
+            image->identify_game_view(meta->second.serial);
+            image->imageViewSerial=found->second.serial;
+        }
     }
     return {image,0,0,int16_t(400+slot)};
 }

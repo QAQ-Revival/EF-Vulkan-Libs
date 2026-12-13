@@ -28,7 +28,7 @@ enum class Op : unsigned char {
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
-    Abort, ResetLimit, CheckRange, FillPool
+    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer
 };
 struct Instruction {
     Op op;
@@ -203,7 +203,7 @@ struct Program {
     std::vector<NativeMenu> menus;
     std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;
-    struct { Id mask{},alpha{},channel{},invert{},kind{}; } translucency;
+    struct { Id mask{},alpha{},channel{},invert{},kind{},composite{}; } translucency;
 
     Id intern(string n) {
         auto [it,added]=names.try_emplace(n,Id(symbols.size()));

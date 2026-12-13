@@ -4,6 +4,7 @@
 
 namespace ef {
 namespace rig {struct PoseLinks;}
+class RedirectBatch;
 using Dispatch = std::function<bool(const std::filesystem::path &, Compute &)>;
 struct DrawArgs {
     u32 count{},first{};
@@ -35,18 +36,28 @@ struct Input {
     std::function<View(std::string_view)> resolve;
     u32 vertices{};
     uint64_t posePass{};
+    std::span<const std::pair<u32,float>> normalChecks;
     std::optional<FadeRule> fade;
     std::optional<SingleRule> single;
+    RedirectBatch *redirect{};
+    // Set by an explicit, verified depth-copy completion, never by Present.
+    bool redirectAfterCopy{};
 };
 struct Glow {
     View texture;
     std::array<float,4> shift{0,0,0,1};
+};
+enum class TargetRoute { Inherit, BackBuffer, Resource, Unsupported };
+struct TargetBinding {
+    TargetRoute route{};
+    bool viewport{},uncached{},depth{},secondaryMask{};
 };
 struct GraphicsPass {
     std::filesystem::path vertex,pixel;
     std::vector<std::pair<std::string,std::string>> states;
     bool redirected{},unsupported{};
     std::optional<std::array<u32,4>> blendExpressions;
+    TargetBinding target;
     bool vertex_only() const {
         return !vertex.empty() && pixel.empty() && states.empty() && !redirected && !unsupported;
     }
@@ -70,6 +81,7 @@ struct Packet {
     bool nonIndexed{};
     u32 maskRule{};
     std::optional<std::array<float,4>> blendConstants;
+    bool smoothNormal{};
 };
 struct Output {
     std::vector<Packet> draws;
@@ -89,7 +101,7 @@ struct Statistics {
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
-    size_t maskRules{},fadeRules{},singleRules{},materialRules{};
+    size_t maskRules{},fadeRules{},singleRules{},materialRules{},normalRules{};
     bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};

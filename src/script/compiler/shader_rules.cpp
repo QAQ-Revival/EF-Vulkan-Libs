@@ -129,6 +129,17 @@ void Compiler::load_shader_rules(const File &f) {
             continue;
         }
         if (!routing.empty()) continue;
+        if (vertex && !fragment && !hasFilter && actions.lines.empty() && sections.empty() &&
+            patterns.size()==1 && replacements==1) {
+            if (auto gate=normal_gate(rule,replacement)) {
+                ShaderPredicate p;
+                p.name=group.name;p.vertex=true;p.normal=std::move(gate);
+                program.predicates.push_back(std::move(p));
+                ++program.stats.normalRules;
+                ++program.stats.shaderPredicates;
+                continue;
+            }
+        }
         if (fragment && !vertex && !hasFilter && actions.lines.empty() && sections.empty() &&
             patterns.size()==1 && replacements==1 && !replacement.empty()) {
             rule.mask=mask_rule(rule,replacement);

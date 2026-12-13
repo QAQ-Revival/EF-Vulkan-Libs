@@ -1,6 +1,7 @@
 #include "constant_blend.h"
 #include "pipeline_recipe.h"
 #include "variant_build.h"
+#include "shader/normal_gate.h"
 #include "vulkan/runtime_state.h"
 #include <algorithm>
 
@@ -100,37 +101,71 @@ struct BlendState {
 };
 }
 
-bool prepare_blend(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &g,
-                   const Packet &packet,BatchDraw &draw) {
+static const std::vector<u32> *normal_program(GraphicsPipeline &g) {
+    if (!g.recipe) return nullptr;
+    auto &recipe=*g.recipe;
+    if (!recipe.normalProgram) {
+        auto &result=recipe.normalProgram.emplace();
+        const auto &info=recipe.snapshot.info;
+        for (u32 i=0;i<info.stageCount;++i) {
+            const auto &s=info.pStages[i];
+            if (s.stage!=VK_SHADER_STAGE_VERTEX_BIT || !recipe.sources[i] || s.pSpecializationInfo ||
+                !s.pName || std::string_view(s.pName)!="main") continue;
+            result=smooth_normal(recipe.sources[i]->original,g.vs);
+            break;
+        }
+    }
+    return recipe.normalProgram->empty()?nullptr:&*recipe.normalProgram;
+}
+
+static bool prepare_state(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &g,
+                          const Packet &packet,BatchDraw &draw,bool blend) {
+    const auto *normal=packet.smoothNormal?normal_program(g):nullptr;
+    if (!blend && !normal) return true;
     // No command should be emitted when the original dynamic value is
     // unknown, or when a pending setter would be lost on a static rebind.
-    if (!packet.blendConstants || !packet.graphics || !packet.graphics->blendExpressions ||
-        !s.pipeline || !g.recipe || !g.layout || !(draw.extra?g.layout->extended:g.layout->layout) ||
-        !api.CmdSetBlendConstants || !api.CmdBindPipeline || g.dynamicBlend!=s.blendConstants.has_value()) return false;
+    if (!s.pipeline || !g.recipe || !g.layout || !(draw.extra?g.layout->extended:g.layout->layout) ||
+        !api.CmdBindPipeline) return false;
+    if (blend && (!packet.blendConstants || !packet.graphics || !packet.graphics->blendExpressions ||
+        !api.CmdSetBlendConstants || g.dynamicBlend!=s.blendConstants.has_value())) return false;
     Source source;
     if (!select(g,draw,source)) return false;
     const auto base=draw.pipeline;
-    auto found=std::find_if(g.blends.begin(),g.blends.end(),[base](const auto &item){return item.first==base;});
-    if (found==g.blends.end()) {
-        auto &slot=g.blends.emplace_back(base,nullptr);
+    auto &cache=normal?(blend?g.normalBlends:g.normals):g.blends;
+    auto found=std::find_if(cache.begin(),cache.end(),[base](const auto &item){return item.first==base;});
+    if (found==cache.end()) {
+        auto &slot=cache.emplace_back(base,nullptr);
         ++rt->metrics.customRejected;
         Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
         auto info=g.recipe->snapshot.info;
         BlendState state;
-        if (!state.apply(info,g)) return false;
+        if (blend && !state.apply(info,g)) return false;
         auto owner=std::make_shared<CustomPipeline>();
         owner->device=rt->device;
         PipelineOverrides edits;
+        if (normal && !(edits.vs=variant_module(*normal))) return false;
         owner->pipeline=build_variant(g,info,nullptr,draw.wide,source.effect,source.rain,draw.noFade,&edits);
         if (!owner->pipeline) return false;
         --rt->metrics.customRejected;
         slot.second=std::move(owner);
-        found=std::prev(g.blends.end());
+        found=std::prev(cache.end());
     }
     if (!found->second) return false;
     rt->recordings[cmd].pins.push_back(found->second);
     draw.pipeline=found->second->pipeline;
-    draw.blendConstants=packet.blendConstants;
+    if (blend) draw.blendConstants=packet.blendConstants;
     return true;
+}
+
+bool prepare_blend(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &g,
+                   const Packet &packet,BatchDraw &draw) {
+    return prepare_state(cmd,s,g,packet,draw,true);
+}
+
+void apply_normal(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &g,
+                  const Packet &packet,BatchDraw &draw) {
+    // A rejected vertex proof or unavailable variant must leave the
+    // already prepared mesh and material intact.
+    prepare_state(cmd,s,g,packet,draw,false);
 }
 }

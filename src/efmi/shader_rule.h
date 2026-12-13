@@ -32,6 +32,11 @@ struct FadeRule {
     int maskSwitch=-1,maskSlot=-1;
 };
 enum class SingleShadow { None,Diffuse,Discard };
+struct NormalGate {
+    std::uint32_t parameter{};
+    float value{};
+    std::string header;
+};
 struct SingleRule {
     SingleShadow role{};
     std::uint32_t when{},source{};
@@ -58,6 +63,7 @@ struct ShaderPredicate {
     bool lodCopy{},compositePoint{};
     std::optional<FadeRule> fade;
     std::optional<SingleRule> single;
+    std::optional<NormalGate> normal;
     ShaderCommands commands;
 };
 } // namespace ef

@@ -31,3 +31,11 @@ python tools/draw_report.py ef-vulkan.log --image swap9 --trace --json
 * Image entries use the order `image/extent/DXGI-format/mip/array-layer/hash`. A missing format or hash is shown as zero. Unresolved image views use a capture-local view number. Buffers use `buffer/offset/length`, followed by stride for vertex inputs.
 * The frame header in JSON can include `presents`. Each entry identifies the swapchain generation, image, index, extent, Vulkan format, colour space and driver result. A `groupResult` applies to the whole present call and cannot confirm success for an individual chain. A missing entry leaves the final image unconfirmed.
 * `--trace` walks back to the latest observed writer for each input in recording order. This helps locate candidate passes. It cannot establish submission order, load and blend dependencies, unseen writes, or the brightness of pixel values. An FP16 attachment alone cannot establish native HDR support.
+
+## Redirected render targets
+
+Run `redirect_tests.exe` for the synthetic scope and rollback cases. Pass the directory containing the EFM TTL script as its only argument to verify the eight resource-target passes against the compiled VM. This optional probe uses a temporary caller, synthetic input pixels and a CPU reference compositor. It checks clear order, layer reuse, rejection, depth-view identity and retirement without changing the installed scripts.
+
+A recording owner can supply an `ef::RedirectBatch` for a synchronous transaction. The ordered commands use `beforeDraw` to preserve their position among normal draws. The receiver must reserve the complete batch before accepting it. The post-copy entry additionally checks the frame, dimensions and exact attachment view generations. A rejected transaction restores the previous bindings and keeps the original draw available.
+
+The live renderer keeps the opaque fallback until it can reserve the private attachments and restore the original graphics state. Present handles the back buffer only.

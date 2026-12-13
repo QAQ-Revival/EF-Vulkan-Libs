@@ -177,7 +177,8 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
     const bool legacyFade=scripts.fadeRules && layout.perVertex[2] && layout.ps.outputs<=1 && layout.pixelSource;
     const bool depthMask=scripts.features.cutout && layout.perVertex[2] && !layout.ps.outputs &&
         !layout.ps.inputFormat[0] && layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT;
-    if (!candidates && !((scripts.graphicsPasses || canFade || depthMask || legacyFade) && layout.perVertex[0])) return;
+    if (!candidates && !((scripts.graphicsPasses || scripts.normalRules || canFade || depthMask || legacyFade) &&
+                         layout.perVertex[0])) return;
     rt->metrics.possibleVariants+=candidates;
     layout.recipe=capture(info,layout,pass);
     if (scripts.features.cutout && layout.recipe) remember_uv_source(layout);

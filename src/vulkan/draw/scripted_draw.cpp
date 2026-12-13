@@ -58,6 +58,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
         const auto &matched=*layout.shaderMatches;
         in.shaderCommands=matched.commands;
+        in.normalChecks=matched.normalChecks;
         in.fade=matched.fade;
         if (matched.single) {
             in.single=matched.single;

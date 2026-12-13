@@ -16,6 +16,7 @@ File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &jo
 bool graphics_state(SV key);
 std::optional<MaskRule> mask_rule(const ShaderRule &rule,SV replacement);
 std::optional<FadeRule> fade_rule(const ShaderRule &rule,SV replacement);
+std::optional<NormalGate> normal_gate(const ShaderRule &rule,SV replacement);
 std::optional<SingleRule> single_rule(const ShaderRule &rule,SV replacement);
 bool material_operations(const Section &,const MaterialRule &,size_t checks,size_t redirects);
 std::optional<MaterialRule> material_rule(const ShaderRule &rule,SV replacement,const Section &instructions);

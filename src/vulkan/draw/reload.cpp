@@ -35,6 +35,8 @@ void reload_graphics(bool rulesChanged) {
     for (auto &[_,p]:rt->pipelines) {
         p.custom.clear();
         p.blends.clear();
+        p.normals.clear();
+        p.normalBlends.clear();
         p.shaderMatches.reset();
         if (!rulesChanged) continue;
         // The original shader handle may already be gone. Recipe references

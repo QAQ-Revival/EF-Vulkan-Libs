@@ -202,7 +202,10 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             }
         }
         const VkDescriptorImageInfo *gameImage=nullptr;
-        if (v.original>=0 && v.data->imageViewSerial) {
+        // Attachment views carry serials for target routing too, but are
+        // not SRV donors. Preserve the existing unavailable-image fallback.
+        if (v.original>=0 && v.original<=ef::DrawSlots::source_slot(ef::DrawSlots::PixelViews,127) &&
+            v.data->imageViewSerial) {
             // A REF to another game slot retains its exact view (including
             // swizzles), not a newly allocated image of the same dimensions.
             // Only borrow an image still bound by the game for this draw.

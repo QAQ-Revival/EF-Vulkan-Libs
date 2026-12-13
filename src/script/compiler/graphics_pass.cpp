@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "target.h"
 #include <sstream>
 
 namespace ef::script {
@@ -38,7 +39,7 @@ bool constant_blend(const GraphicsPass &pass,std::array<SV,4> &values) {
 
 void Compiler::graphics_pass(List &list,const Section &section,const fs::path &dir) {
     auto pass=std::make_shared<GraphicsPass>();
-    bool draws=false;
+    bool draws=false,unknown=false;
     for (const auto &line:section.lines) {
         auto [key,raw]=pair_of(line);
         auto value=lower(raw);
@@ -49,12 +50,25 @@ void Compiler::graphics_pass(List &list,const Section &section,const fs::path &d
             if (path.empty() || value=="null") pass->unsupported=true;
         } else if (key=="hs" || key=="ds" || key=="gs") {
             if (value!="null") pass->unsupported=true;
+        } else if (key=="o1" && value=="null") {
+            pass->states.emplace_back("mask[1]","0");
+            pass->target.secondaryMask=true;
         } else if (key=="od" || key=="o0" || key=="o1" || key.starts_with("o[")) {
-            if (value=="null" && key=="o1") pass->states.emplace_back("mask[1]","0");
-            else pass->redirected=true;
+            pass->redirected=true;
+            auto parsed=target_operand(value);
+            if (key=="o0" && pass->target.route==TargetRoute::Inherit) {
+                parsed.depth=pass->target.depth;
+                parsed.secondaryMask=pass->target.secondaryMask;
+                pass->target=parsed;
+            } else if (key=="od" && !pass->target.depth && parsed.route==TargetRoute::Resource &&
+                       !parsed.viewport && !parsed.uncached) pass->target.depth=true;
+            else unknown=true;
         } else if (graphics_state(key)) pass->states.emplace_back(key,value);
     }
     pass->vertex=list.vertex;pass->pixel=list.pixel;
+    if (pass->redirected && (unknown || pass->target.secondaryMask ||
+        (pass->target.depth && pass->target.route!=TargetRoute::Resource)))
+        pass->target.route=TargetRoute::Unsupported;
     std::array<SV,4> values{};
     if (constant_blend(*pass,values)) {
         try {

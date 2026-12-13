@@ -40,8 +40,14 @@ float Machine::read(Id id) {
     if (n=="frame_number") return float(frameNo);
     if (n=="vs") return input?input->vertexFilter:-1;
     if (n=="ps") return input?input->pixelFilter:-1;
-    if (n=="od") return input && input->depth?0.f:-0.f;
-    if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i))?0.f:-0.f;
+    if (int i=n=="od"?8:slot(n,"o",8);i>=0) {
+        if ((input && input->redirect) || (drawing && drawing->graphics &&
+            (drawing->graphics->redirected || drawing->graphics->target.secondaryMask))) {
+            if (targets[i]) return 0.f;
+            if (targets[i].original==-2) return -0.f;
+        }
+        return input && (i==8?input->depth:bool(input->outputs&(1u<<i)))?0.f:-0.f;
+    }
     if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
     if (n=="draw_number") return float(serial);
     if (n=="draw_type") return input?(input->vertices?3.f:4.f):0.f;
@@ -53,6 +59,11 @@ float Machine::read(Id id) {
     if (n=="first_instance") return input?float(input->start):0;
     if (n=="time") return frame.time;
     if (n=="effective_dpi") return frame.dpi;
+    if ((n=="rt_width" || n=="rt_height") && drawing && drawing->graphics &&
+        drawing->graphics->target.viewport && targets[0].data) {
+        if (n=="rt_width") return float(targets[0].data->width);
+        if (n=="rt_height") return float(targets[0].data->height);
+    }
     if (n=="rt_width" && input && input->targetWidth) return float(input->targetWidth);
     if (n=="rt_height" && input && input->targetHeight) return float(input->targetHeight);
     if (n=="res_width" || n=="window_width" || n=="rt_width") return float(input?input->width:frame.width);

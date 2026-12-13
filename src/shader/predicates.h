@@ -15,6 +15,7 @@ struct ShaderMatches {
     std::optional<FadeRule> fade;
     std::optional<SingleRule> single;
     int shadowSlot=-1;
+    std::vector<std::pair<u32,float>> normalChecks;
     std::vector<ShaderCommands> commands;
     bool compositePoint{};
 };

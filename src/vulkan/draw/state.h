@@ -61,6 +61,7 @@ struct GraphicsPipeline {
     // Only material variants of this pipeline can be keys. Floating-point
     // values are dynamic state, never part of the cache.
     std::vector<std::pair<VkPipeline,std::shared_ptr<CustomPipeline>>> blends;
+    std::vector<std::pair<VkPipeline,std::shared_ptr<CustomPipeline>>> normals,normalBlends;
     VkPipeline wide{};
     bool wideTried{};
     u32 blendOffset=UINT32_MAX;

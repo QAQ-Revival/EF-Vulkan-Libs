@@ -2,6 +2,12 @@
 #include <algorithm>
 
 namespace ef::script {
+bool Machine::smooth_normal_enabled() const {
+    for (const auto &[at,expected]:input->normalChecks)
+        if (at<cs.params.size() && cs.params[at]==expected) return true;
+    return false;
+}
+
 void Machine::capture_legacy(Packet &packet) {
     if (input->fade) packet.noFade=cs.params[input->fade->parameter]!=0;
     auto virtual_image=[&](int src) {

@@ -89,10 +89,12 @@ add_library(efrules STATIC
   src/script/compiler/mask_rule.cpp
   src/script/compiler/dxbc_tokens.h src/script/compiler/fade_rule.cpp
   src/script/compiler/single_rule.cpp
+  src/script/compiler/normal_gate.cpp
   src/script/compiler/material_rule.cpp src/script/compiler/material_routes.cpp
   src/script/compiler/material_ops.cpp
   src/script/compiler/vertex_signature.cpp
   src/script/compiler/translucency.cpp
+  src/script/compiler/target.h
 
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
@@ -107,6 +109,7 @@ add_library(efrules STATIC
   src/script/vm/identity.cpp
   src/script/vm/shape.cpp
   src/script/vm/proportions.cpp
+  src/script/redirect.h src/script/vm/redirect.cpp
   src/script/vm/menu.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
@@ -138,6 +141,7 @@ add_library(efruntime STATIC
   src/shader/camera_fade.cpp src/shader/camera_fade.h
   src/shader/sample_graph.h
   src/shader/single_shadow.cpp src/shader/single_shadow.h
+  src/shader/normal_gate.cpp src/shader/normal_gate.h
   src/shader/reflection.cpp
   src/shader/shader.h
   src/shader/source.cpp
@@ -276,7 +280,7 @@ add_executable(constant_graphics_tests tests/constant_graphics.cpp tests/blend_c
 target_compile_definitions(constant_graphics_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(constant_graphics_tests PRIVATE efruntime user32)
 add_test(NAME constant_graphics COMMAND constant_graphics_tests)
-foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule single_shadow material_rule)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule single_shadow material_rule normal_gate)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
   target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)
@@ -370,6 +374,9 @@ add_test(NAME keys COMMAND key_tests)
 add_executable(material_state_tests tests/material_state.cpp)
 target_link_libraries(material_state_tests PRIVATE efrules)
 add_test(NAME material_state COMMAND material_state_tests)
+add_executable(redirect_tests tests/redirect.cpp tests/redirect_probe.cpp tests/redirect_pixel.h)
+target_link_libraries(redirect_tests PRIVATE efrules)
+add_test(NAME redirect COMMAND redirect_tests)
 add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp tools/material_report.h tools/shader_report.h)
 target_link_libraries(ef_audit PRIVATE efruntime)
 add_executable(host_graphics_tests tests/host_graphics.cpp)

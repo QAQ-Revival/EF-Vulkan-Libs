@@ -76,6 +76,7 @@ struct Machine {
     void update_menus();
     const MaterialRule *material{};
     void capture_legacy(Packet &packet);
+    bool smooth_normal_enabled() const;
     struct AppliedMaterial {
         std::array<View,3> active;
         View cutout,rain,emission,discard;

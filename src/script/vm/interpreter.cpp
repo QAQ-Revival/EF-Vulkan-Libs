@@ -1,4 +1,5 @@
 #include "machine.h"
+#include "script/redirect.h"
 #include "efmi/core_kernels.h"
 #include <algorithm>
 #include <bit>
@@ -73,11 +74,21 @@ void Machine::run(Id id,unsigned depth) {
     struct Restore {
         const List *&target;
         const List *before;
-        ~Restore(){target=before;}
-    } restore{drawing,drawing};
+        std::array<View,9> &outputs;
+        std::optional<std::array<View,9>> saved;
+        ~Restore(){if (saved) outputs=std::move(*saved);target=before;}
+    } restore{drawing,drawing,targets};
     if (list->second.custom) {
         auto &shader=list->second;
         if (!shader.executions.acquire(frameNo)) return;
+        if (const auto &g=shader.graphics;g && (g->redirected || g->target.secondaryMask)) {
+            if (g->redirected) {
+                if (!out && g->target.route!=TargetRoute::BackBuffer) return;
+                if (out && (g->target.route!=TargetRoute::Resource || !input || !input->redirect))
+                    throw KeepOriginal{};
+            }
+            restore.saved=targets;
+        }
         drawing=&shader;
     }
     auto &commands=list->second.code;
@@ -126,7 +137,10 @@ void Machine::run(Id id,unsigned depth) {
                 if (!snapshots.empty()) { slots.ps=std::move(snapshots.back());snapshots.pop_back(); }
                 break;
             }
-            if (name=="builtincommandlistunbindallrendertargets") break;
+            if (name=="builtincommandlistunbindallrendertargets") {
+                for (auto &v:targets) {v={};v.original=-2;}
+                break;
+            }
             if (i.c!=Inherit) {
                 const auto resolved=target(i.a);
                 if (!resolved) break;
@@ -155,6 +169,13 @@ void Machine::run(Id id,unsigned depth) {
             break;
         }
         case Op::Bind: bind(program.transfers[i.a]);break;
+        case Op::BindBackBuffer:
+            // Present owns the actual swapchain image. Make o0 visible to
+            // conditionals without fabricating a readable texture.
+            if (out || !drawing || !drawing->graphics ||
+                drawing->graphics->target.route!=TargetRoute::BackBuffer) throw Fault{"backbuffer outside Present"};
+            targets[0]={nullptr,0,0,400};
+            break;
         case Op::MaterialTexture: case Op::ApplyTextures: case Op::ClearMaterial:
         case Op::GlowTexture: case Op::GlowParameter: case Op::ApplyEffects:
         case Op::CutoutTexture: case Op::RainTexture: case Op::ClearTextures: case Op::ClearEffects:
@@ -170,11 +191,35 @@ void Machine::run(Id id,unsigned depth) {
             set(i.a,v);
             break;
         }
+        case Op::ClearZero:
+            if (out && input) {
+                const auto &v=view(i.a,i.b);
+                if (v.data && v.data->image) {
+                    if (!input->redirect || !input->redirect->zero(out->draws.size(),v)) throw KeepOriginal{};
+                    break;
+                }
+            }
+            [[fallthrough]];
         case Op::Clear: clear_resource({i.a,i.b,0,0,i.c});break;
         case Op::Skip:
             if (out && !(input->uidControlled&i.a)) out->skip=true;
             break;
         case Op::Wide: slots.wideBlend=true;break;
+        case Op::CaptureOrOpaque: {
+            if (!input || !out || !input->redirect || input->redirectAfterCopy || !input->depth ||
+                (input->outputs!=1 && input->outputs!=3) || read(program.translucency.kind)!=1 ||
+                target(i.a)!=i.a || target(i.b)!=i.b) {
+                run(i.a,depth+1);
+                break;
+            }
+            if (!input->redirect->capture(*input,frameNo)) throw KeepOriginal{};
+            const auto &commandsForTarget=input->redirect->commands;
+            const auto first=commandsForTarget.size();
+            run(i.b,depth+1);
+            if (aborted || commandsForTarget.size()==first || !commandsForTarget.back().packet ||
+                commandsForTarget.back().packet->nonIndexed) throw KeepOriginal{};
+            break;
+        }
         case Op::ImportSkeleton: import_skeleton(i.a);break;
         case Op::RequirePose: require_pose(i.a,i.b);break;
         case Op::Shape: apply_shape(i.a);break;

@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "target.h"
 #include <algorithm>
 
 namespace ef::script {
@@ -144,8 +145,12 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 if (p.size()!=3) throw Fault{"store"};
                 code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
             } else if (key=="clear") {
-                auto a=address(split(value,' ')[0],true);
-                code.push_back({Op::Clear,a.name,a.index,a.last});
+                auto name=split(value,' ')[0];
+                auto a=address(name,true);
+                const auto rest=trim(SV(value).substr(name.size()));
+                const bool zero=!a.last && name.starts_with("resource") &&
+                    (rest.empty() || rest=="0" || rest=="0.0");
+                code.push_back({zero?Op::ClearZero:Op::Clear,a.name,a.index,a.last});
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
                 if (!take(value,"ref ")) take(value,"reference ");
                 code.push_back({Op::Alias,resolve(key),resolve(value)});
@@ -183,6 +188,15 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || key=="o0" || key=="o1" || key=="od") {
+                if (list.custom && (key=="o0" || key=="od") && list.graphics && list.graphics->redirected) {
+                    auto operand=target_operand(value);
+                    if (operand.route==TargetRoute::BackBuffer) {
+                        code.push_back({Op::BindBackBuffer});
+                        continue;
+                    }
+                    if (operand.route!=TargetRoute::Resource) continue; // rejected at the invocation boundary
+                    value="ref "+value;
+                }
                 bool unlessNull=take(value,"unless_null ");
                 bool copy=take(value,"copy ");
                 const bool description=take(value,"copy_desc ");
