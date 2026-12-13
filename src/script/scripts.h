@@ -36,6 +36,7 @@ struct Input {
     u32 vertices{};
     uint64_t posePass{};
     std::optional<FadeRule> fade;
+    std::optional<SingleRule> single;
 };
 struct Glow {
     View texture;
@@ -86,7 +87,7 @@ struct Statistics {
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
     size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
-    size_t maskRules{},fadeRules{};
+    size_t maskRules{},fadeRules{},singleRules{},materialRules{};
     bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};

@@ -45,11 +45,25 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
                 if (!source->samples) source->samples=direct_samples(source->original,layout.ps);
                 samples=*source->samples;
             }
-            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples);
+            ShadowSample single;
+            if (layout.pixelSource && layout.ps.outputs==1 && rt->scripts.stats().singleRules) {
+                single=single_shadow(layout.pixelSource->original,layout.ps);
+                if (single.slot>=0) {
+                    const auto &image=layout.ps.t[single.slot];
+                    for (const auto &b:layout.vs.bindings)
+                        if (b.binding==image.binding && b.set==image.set) {single={};break;}
+                }
+            }
+            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples,single);
         }
         const auto &matched=*layout.shaderMatches;
         in.shaderCommands=matched.commands;
         in.fade=matched.fade;
+        if (matched.single) {
+            in.single=matched.single;
+            if (matched.single->role==SingleShadow::Diffuse) in.materials[0]=matched.shadowSlot;
+            else in.discardSlot=matched.shadowSlot;
+        }
         if (matched.vertex) in.vertexFilter=*matched.vertex;
         if (matched.pixel && in.pixelFilter==-1.f) in.pixelFilter=*matched.pixel;
     }

@@ -31,6 +31,12 @@ struct FadeRule {
     std::uint32_t parameter{};
     int maskSwitch=-1,maskSlot=-1;
 };
+enum class SingleShadow { None,Diffuse,Discard };
+struct SingleRule {
+    SingleShadow role{};
+    std::uint32_t when{},source{};
+    int maskSwitch=-1,maskSlot=-1;
+};
 struct SampleCondition {
     unsigned firstMin{},firstMax{},channelsMin{},channelsMax{};
     int slot=-1;
@@ -51,6 +57,7 @@ struct ShaderPredicate {
     std::optional<Factor> factor;
     bool lodCopy{},compositePoint{};
     std::optional<FadeRule> fade;
+    std::optional<SingleRule> single;
     ShaderCommands commands;
 };
 } // namespace ef

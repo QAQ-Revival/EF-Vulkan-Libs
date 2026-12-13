@@ -75,6 +75,7 @@ struct Machine {
     ef::menu::Focus menuFocus;
     void update_menus();
     const MaterialRule *material{};
+    void capture_legacy(Packet &packet);
     struct AppliedMaterial {
         std::array<View,3> active;
         View cutout,rain,emission,discard;

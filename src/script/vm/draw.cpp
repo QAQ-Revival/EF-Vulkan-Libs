@@ -91,24 +91,7 @@ void Machine::capture(Packet &packet) {
         return;
     }
     if (out->nativeOnly) return;
-    if (input->fade) packet.noFade=cs.params[input->fade->parameter]!=0;
-    if (program.stats.maskRules) for (size_t i=0;i<program.patches.size();++i) {
-        auto &mask=program.patches[i].mask;
-        if (!mask || cs.params[mask->parameter*4+mask->lane]!=mask->value) continue;
-        auto &image=slots.ps[mask->slot];
-        if (!image.data || image.original>=0 || !image.data->image) continue;
-        packet.maskRule=u32(i+1);
-        break;
-    }
-    if (!program.patches.empty() && (packet.maskRule || slots.ps[60].data || slots.ps[61].data || cs.params[172*4+3]))
-        packet.params=std::make_shared<std::array<float,1024>>(cs.params);
-    if (!material || !cs.params[material->when]) return;
-    for (size_t i=0;i<input->materials.size();++i) {
-        const int src=material->sources[i],dst=input->materials[i];
-        // A real shader register takes precedence over a virtual material input.
-        if (src<0 || u32(src)<input->pixelViews || dst<0 || dst>=128 || !slots.ps[src].data) continue;
-        packet.slots.bind(DrawSlots::PixelViews,dst,slots.ps[src]);
-    }
+    capture_legacy(packet);
 }
 void Machine::emit(const Instruction &cmd) {
     if (cmd.op==Op::Caller && !input) return;
@@ -211,7 +194,7 @@ Output Machine::execute(const Input &draw) {
         result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
-        for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
+        if (!draw.single) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
             if (!result.nativeOnly) run(rule.before);
             break;

@@ -118,6 +118,8 @@ struct MaterialRule {
     int when=-1;
     Id before{},after{},fadeSwitch{};
     bool shadow{};
+    bool converted{},explicitEffects{};
+    int rain=-1,discard=-1,glow=-1,cutout=-1,shift=-1,effects=-1,fade=-1;
 };
 struct KeyTiming {
     u32 ms{};

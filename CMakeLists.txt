@@ -88,6 +88,9 @@ add_library(efrules STATIC
   src/script/compiler/shader_rules.cpp
   src/script/compiler/mask_rule.cpp
   src/script/compiler/dxbc_tokens.h src/script/compiler/fade_rule.cpp
+  src/script/compiler/single_rule.cpp
+  src/script/compiler/material_rule.cpp src/script/compiler/material_routes.cpp
+  src/script/compiler/material_ops.cpp
   src/script/compiler/vertex_signature.cpp
   src/script/compiler/translucency.cpp
 
@@ -97,6 +100,7 @@ add_library(efrules STATIC
   src/script/vm/interpreter.cpp
   src/script/vm/machine.h
   src/script/vm/material.cpp
+  src/script/vm/legacy_material.cpp
   src/script/vm/overlay.cpp
   src/script/vm/skeleton.cpp
   src/script/vm/pose_links.cpp
@@ -133,6 +137,7 @@ add_library(efruntime STATIC
   src/shader/rain.cpp src/shader/rain.h
   src/shader/camera_fade.cpp src/shader/camera_fade.h
   src/shader/sample_graph.h
+  src/shader/single_shadow.cpp src/shader/single_shadow.h
   src/shader/reflection.cpp
   src/shader/shader.h
   src/shader/source.cpp
@@ -266,7 +271,7 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
-foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule single_shadow material_rule)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
   target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)

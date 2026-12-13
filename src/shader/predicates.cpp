@@ -87,7 +87,7 @@ std::string shader_declarations(const Interface &s,bool pixelInputs) {
 }
 
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
-                                 std::span<const TextureSample> samples) {
+                                 std::span<const TextureSample> samples,ShadowSample single) {
     ShaderMatches result;
     for (bool vertex:{true,false}) {
         const auto &shader=vertex?vs:ps;
@@ -97,6 +97,8 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
             if (rule.fade && (vertex || result.fade || !matches_fade(shader,rule.fade->scope))) continue;
+            if (rule.single && (vertex || result.single || single.role!=rule.single->role ||
+                single.slot<0 || size_t(single.slot)>=shader.t.size())) continue;
             if (rule.signature && !matches(shader,*rule.signature)) continue;
             if (rule.lodCopy && !shader.lodCopy) continue;
             if (rule.factor && std::none_of(shader.scalarProducts.begin(),shader.scalarProducts.end(),
@@ -117,6 +119,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
             })) continue;
             if (rule.filter && !filter) filter=rule.filter;
             if (rule.fade) result.fade=rule.fade;
+            if (rule.single) {result.single=rule.single;result.shadowSlot=single.slot;}
             if (rule.compositePoint) {result.compositePoint=true;continue;}
             if (rule.commands.before || rule.commands.after) result.commands.push_back(rule.commands);
         }

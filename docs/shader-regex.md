@@ -24,3 +24,11 @@ A second DX11 translation handles a parameter-controlled fade discard. The shade
 For depth-only output the original pattern must describe the floor and noise multiplier. Single-output variants additionally require evidence for the corresponding shader family, such as a 3D texture, a flat input, or a structured buffer with a three-component varying and fragment coordinates. When an outline replacement explicitly discards all fragments on binding a mask, that decision applies to the current legacy draw and its texture only. Explicit native material settings take priority.
 
 The shader probe reports converted rules and matching cached modules separately. A shader group can compile successfully without any matching pipeline in the cache.
+
+## Material replacements
+
+For conditional texture substitutions the compiler follows the loaded parameter lane, the texture dimension tests and the corresponding sample captures. It extracts the virtual slots for diffuse, light map, normal map, rain and discard textures. Supported effect blocks supply the cutout slot, emission map and HSV controls. The runtime uses the reflected sampler roles of the active pipeline. A virtual slot that overlaps a real pixel texture stays unchanged.
+
+When a file also declares a compatible Vulkan material route, that route owns the callbacks. Matching SPIR-V effects take precedence. A single redirected rain sample uses the combined native shader so unrelated reads of the original texture survive. Incompatible slots or additional instructions are reported by the shader probe.
+
+Single-target shadow draws need one texture sample at UV0 and a verified comparison controlling a discard. A red channel tested against a material threshold selects the discard map. Alpha multiplied by a uniform and tested against a second uniform selects the diffuse texture. Extra samples, unrelated branches and a binding shared with the vertex stage prevent the substitution.

@@ -16,6 +16,9 @@ File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &jo
 bool graphics_state(SV key);
 std::optional<MaskRule> mask_rule(const ShaderRule &rule,SV replacement);
 std::optional<FadeRule> fade_rule(const ShaderRule &rule,SV replacement);
+std::optional<SingleRule> single_rule(const ShaderRule &rule,SV replacement);
+bool material_operations(const Section &,const MaterialRule &,size_t checks,size_t redirects);
+std::optional<MaterialRule> material_rule(const ShaderRule &rule,SV replacement,const Section &instructions);
 std::optional<VertexSignature> vertex_signature(SV pattern);
 
 class Compiler {
@@ -50,6 +53,9 @@ private:
     void load_file(const File &file);
     void init_translucency(const File &file);
     void load_shader_rules(const File &file);
+    void register_material(const File &file,const Section &actions,MaterialRule material);
+    void merge_material(const File &file,const Section &actions,MaterialRule material,size_t firstRoute,size_t firstPatch);
+    void load_routing(const File &file,const Section &actions,float filter,const string &routing);
     void load_resource(const Section &section,const fs::path &dir);
     void load_pool(const Section &section);
     void load_key(const Section &section,Id key,const fs::path &dir);

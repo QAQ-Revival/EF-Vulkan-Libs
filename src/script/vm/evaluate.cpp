@@ -25,6 +25,7 @@ float Machine::read(Id id) {
     }
     if (n.starts_with(materialPrefix)) {
         const auto field=SV(n).substr(materialPrefix.size());
+        if (input && input->single && field=="shadow") return 1;
         if (field=="main" || field=="shadow")
             return input && input->materials[0]>=0 && input->outputs==(field=="main"?3u:31u);
         if (field.starts_with(activePrefix)) {

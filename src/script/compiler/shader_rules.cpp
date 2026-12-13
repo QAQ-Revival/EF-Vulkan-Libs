@@ -62,6 +62,9 @@ std::optional<SampleCondition> sample_condition(SV s) {
 }
 }
 void Compiler::load_shader_rules(const File &f) {
+    struct Deferred {Section actions;MaterialRule route;};
+    std::vector<Deferred> materials;
+    const auto firstRoute=program.materials.size(),firstPatch=program.patches.size();
     for(const auto &group:f.sections) {
         if (!group.name.starts_with("shaderregex") || group.name.find('.')!=string::npos) continue;
         ShaderRule rule;
@@ -91,43 +94,11 @@ void Compiler::load_shader_rules(const File &f) {
             ++program.stats.unsupportedRegex;
             program.shaderIssues.push_back({group.name,reason});
         };
-        if (fragment && !routing.empty() && filter && hasFilter) {
-            std::istringstream tokens(routing);
-            string kind;
-            tokens>>kind;
-            MaterialRule m;
-            m.filter=filter;m.shadow=kind=="shadow";
-            for (string item;tokens>>item;) {
-                auto [role,value]=pair_of(item);
-                if (role=="when") {m.when=param_index(value);continue;}
-                if (!value.starts_with("t")) continue;
-                const auto index=number(SV(value).substr(1));
-                if (index<0 || index>=128) continue;
-                if (role=="diffuse") m.sources[0]=index;
-                else if (role=="lightmap") m.sources[1]=index;
-                else if (role=="normalmap") m.sources[2]=index;
-            }
-            if ((m.shadow || kind=="main") && m.when>=0 && m.sources[0]>=0) {
-                m.before=program.intern("#before"+space+group.name);
-                m.after=program.intern("#after"+space+group.name);
-                compile(m.before,actions,f.dir);compile(m.after,actions,f.dir,true);
-                // Reuse the legacy switch only for its direct, unconditional
-                // binding. Never replay the texture hooks on a native draw.
-                const auto &code=program.lists.at(m.before).code;
-                if (f.ns=="rabbitfx" && m.when==param_index("y172") && !code.empty()) {
-                    const auto &first=code.front();
-                    if (first.op==Op::Set && program.symbols[first.a].name=="w172") {
-                        const auto &source=program.exprs[first.b];
-                        if (source.op==Code::Value && program.symbols[source.a].name.starts_with('$'))
-                            m.fadeSwitch=source.a;
-                    }
-                }
-                program.materials.push_back(m);
-            }
-        }
+        if (fragment && !routing.empty() && filter && hasFilter) load_routing(f,actions,filter,routing);
         std::map<string,ShaderRule::Step> sections;
         std::map<string,string> patterns;
         string replacement;
+        const Section *instructions=nullptr;
         unsigned replacements=0;
         bool rewrite=false;
         for(const auto &sub:f.sections) {
@@ -139,7 +110,7 @@ void Compiler::load_shader_rules(const File &f) {
                 if (key.ends_with(".replace")) {
                     ++replacements;
                     rewrite=true;
-                    if (key=="pattern.replace") replacement=std::move(content);
+                    if (key=="pattern.replace") {replacement=std::move(content);instructions=&sub;}
                 }
                 else {
                     if (key=="pattern") rule.pattern=content;
@@ -168,18 +139,33 @@ void Compiler::load_shader_rules(const File &f) {
             }
         }
         std::optional<FadeRule> fade;
-        if (fragment && !vertex && sections.empty() && patterns.size()==1 && replacements==1)
+        std::optional<SingleRule> single;
+        if (fragment && !vertex && sections.empty() && patterns.size()==1 && replacements==1) {
             fade=fade_rule(rule,replacement);
+            if (!fade) single=single_rule(rule,replacement);
+            if (!fade && !single && hasFilter && instructions) {
+                if (auto m=material_rule(rule,replacement,*instructions)) {
+                    m->filter=filter;
+                    materials.push_back({std::move(actions),*m});
+                    continue;
+                }
+            }
+        }
         // A DXBC replacement cannot be applied as a command-only filter.
         // Restrict the declaration matcher to information we can reflect.
-        if (!fade && (rewrite || !rule.declarations.empty() || !sections.empty())) {
+        if (!fade && !single && (rewrite || !rule.declarations.empty() || !sections.empty())) {
             unsupported(!sections.empty()?"SPIR-V stage or pattern":rewrite?"DXBC replacement":"DXBC declarations");
             continue;
         }
         ShaderPredicate predicate;
-        if (fade) {
+        if (fade || single) {
             predicate.fade=fade;
-            ++program.stats.fadeRules;
+            predicate.single=single;
+            if (fade) ++program.stats.fadeRules;
+            if (single) {
+                ++program.stats.singleRules;
+                if (single->maskSlot>=0) program.stats.features.cutout=true;
+            }
             patterns.clear();
             rewrite=false;
         }
@@ -212,9 +198,9 @@ void Compiler::load_shader_rules(const File &f) {
             predicate.patterns.emplace_back(std::move(pattern));
         }
         if (rewrite) {unsupported("DXBC predicate");continue;}
-        if (!fade && actions.lines.empty() && !hasFilter) continue;
+        if (!fade && !single && actions.lines.empty() && !hasFilter) continue;
         // The indexed entry point already performs the global IB check.
-        if (!fade && !hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
+        if (!fade && !single && !hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
             auto [k,v]=pair_of(line);
             return k.starts_with("if ") || k.starts_with("elif ") || k=="else" || k=="endif" ||
                    (k=="checktextureoverride" && lower(v)=="ib");
@@ -229,5 +215,7 @@ void Compiler::load_shader_rules(const File &f) {
         program.predicates.emplace_back(std::move(predicate));
         ++program.stats.shaderPredicates;
     }
+    for (auto &[actions,m]:materials)
+        merge_material(f,actions,m,firstRoute,firstPatch);
 }
 } // namespace ef::script
