@@ -24,22 +24,28 @@ void Machine::apply_shape(Id id) {
     // Evaluate each expression once. Zero weights never load their files.
     auto &active=last.active;
     active.clear();
-    for (auto [source,expr]:shape.keys) {
+    for (auto [source,expr,indices]:shape.keys) {
         const auto weight=eval(expr);
         if (!std::isfinite(weight)) throw Fault{"invalid shape weight"};
         if (weight==0) continue;
         auto &v=view(source);
         if (!v.data || v.data->image || v.data->mapped) throw Fault{"missing shape source"};
         check(v,weight);
-        active.emplace_back(source,weight);
+        if (indices) {
+            auto &map=view(indices);
+            if (!map.data || map.data->image || map.data->mapped) throw Fault{"missing shape index map"};
+            check(map,0);
+        }
+        active.push_back({source,indices,weight});
     }
     if (same && examined==last.sources.size()) ++program.stats.shapeReuses;
     else {
         auto result=base.copy();
         if (!result.data || !result.size() || result.size()%16) throw Fault{"invalid shape base"};
-        for (auto [source,weight]:active) {
+        for (auto [source,indices,weight]:active) {
             const auto &v=view(source);
-            if (v.size()!=base.size() || !apply_shape_key(result,base,v,weight))
+            const auto *map=indices?&view(indices):nullptr;
+            if ((!map && v.size()!=base.size()) || !apply_shape_key(result,base,v,weight,SIZE_MAX,map))
                 throw Fault{"incompatible shape target"};
         }
         auto save=[&](const View &v,float weight) {
@@ -47,7 +53,10 @@ void Machine::apply_shape(Id id) {
         };
         last.sources.clear();
         save(base,1);
-        for (auto [source,weight]:active) save(view(source),weight);
+        for (auto [source,indices,weight]:active) {
+            save(view(source),weight);
+            if (indices) save(view(indices),0);
+        }
         last.output=std::move(result);
         last.revision=last.output.data->revision;
         ++program.stats.shapeBuilds;

@@ -25,6 +25,9 @@ SmallKernel recognize_kernel(std::string_view s) {
     switch(h) {
     case 0xd08f0d46ea461137ull: return SmallKernel::WeightedBones;
     case 0x841ce14b52c275d0ull: return SmallKernel::PositionDelta;
+    // Equivalent structured and typed variants with an unsigned t52 index.
+    case 0x19e8bf092a1ed052ull:
+    case 0x7398c290533cad37ull: return SmallKernel::SparsePositionDelta;
     case 0xb65014fd016a80b2ull: return SmallKernel::Face;
     case 0x809c2fc0bdb071e4ull: return SmallKernel::Height;
     case 0x0ca8729f5e4fa4f3ull: return SmallKernel::HeightSelected;
@@ -90,9 +93,10 @@ bool run_small(SmallKernel kernel,Compute &cs) {
     if (kernel==SmallKernel::None) return false;
     if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
     if (kernel==SmallKernel::WeightedBones) return weighted_bones(cs);
-    if (kernel==SmallKernel::PositionDelta)
+    if (kernel==SmallKernel::PositionDelta || kernel==SmallKernel::SparsePositionDelta)
         return cs.groups[1]==1 && cs.groups[2]==1 &&
-               apply_shape_key(cs.uav[5],cs.inputs[50],cs.inputs[51],cs.params[88*4],size_t(cs.groups[0])*64);
+               apply_shape_key(cs.uav[5],cs.inputs[50],cs.inputs[51],cs.params[88*4],size_t(cs.groups[0])*64,
+                               kernel==SmallKernel::SparsePositionDelta?&cs.inputs[52]:nullptr);
     if (kernel==SmallKernel::Head16) return transform_head(HeadLayout::Packed16,cs);
     if (kernel==SmallKernel::Head40) return transform_head(HeadLayout::Packed40,cs);
     if (kernel==SmallKernel::HeadHigh16) return transform_head(HeadLayout::HighSlots16,cs);

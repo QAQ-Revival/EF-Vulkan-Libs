@@ -105,6 +105,17 @@ vb0=ref ResourceResult
 
 Declare the base and targets as resources in the package. Keep the output separate from those sources. The command preserves the fourth word, skips zero weights and reuses a result only while the active source ranges, their revisions and the weights remain unchanged. A failed target leaves the original draw in place. Quantised sparse shape-key tables use the separate Core path.
 
+### Sparse position targets
+
+For a compact array of 16-byte target positions, declare both `shape-keys` and `sparse-shape-keys`. Each target has an unsigned 32-bit index map and a weight.
+
+```ini
+shape.sparse=ResourceResult,ResourceBase,ResourceTargetA,ResourceMapA,$amountA,ResourceTargetB,ResourceMapB,$amountB
+vb0=ref ResourceResult
+```
+
+For base vertex `i`, read the target position at `map[i]`. The value `0xffffffff` leaves that vertex untouched for this target. The runtime adds each weighted delta relative to the original base, in declaration order. Negative weights are valid. The fourth word is copied bit for bit. Changing a map invalidates a cached result even when the target and weight stay the same. An active map must cover the base stream, and every non-sentinel index must fit its target.
+
 ## Height and head proportions
 
 Declare `proportions` for direct transforms. Each operation writes a separate named output, so the input and earlier draw snapshots remain available.

@@ -54,8 +54,9 @@ struct SkeletonImport {
     bool identityOnly{},observe{};
 };
 struct Shape {
+    struct Target {Id source,weight,indices;};
     Id destination{},base{};
-    std::vector<std::pair<Id,Id>> keys;
+    std::vector<Target> keys;
 };
 struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
 struct Iteration {u32 count{},input{},output{},instructions{};};

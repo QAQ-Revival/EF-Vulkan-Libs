@@ -84,6 +84,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.identityOnly && !features.identityOnly) return "missing identity-only capability";
             if (candidate.stats.features.poseStatus && !features.poseStatus) return "missing pose-status capability";
             if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
+            if (candidate.stats.features.sparseShape && !features.sparseShape) return "missing sparse-shape-keys capability";
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
             if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
             if (candidate.stats.features.menuActions && !features.menuActions) return "missing menu-actions capability";
@@ -99,8 +100,10 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
     try {check.check_menu_commands();} catch (const Fault &e) {return e.what;}
     for (const auto &shape:candidate.shapes) {
         if (!candidate.declarations.contains(shape.base)) return "missing shape base";
-        for (auto [id,_]:shape.keys)
-            if (!candidate.declarations.contains(id)) return "missing shape target";
+        for (const auto &key:shape.keys) {
+            if (!candidate.declarations.contains(key.source)) return "missing shape target";
+            if (key.indices && !candidate.declarations.contains(key.indices)) return "missing shape index map";
+        }
     }
     return {};
 }

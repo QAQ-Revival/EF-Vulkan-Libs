@@ -48,7 +48,8 @@ struct Machine {
             float weight;
         };
         std::vector<Source> sources;
-        std::vector<std::pair<Id,float>> active;
+        struct Active {Id source,indices;float weight;};
+        std::vector<Active> active;
         View output;
         uint64_t revision{};
     };

@@ -5,7 +5,7 @@ namespace ef {
 enum class SmallKernel {
     None, Face, Height, HeightSelected, HeightRows, HeightRows245, Hide,
     Owner, OwnerOffset, OwnerSelect, SelectedMorph,
-    Head16, Head40, HeadHigh16, HeadHigh40, PositionDelta, WeightedBones
+    Head16, Head40, HeadHigh16, HeadHigh40, PositionDelta, WeightedBones, SparsePositionDelta
 };
 constexpr bool head_field_kernel(SmallKernel k) {
     return k==SmallKernel::Head16 || k==SmallKernel::Head40 ||
