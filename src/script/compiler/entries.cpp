@@ -48,6 +48,7 @@ struct Manifest {
                     else if (feature=="menu-actions" && !features.menuActions) features.menuActions=true;
                     else if (feature=="menu-input" && !features.menuInput) features.menuInput=true;
                     else if (feature=="menu-visuals" && !features.menuVisuals) features.menuVisuals=true;
+                    else if (feature=="screen-opener" && !features.screenOpener) features.screenOpener=true;
                     else if (feature=="camera-fade" && !features.cameraFade) features.cameraFade=true;
                     else return "unsupported capability "+feature;
                 }

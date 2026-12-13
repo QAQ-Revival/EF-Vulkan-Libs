@@ -133,7 +133,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         apply(secondary?c.secondary:c.primary);
     };
     const auto launcher=[&] {
-        return active && !open && input.character && model.opener && model.opener->visible &&
+        return active && !open && input.character && model.opener && model.opener->visible && usable(geometry.opener) &&
                (!focus.owner || focus.owner==model.owner);
     };
     bool down=false;
@@ -150,7 +150,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         if (!edge) continue;
         switch (b.event) {
         case Event::OpenAt:
-            if (!launcher() || !model.opener->enabled || !contains(geometry.pixels(model.opener->area),cursor)) break;
+            if (!launcher() || !model.opener->enabled || !contains(geometry.opener,cursor)) break;
             [[fallthrough]];
         case Event::Toggle:
             if (focus.toggled==input.frame || (focus.owner && focus.owner!=model.owner)) break;
@@ -209,9 +209,9 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
         if (dismiss) hide(focus);
     }
     result.open=open;result.page=page;result.pad=pad;
-    const auto render=[&](const Control &c,bool highlighted,bool dragging) {
+    const auto render=[&](const Control &c,bool highlighted,bool dragging,bool opener=false) {
         Rect uv{0,0,1,1};
-        const auto r=geometry.bounds(c,&uv);
+        const auto r=opener?geometry.opener:geometry.bounds(c,&uv);
         if (!usable(r)) return;
         Item item{c.id,c.image,r,scaled(r,{1/input.viewport.x,1/input.viewport.y}),
                   geometry.enabled(c),highlighted,dragging,{},uv};
@@ -244,7 +244,7 @@ Result Controller::update(const Input &input,Focus &focus,std::span<const float>
                 scaled(area,{1/input.viewport.x,1/input.viewport.y}),true,false,false,{}});
         }
     } else if (launcher()) {
-        render(*model.opener,model.opener->enabled && contains(geometry.pixels(model.opener->area),cursor),false);
+        render(*model.opener,model.opener->enabled && contains(geometry.opener,cursor),false,true);
     }
     return result;
 }

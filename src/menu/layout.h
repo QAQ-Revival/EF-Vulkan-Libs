@@ -19,7 +19,7 @@ inline Rect scaled(Rect r,Point by) {
 // A panel may use a fixed design resolution inside a movable viewport.
 struct Geometry {
     const Input &input;
-    Rect canvas;
+    Rect canvas,opener{};
     Point design;
     Geometry(const Definition &d,const Input &event):input(event) {
         auto viewport=event.viewport;
@@ -30,6 +30,13 @@ struct Geometry {
             else canvas=scaled({event.scalar(e[0]),event.scalar(e[1]),event.scalar(e[2]),event.scalar(e[3])},viewport);
         }
         design={d.design.x>0?d.design.x:canvas.width,d.design.y>0?d.design.y:canvas.height};
+        if (d.opener && event.active && event.focused && event.character) {
+            if (!d.screenOpener) opener=pixels(d.opener->area);
+            else if (event.scalar) {
+                const auto &e=*d.screenOpener;
+                opener=scaled({event.scalar(e[0]),event.scalar(e[1]),event.scalar(e[2]),event.scalar(e[3])},viewport);
+            }
+        }
     }
     Rect pixels(Area area) const {
         Point scale{canvas.width,canvas.height};

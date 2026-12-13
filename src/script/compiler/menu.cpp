@@ -96,6 +96,14 @@ void Compiler::load_menu(const File &file,const Section &section) {
         }
         return it->second;
     };
+    auto coordinates=[&](const std::vector<string> &args) {
+        std::array<Id,4> out;
+        for (size_t i=0;i<out.size();++i) {
+            if (args[i].empty()) throw Fault{"missing rectangle expression"};
+            out[i]=expression(args[i]);
+        }
+        return out;
+    };
     menu::Control *last=nullptr;
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(lower(line));
@@ -133,11 +141,7 @@ void Compiler::load_menu(const File &file,const Section &section) {
             if (literal) model.canvas={rectangle(args,0),menu::Unit::Normalized};
             else {
                 program.stats.features.menuVisuals=true;
-                auto &coordinates=model.canvasExpressions.emplace();
-                for (size_t i=0;i<args.size();++i) {
-                    if (args[i].empty()) throw Fault{"missing canvas expression"};
-                    coordinates[i]=expression(args[i]);
-                }
+                model.canvasExpressions=coordinates(args);
             }
         } else if (key=="tooltip_default" && args.size()==5 && !model.defaultTip && args[0].starts_with("resource")) {
             program.stats.features.menuVisuals=true;
@@ -150,8 +154,8 @@ void Compiler::load_menu(const File &file,const Section &section) {
             if (model.padMin.x>model.padMax.x || model.padMin.y>model.padMax.y)
                 throw Fault{"invalid menu cursor bounds"};
             hasBounds=true;
-        } else if (key=="panel" || key=="button" || key=="slider" || key=="opener" || key=="drag") {
-            const bool opener=key=="opener";
+        } else if (key=="panel" || key=="button" || key=="slider" || key=="opener" || key=="screen_opener" || key=="drag") {
+            const bool opener=key=="opener" || key=="screen_opener";
             const size_t off=opener?0:1;
             if ((opener && args.size()!=5) || (key=="panel" && args.size()!=6) ||
                 (key=="button" && args.size()!=7 && args.size()!=8) ||
@@ -159,7 +163,10 @@ void Compiler::load_menu(const File &file,const Section &section) {
                 (key=="slider" && args.size()!=9 && args.size()!=10)) throw Fault{"invalid menu control"};
             menu::Control c;
             c.id=Id(model.controls.size()+1);
-            c.area={rectangle(args,off),menu::Unit::Pixels};
+            if (key=="screen_opener") {
+                model.screenOpener=coordinates(args);
+                program.stats.features.screenOpener=true;
+            } else c.area={rectangle(args,off),menu::Unit::Pixels};
             if (!opener && args[0]!="*") c.page=index(args[0]);
             if (args[off+4]!="none") {
                 if (!args[off+4].starts_with("resource")) throw Fault{"expected menu image"};

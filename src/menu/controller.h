@@ -93,6 +93,7 @@ struct Definition {
     std::vector<Control> controls; // painter's order, last interactive item wins
     std::vector<Action> actions;
     std::optional<std::array<Id,4>> canvasExpressions;
+    std::optional<std::array<Id,4>> screenOpener;
     std::optional<Tooltip> defaultTip;
 };
 struct Focus {

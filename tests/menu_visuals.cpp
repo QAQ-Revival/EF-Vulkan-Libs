@@ -113,4 +113,37 @@ filename=help.dds
     std::ofstream(mods/"controls.efvk",std::ios::app)<<"\n[NativeMenuInvalid]\nactive=1\nvisible_if=1\n";
     vm.load(mods);
     CHECK(vm.stats().fallbackPacks==1);
+    std::ofstream(mods/"controls.efvk")<<R"(namespace=Layout
+[Constants]
+global $icon_x=0.90
+global $scale=0.25
+global $active=1
+global $character=1
+[NativeMenuOpener]
+active=$active
+character=$character
+design=540,880
+canvas=0.1,0.05,$scale*window_height/window_width,$scale
+screen_opener=$icon_x,0.58,0.045,0.08,ResourceOpen
+panel=1,0,0,540,880,none
+[ResourceOpen]
+filename=open.dds
+)";
+    vm.load(mods);
+    CHECK(vm.stats().fallbackPacks==1);
+    manifest(",menu-visuals,screen-opener");
+    vm.load(mods);
+    CHECK(!vm.stats().fallbackPacks);
+    auto &screen=vm.overlay();
+    f.width=3840;f.height=2160;
+    show(5,0,0);
+    CHECK(screen.size()==1 && screen[0].image.data->file.filename()=="open.dds");
+    CHECK(near(screen[0].params[0],.9f) && near(screen[0].params[2],.045f));
+    show(5.1f,.11f,.2f,"lbutton");CHECK(screen[0].image.data);
+    f.width=2560;f.height=1600;
+    show(5.2f,.92f,.62f);
+    CHECK(screen.size()==1 && screen[0].params[5]==1.f);
+    show(5.3f,.92f,.62f,"lbutton");
+    CHECK(screen.size()==1 && !screen[0].image.data && near(screen[0].params[0],.1f));
+    CHECK(near(screen[0].params[2],.25f*1600/2560) && !vm.stats().errors);
 }

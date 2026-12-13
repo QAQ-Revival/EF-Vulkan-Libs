@@ -55,6 +55,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.menuActions && !features.menuActions) return "missing menu-actions capability";
             if (candidate.stats.features.menuInput && !features.menuInput) return "missing menu-input capability";
             if (candidate.stats.features.menuVisuals && !features.menuVisuals) return "missing menu-visuals capability";
+            if (candidate.stats.features.screenOpener && !features.screenOpener) return "missing screen-opener capability";
             if (candidate.stats.features.cameraFade && !features.cameraFade) return "missing camera-fade capability";
             if (candidate.stats.invalid) return "unsupported commands in "+utf(path.filename());
         } catch (const Fault &e) { return utf(path.filename())+": "+e.what; }

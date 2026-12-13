@@ -84,6 +84,8 @@ Declare `menu-visuals` alongside `menu`. Place each style immediately after the 
 
 The menu-level `canvas` can now use expressions for the four normalized coordinates. For example, `canvas=$left,$top,0.5*window_height/window_width,0.8` keeps the width at half the window height. A menu-level `tooltip_default=ResourceLegend,60,430,380,44` draws a legend only while no control tooltip is showing.
 
+For an opener whose position is independent of the panel, add `screen-opener` to the manifest and use `screen_opener=$left,$top,$width,$height,ResourceOpen`. All four expressions are normalized to the game window. Moving or resizing the panel leaves the icon and its hit area at those coordinates. A menu accepts one opener.
+
 ```ini
 button=1,100,160,80,100,ResourceOutfit,NativeActionNext
 offset=0,-$scroll
