@@ -45,6 +45,7 @@ void Machine::finish_values(bool failed) {
 
 void Machine::finish_draw(bool failed) {
     finish_values(failed);
+    if (!savedElements.empty()) finish_ranges(failed);
     for (auto &previous:savedBindings) {
         auto &s=*previous.symbol;
         s.savedBinding=false;

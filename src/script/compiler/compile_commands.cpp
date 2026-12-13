@@ -123,15 +123,19 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                     code.push_back({op,arguments(value)});
                 }
             } else if (key=="checktextureoverride") {
-                auto a=address(value);
-                code.push_back({Op::Check,a.name,a.index,phase});
+                auto a=address(value,true);
+                if (a.last) {
+                    if (program.symbols[a.name].name!="ps-t") throw Fault{"unsupported texture check range"};
+                    program.textureChecks.push_back(a);
+                    code.push_back({Op::CheckRange,Id(program.textureChecks.size()-1),0,phase});
+                } else code.push_back({Op::Check,a.name,a.index,phase});
             } else if (key=="store") {
                 auto p=split(value);
                 if (p.size()!=3) throw Fault{"store"};
                 code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
             } else if (key=="clear") {
-                auto a=address(split(value,' ')[0]);
-                code.push_back({Op::Clear,a.name,a.index});
+                auto a=address(split(value,' ')[0],true);
+                code.push_back({Op::Clear,a.name,a.index,a.last});
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
                 if (!take(value,"ref ")) take(value,"reference ");
                 code.push_back({Op::Alias,resolve(key),resolve(value)});
@@ -162,9 +166,10 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 bool keep=take(key,"persist ");
                 take(key,"locked ");
                 if (local) locals[key]=program.intern("#"+std::to_string(id)+key);
-                auto dst=address(key);
+                auto dst=address(key,true);
+                if (dst.last && dst.last!=allElements) throw Fault{"variable pool range"};
                 if (keep) program.symbols[dst.name].persist=true;
-                code.push_back({dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
+                code.push_back({dst.last?Op::FillPool:dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || key=="o0" || key=="o1" || key=="od") {
@@ -174,8 +179,17 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 const bool reference=take(value,"ref ") || take(value,"reference ");
                 unlessNull=take(value,"unless_null ") || unlessNull;
                 if (value.ends_with(" unless_null")) {value.resize(value.size()-12);unlessNull=true;}
-                if (!copy && !description && !reference) copy=implicit_copy(key,value);
-                auto dst=address(key), src=address(value);
+                auto dst=address(key,true),src=address(value,true);
+                const bool pool=key.starts_with("pool");
+                if (dst.last || src.last) {
+                    const bool otherPool=value.starts_with("pool");
+                    if (!dst.last || src.last==allElements || src.offset ||
+                        (dst.last==allElements && src.last) ||
+                        (pool && dst.last!=allElements && !src.last) ||
+                        (!pool && (src.last?!otherPool:src.name && !value.starts_with("resource"))))
+                        throw Fault{"invalid resource range pair"};
+                    if (!description && !reference && pool) copy=true;
+                } else if (!copy && !description && !reference) copy=implicit_copy(key,value);
                 program.transfers.push_back({dst,src,copy,description,unlessNull});
                 code.push_back({Op::Bind,Id(program.transfers.size()-1)});
             } else if (list.custom && (key=="vs" || key=="ps" || key=="hs" || key=="ds" || key=="gs" ||

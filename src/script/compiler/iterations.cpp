@@ -29,7 +29,7 @@ struct Step {
             if (i.op!=Op::Bind) return false;
             const auto &bind=p.transfers[i.a];
             const auto &src=bind.from,&dst=bind.to;
-            if (bind.copy || bind.description || bind.unlessNull || src.index || src.offset ||
+            if (bind.copy || bind.description || bind.unlessNull || src.index || src.offset || dst.last ||
                 dst.index || dst.offset || !dst.name || bool(src.name)==dispatched) return false;
             if (src.name && !p.symbols[src.name].name.starts_with("resource")) return false;
             const auto &key=p.symbols[dst.name].name;

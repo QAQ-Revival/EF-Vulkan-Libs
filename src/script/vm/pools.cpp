@@ -4,6 +4,16 @@
 #include <cmath>
 
 namespace ef::script {
+View &Machine::pool_item(Id id,int n) {
+    // A keyed read miss can still resolve to the declared resource template.
+    auto &items=program.pools[id].resources;
+    if (!items.contains(n) && program.declarations.contains(id) && program.declarations[id].array) {
+        init_view(id);
+        items[n]=std::move(program.symbols[id].resource);
+    }
+    return items[n];
+}
+
 static u32 cell_distance(u32 a,u32 b) {
     auto distance=[&](u32 shift,u32 mask){
         const auto d=u32(std::abs(int((a>>shift)&mask)-int((b>>shift)&mask)));
@@ -12,7 +22,7 @@ static u32 cell_distance(u32 a,u32 b) {
     return std::max({distance(20,4095),distance(12,255),distance(0,4095)});
 }
 
-int Machine::pool_index(Id id,float value,bool assign) {
+Pool &Machine::pool_state(Id id) {
     auto &pool=program.pools[id];
     if (pool.capacity<0) {
         pool.capacity=pool.sizeExpr?std::max(1,integer(eval(pool.sizeExpr))):0;
@@ -34,6 +44,11 @@ int Machine::pool_index(Id id,float value,bool assign) {
             }
         }
     }
+    return pool;
+}
+
+int Machine::pool_index(Id id,float value,bool assign) {
+    auto &pool=pool_state(id);
     if (pool.mode==Pool::Ring) {
         auto n=integer(value);
         if (!pool.capacity) return n;

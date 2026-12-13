@@ -76,6 +76,7 @@ add_library(efrules STATIC
   src/script/compiler/recursive.cpp src/script/compiler/recursive.h
   src/script/compiler/phases.cpp
   src/script/compiler/keys.cpp src/script/vm/keys.cpp
+  src/script/vm/ranges.cpp
   src/script/compiler/loader.cpp
   src/script/compiler/iterations.cpp
   src/script/compiler/material.cpp
@@ -321,6 +322,9 @@ add_test(NAME command_phases COMMAND command_phase_tests)
 add_executable(region_tests tests/regions.cpp)
 target_link_libraries(region_tests PRIVATE efrules)
 add_test(NAME regions COMMAND region_tests)
+add_executable(slot_range_tests tests/slot_ranges.cpp)
+target_link_libraries(slot_range_tests PRIVATE efrules)
+add_test(NAME slot_ranges COMMAND slot_range_tests)
 add_executable(key_tests tests/keys.cpp)
 target_link_libraries(key_tests PRIVATE efrules)
 add_test(NAME keys COMMAND key_tests)

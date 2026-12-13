@@ -102,6 +102,7 @@ void Machine::run(Id id,unsigned depth) {
             break;
         case Op::Jump: pc=i.a;break;
         case Op::Set: set(i.a,eval(i.b)); break;
+        case Op::FillPool: fill_pool(i.a,eval(i.b));break;
         case Op::Preset:
             if (!program.presets.contains(i.a)) throw Fault{"unknown preset"};
             presetEvents.push_back(&i);
@@ -168,15 +169,7 @@ void Machine::run(Id id,unsigned depth) {
             set(i.a,v);
             break;
         }
-        case Op::Clear: {
-            auto &dest=view(i.a,i.b);
-            if (&dest==&program.symbols[none].resource) break;
-            auto bytes=dest.write();
-            if (bytes.empty()) throw Fault{"clear target"};
-            std::memset(bytes.data(),0,bytes.size());
-            if (bytes.size()==dest.data->bytes->size()) dest.data->zeroFrom=0;
-            break;
-        }
+        case Op::Clear: clear_resource({i.a,i.b,0,0,i.c});break;
         case Op::Skip:
             if (out && !(input->uidControlled&i.a)) out->skip=true;
             break;
@@ -188,6 +181,11 @@ void Machine::run(Id id,unsigned depth) {
             emit(i);break;
         case Op::Dispatch: dispatch_shader(list->second,i.a);break;
         case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth,i.c);break;
+        case Op::CheckRange: {
+            const auto range=resolve_range(program.textureChecks.at(i.a));
+            for (u32 n=0;n<range.count && !aborted;++n) check_texture(range.first+int(n),depth,i.c);
+            break;
+        }
         case Op::Render:
             if (out) throw Fault{"non-indexed custom draw"};
             if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {

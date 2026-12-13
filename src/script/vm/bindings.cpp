@@ -38,15 +38,7 @@ View &Machine::view(Id id,Id index,bool assign) {
     if (index) {
         auto resolved=indexed_slot(id,index);
         if (resolved!=id) return view(resolved,0,assign);
-        auto n=pool_index(id,eval(index),assign);
-        // A keyed read miss resolves to the pool's resource template. It
-        // can itself be a declared RW buffer, even before any slot is assigned.
-        auto &items=program.pools[id].resources;
-        if (!items.contains(n) && program.declarations.contains(id) && program.declarations[id].array) {
-            init_view(id);
-            items[n]=std::move(program.symbols[id].resource);
-        }
-        return items[n];
+        return pool_item(id,pool_index(id,eval(index),assign));
     }
     if (name.starts_with("resource")) {
         if (!program.symbols[id].assigned) init_view(id);
@@ -100,7 +92,7 @@ View Machine::source(const Address &a) {
 }
 
 void Machine::bind(const Transfer &transfer) {
-    const auto &to=transfer.to;
+    if (transfer.to.last) return bind_range(transfer);
     auto value=original_view(transfer.from);
     const bool copying=transfer.copy || transfer.description;
     if (!select_region(value,transfer.from,copying)) {
@@ -109,6 +101,11 @@ void Machine::bind(const Transfer &transfer) {
         if (copying) return;
         value={};
     }
+    assign(transfer,std::move(value));
+}
+
+void Machine::assign(const Transfer &transfer,View value,std::optional<int> element) {
+    const auto &to=transfer.to;
     if (!value && transfer.unlessNull) return;
     // Resource assignments share the destination's budget across commands.
     // Clearing a binding or skipping a missing source never consumes a copy.
@@ -143,7 +140,7 @@ void Machine::bind(const Transfer &transfer) {
     if (!value && transfer.from.name && (program.symbols[to.name].name=="ib" ||
         program.symbols[to.name].name.starts_with("vb")) && program.symbols[transfer.from.name].name.starts_with("resource") &&
         !program.declarations.contains(transfer.from.name)) throw Fault{"unknown geometry resource"};
-    View &dst=view(to.name,to.index,true);
+    View &dst=element?pool_item(to.name,*element):view(to.name,to.index,true);
     if (&dst==&program.symbols[none].resource) return;
     // REF aliases storage, but each declared resource may have its
     // own interpretation of those bytes, including a sampled sRGB view.
@@ -171,7 +168,7 @@ void Machine::bind(const Transfer &transfer) {
         memmove(bytes.data()+start,src.data(),count);
     } else {
         if (!value) value.original=-2;
-        if (to.index) dst=std::move(value);
+        if (element || to.index) dst=std::move(value);
         else assign_binding(to.name,dst,std::move(value));
     }
 }

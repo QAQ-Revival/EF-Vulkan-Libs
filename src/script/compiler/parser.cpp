@@ -151,7 +151,7 @@ Id Compiler::expression(SV text) {
     if (!p.s.empty()) throw Fault{"expression suffix"};
     return id;
 }
-Address Compiler::address(string text) {
+Address Compiler::address(string text,bool ranges) {
     Address a;
     if (text.starts_with(materialPrefix) && !texture_field(SV(text).substr(materialPrefix.size())))
         throw Fault{"expected material texture"};
@@ -161,7 +161,14 @@ Address Compiler::address(string text) {
         a.offset=expression(v[0]); a.length=expression(v[1]); text.resize(pos);
     }
     if (auto pos=text.find('[');pos!=string::npos && text.back()==']') {
-        a.index=expression(SV(text).substr(pos+1,text.size()-pos-2));
+        const auto inner=SV(text).substr(pos+1,text.size()-pos-2);
+        const auto colon=inner.find(':');
+        if (ranges && trim(inner)=="*") a.last=allElements;
+        else if (ranges && colon!=SV::npos) {
+            a.index=expression(trim(inner.substr(0,colon)));
+            a.last=expression(trim(inner.substr(colon+1)));
+            if (!a.index || !a.last) throw Fault{"missing range bound"};
+        } else a.index=expression(inner);
         text.resize(pos);
         if (text.starts_with("$pool")) text.erase(0,1);
         else if (text.starts_with("$\\")) {
@@ -170,6 +177,8 @@ Address Compiler::address(string text) {
             text="pool"+text.substr(1);
         }
     }
+    if (a.last && (a.offset || (!text.starts_with("pool") && (a.last==allElements || !range_limit(text)))))
+        throw Fault{"unsupported resource range"};
     a.name=resolve(text);
     return a;
 }

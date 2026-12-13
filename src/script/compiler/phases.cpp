@@ -6,8 +6,9 @@ namespace {
 // A normal run inherits the caller's phase. An explicitly timed run
 // invokes both phases at that point. Custom shaders own their entire
 // invocation, so their calls are never mirrored into the caller's post.
+bool checks(const Instruction &op) {return op.op==Op::Check || op.op==Op::CheckRange;}
 bool inherited(const Program &p,const Instruction &op) {
-    return op.c==Inherit && (op.op==Op::Check ||
+    return op.c==Inherit && (checks(op) ||
         (op.op==Op::Call && p.symbols[op.a].name.starts_with("commandlist")));
 }
 
@@ -22,7 +23,7 @@ std::vector<Instruction> project(const Program &p,const List &list,const std::un
         offsets[i]=start+Id(code.size());
         auto op=list.code[i];
         if (op.op==Op::Branch || op.op==Op::Jump) code.push_back(op);
-        else if (inherited(p,op) && live.contains(op.op==Op::Check?none:op.a)) {
+        else if (inherited(p,op) && live.contains(checks(op)?none:op.a)) {
             op.c=PostOnly;
             code.push_back(op);
             calls=true;
@@ -50,7 +51,7 @@ void Compiler::link_phases() {
         std::unordered_multimap<Id,Id> callers;
         for (const auto &[id,list]:program.lists) for (const auto &op:list.code) {
             if (op.op==Op::Alias && op.b) callers.emplace(op.b,op.a);
-            if (inherited(program,op)) callers.emplace(op.op==Op::Check?none:op.a,id);
+            if (inherited(program,op)) callers.emplace(checks(op)?none:op.a,id);
         }
         for (const auto &[_,rules]:program.triggers)
             for (const auto &t:rules) if (!t.indexRule) callers.emplace(t.command,none);

@@ -100,6 +100,17 @@ struct Machine {
     std::vector<SavedValue> savedValues;
     bool menuTransaction{};
     std::vector<SavedBinding> savedBindings;
+    struct SavedElement {
+        Pool *pool;
+        int index;
+        bool scalar{},present{};
+        Pool::Entry expiry{};
+        float value{};
+        View resource;
+    };
+    std::vector<SavedElement> savedElements;
+    int write_element(Id id,int index,bool scalar);
+    void finish_ranges(bool failed);
     struct ImageCopy {
         std::shared_ptr<Data> source,target;
         bool missing{};
@@ -132,6 +143,15 @@ struct Machine {
     void run(Id id, unsigned depth=0);
     void set_material(const Instruction &instruction);
     void bind(const Transfer &transfer);
+    void assign(const Transfer &transfer,View value,std::optional<int> element={});
+    struct Range { Id name{}; int first{}; u32 count{}; bool pool{}; };
+    Range resolve_range(const Address &address);
+    void bind_range(const Transfer &transfer);
+    void fill_pool(Id pool,float value);
+    void clear_resource(const Address &address);
+    View &range_view(const Range &range,u32 index);
+    View &pool_item(Id id,int index);
+    Pool &pool_state(Id id);
     void dispatch_shader(const List &list,Id arguments);
     void present_frame(const Frame &f);
     float eval(Id id);

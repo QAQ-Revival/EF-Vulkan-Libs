@@ -27,7 +27,7 @@ enum class Op : unsigned char {
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent, Preset,
-    Abort, ResetLimit
+    Abort, ResetLimit, CheckRange, FillPool
 };
 struct Instruction {
     Op op;
@@ -35,7 +35,8 @@ struct Instruction {
 };
 // The third operand of Call and Check selects the callee's phases.
 enum Invocation : Id { Inherit, PostOnly, Together };
-struct Address { Id name{}, index{}, offset{}, length{}; };
+constexpr Id allElements=UINT32_MAX;
+struct Address { Id name{}, index{}, offset{}, length{}, last{}; };
 struct Proportions {
     Id output{},scale{},count{},bone{},weight{};
     Address config,vertices,field,palette;
@@ -176,6 +177,7 @@ struct Program {
     std::deque<Symbol> symbols{Symbol{}};
     std::vector<Expr> exprs{Expr{}};
     std::vector<Transfer> transfers;
+    std::vector<Address> textureChecks;
     std::vector<Iteration> iterations;
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;

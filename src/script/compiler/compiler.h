@@ -33,7 +33,7 @@ private:
     struct Parser;
     Id resolve(const string &n);
     Id expression(SV text);
-    Address address(string text);
+    Address address(string text,bool ranges=false);
     Id arguments(SV text);
     Instruction material_command(SV key,string value);
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);

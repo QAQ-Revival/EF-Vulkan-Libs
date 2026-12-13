@@ -76,6 +76,11 @@ inline fs::path asset(const fs::path &root,const fs::path &dir,const string &fil
     auto full=(dir/relative).lexically_normal();
     return inside(root,full)?full:fs::path{};
 }
+inline int range_limit(SV name) {
+    if (name=="vs-t" || name=="ps-t" || name=="cs-t") return 128;
+    if (name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") return 16;
+    return 0;
+}
 inline int slot(SV n, SV prefix, int limit) {
     if (!n.starts_with(prefix)) return -1;
     int i=number(n.substr(prefix.size()));
