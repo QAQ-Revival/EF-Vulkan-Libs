@@ -22,6 +22,7 @@ struct Machine {
     void update_keys();
     void update_presets();
     u32 frameNo=1,serial{},nextResource{};
+    bool aborted{};
     unsigned hiddenUidThisFrame{};
     std::unordered_map<Id,rig::Skeleton> rigs;
     struct IdentityState {
@@ -140,6 +141,8 @@ struct Machine {
     Id indexed_slot(Id id,Id index);
     View &view(Id id,Id index=0,bool assign=false);
     View source(const Address &a);
+    View original_view(const Address &a);
+    bool select_region(View &view,const Address &a,bool copying);
     int pool_index(Id id,float key,bool assign=false);
     void init_view(Id id);
     void texture_desc(Data &data,const Decl &decl);

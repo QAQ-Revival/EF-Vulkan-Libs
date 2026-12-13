@@ -106,6 +106,7 @@ void Machine::init_view(Id id) {
     if (d.path.empty() && !d.array && !d.width && d.initial.empty()) return;
     auto data=std::make_shared<Data>();
     data->file=d.path;
+    data->structured=d.structured;
     data->format=d.fmt;
     data->stride=d.stride ? positive(eval(d.stride)) : format_width(d.fmt);
     texture_desc(*data,d);

@@ -26,7 +26,8 @@ enum class Op : unsigned char {
     Check, Wide, Invalid, Render, Store, Caller, AutoIndexed, AutoInstanced,
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
-    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent, Preset
+    ActiveTexture, ActiveParameter, ImportSkeleton, Shape, Proportions, NoFade, Translucent, Preset,
+    Abort, ResetLimit
 };
 struct Instruction {
     Op op;
@@ -56,12 +57,22 @@ struct Shape {
 };
 struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
 struct Iteration {u32 count{},input{},output{},instructions{};};
+struct FrameLimit {
+    u32 maximum{},frame{},used{};
+    bool acquire(u32 now) {
+        if (!maximum) return true;
+        if (frame!=now) {frame=now;used=0;}
+        if (used>=maximum) return false;
+        ++used;
+        return true;
+    }
+};
 struct List {
     std::vector<Instruction> code;
     fs::path shader;
     fs::path vertex,pixel;
     std::shared_ptr<GraphicsPass> graphics;
-    u32 limit{},lastFrame{},executions{};
+    FrameLimit executions;
     Id post{};
     CoreKernel kernel{};
     bool custom{},core{},textLayout{},textDraw{},nativeCommand{},inlinePost{};
@@ -173,6 +184,7 @@ struct Program {
     std::unordered_set<uint64_t> computeExtents;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;
+    std::unordered_map<Id,FrameLimit> copyLimits;
     std::vector<Id> constants,afterConstants,present,post;
     std::vector<std::pair<Id,unsigned>> legacyUidFlags;
     std::unordered_map<Id,Decl> declarations;

@@ -73,6 +73,54 @@ pre checktextureoverride=ps-t2
 drawindexed=3,$trace,0
 [Present]
 run=CommandListFrame
+[TextureOverrideAbort]
+hash=1234567d
+match_index_count=3
+handling=skip
+$trace=1
+drawindexed=3,$trace,0
+run=CommandListStop
+$trace=90
+post $trace=$trace+10
+[CommandListStop]
+$trace=$trace+1
+pre handling=abort
+$trace=99
+[TextureOverrideLimit]
+hash=1234567e
+match_index_count=3
+handling=skip
+run=CustomShaderOnce
+run=CustomShaderOnce
+drawindexed=3,$calls,0
+reset_per_frame_limits=CustomShaderOnce
+run=CustomShaderOnce
+[CustomShaderOnce]
+max_executions_per_frame=1
+$calls=$calls+1
+[ResourceA]
+type=Buffer
+data=R32_UINT 1
+[ResourceB]
+type=Buffer
+data=R32_UINT 1 2
+[ResourceTemp]
+max_copies_per_frame=1
+[TextureOverrideCopy]
+hash=1234567f
+match_index_count=3
+handling=skip
+if first_index == 0
+    ResourceTemp=copy unless_null null
+    ResourceTemp=copy ResourceA
+    ResourceTemp=ref ResourceB
+else
+    if first_index == 2
+        reset_per_frame_limits=ResourceTemp
+    endif
+    ResourceTemp=ref ResourceB
+endif
+drawindexed=3,ResourceTemp->Size,0
 )";
     std::ofstream(mods/"z.ini")<<R"(namespace=Phase
 [CommandListInner]
@@ -116,6 +164,16 @@ post $trace=$trace*10+4
     CHECK(draw(0x1234567a,0,132,132));
     CHECK(draw(0x1234567b,0,12,1234));
     CHECK(draw(0x1234567c,0,1234,1234));
+    CHECK(draw(0x1234567d,0,1,12));
+    CHECK(draw(0x12345678,0,13,132));
+    CHECK(draw(0x1234567e,0,1,132));
+    CHECK(vm.value("$\\phase\\calls")==2);
+    CHECK(draw(0x1234567f,0,4,132));
+    CHECK(draw(0x1234567f,1,4,132));
+    CHECK(draw(0x1234567f,2,8,132));
     vm.present();
-    CHECK(vm.value("$\\phase\\stored")==56 && !vm.stats().errors);
+    CHECK(draw(0x1234567f,0,4,132));
+    vm.present();
+    CHECK(draw(0x1234567f,1,8,132));
+    CHECK(vm.value("$\\phase\\stored")==5656 && !vm.stats().errors);
 }

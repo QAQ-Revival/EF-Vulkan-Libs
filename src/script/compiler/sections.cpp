@@ -10,11 +10,18 @@ static bool command_section(SV name) {
 }
 
 static bool has_post(const Section &s) {
-    return std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l){return lower(l).starts_with("post ");});
+    return std::any_of(s.lines.begin(),s.lines.end(),[](const auto &l) {
+        const auto line=lower(l);
+        if (line.starts_with("post ")) return true;
+        if (!line.starts_with("handling")) return false;
+        const auto [key,value]=pair_of(line);
+        return key=="handling" && value=="abort";
+    });
 }
 
 void Compiler::load_resource(const Section &s,const fs::path &dir) {
-    auto &d=program.declarations[resolve(s.name)];
+    const auto id=resolve(s.name);
+    auto &d=program.declarations[id];
     for (auto &line:s.lines) {
         auto [k,raw]=pair_of(line);
         auto v=lower(raw);
@@ -33,6 +40,12 @@ void Compiler::load_resource(const Section &s,const fs::path &dir) {
             else if (k=="mips") d.mips=expression(v);
             else if (k=="width_multiply") d.widthMultiplier=expression(v);
             else if (k=="height_multiply") d.heightMultiplier=expression(v);
+            else if (k=="max_copies_per_frame") {
+                const int count=number(v);
+                if (count<0) throw Fault{"invalid resource copy limit"};
+                if (count) program.copyLimits[id].maximum=u32(count);
+                else program.copyLimits.erase(id);
+            }
         } catch (const Fault &) { ++program.stats.invalid; }
     }
 }

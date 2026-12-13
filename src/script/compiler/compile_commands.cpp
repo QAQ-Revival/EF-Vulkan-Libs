@@ -45,7 +45,8 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             !line.starts_with("else") && line!="endif") {
             if (phase!=PostOnly) continue;
             const auto [key,value]=pair_of(line);
-            if (key!="checktextureoverride" && !(key=="run" && value.starts_with("commandlist"))) continue;
+            if (key!="checktextureoverride" && !(key=="run" && value.starts_with("commandlist")) &&
+                !(key=="handling" && value=="abort")) continue;
         }
         try {
             if (take(line,"if ")) {
@@ -98,6 +99,12 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 if (value.empty()) throw Fault{"missing preset"};
                 if (!value.starts_with("preset")) value="preset"+value;
                 code.push_back({Op::Preset,resolve(value),u32(key=="exclude_preset")});
+            } else if (key=="handling" && value=="abort") {
+                code.push_back({Op::Abort});
+            } else if (key=="reset_per_frame_limits") {
+                if (!value.starts_with("resource") && !value.starts_with("customshader"))
+                    throw Fault{"invalid reset target"};
+                code.push_back({Op::ResetLimit,resolve(value)});
             } else if (key=="handling" && value=="skip") {
                 // Annotate just the validated command in this file. Other
                 // Mods using the same geometry keep their own behaviour.
@@ -135,7 +142,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             } else if (key=="max_executions_per_frame" && list.custom) {
                 const int count=number(value);
                 if (count<0) throw Fault{"invalid shader execution limit"};
-                list.limit=u32(count);
+                list.executions.maximum=u32(count);
             } else if (key=="cs") {
                 if (value=="null") continue;
                 auto file=pair_of(raw).second;

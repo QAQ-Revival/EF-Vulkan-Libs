@@ -72,33 +72,62 @@ View &Machine::view(Id id,Id index,bool assign) {
     }
     return *result;
 }
-View Machine::source(const Address &a) {
+View Machine::original_view(const Address &a) {
     auto v=view(a.name,a.index);
     if (v.data && v.data->image)
         for (const auto &copy:imageCopies) if (copy.missing && copy.target==v.data) return {};
-    if (a.offset && v) {
-        const auto pos=positive(eval(a.offset)), size=positive(eval(a.length));
-        if (!size || pos<v.offset || pos-v.offset>=v.size()) return {};
-        v.length=std::min<size_t>(size,v.size()-(pos-v.offset));
-        v.offset=pos;
-    }
     return v;
+}
+
+bool Machine::select_region(View &v,const Address &a,bool copying) {
+    if (!a.offset || !v || (v.data && v.data->image)) return true;
+    const auto offset=eval(a.offset),count=eval(a.length);
+    if (!(offset>=0 && offset<4294967296.f && count>=1 && count<=4294967296.f)) return false;
+    const auto pos=size_t(offset),size=size_t(count);
+    const auto available=v.size();
+    if (!size || pos<v.offset || pos-v.offset>=available) return false;
+    const auto length=std::min<size_t>(size,available-(pos-v.offset));
+    if (copying && v.data && v.data->structured && v.data->stride &&
+        (pos%v.data->stride || length%v.data->stride)) return false;
+    v.length=length;
+    v.offset=pos;
+    return true;
+}
+
+View Machine::source(const Address &a) {
+    auto v=original_view(a);
+    return select_region(v,a,false)?v:View{};
 }
 
 void Machine::bind(const Transfer &transfer) {
     const auto &to=transfer.to;
-    auto value=source(transfer.from);
+    auto value=original_view(transfer.from);
+    const bool copying=transfer.copy || transfer.description;
+    if (!select_region(value,transfer.from,copying)) {
+        // An invalid buffer copy leaves the previous destination intact.
+        // This differs from explicitly clearing a binding with a null source.
+        if (copying) return;
+        value={};
+    }
     if (!value && transfer.unlessNull) return;
+    // Resource assignments share the destination's budget across commands.
+    // Clearing a binding or skipping a missing source never consumes a copy.
+    if (value && !program.copyLimits.empty()) {
+        auto limit=program.copyLimits.find(target(to.name));
+        if (limit!=program.copyLimits.end() && !limit->second.acquire(frameNo)) return;
+    }
     if (transfer.description && value.data) {
         auto d=std::make_shared<Data>();
         auto &src=*value.data;
         src.dimensions();
         d->width=src.width;d->height=src.height;d->image=src.image;
-        d->stride=src.stride;d->sourceStride=src.sourceStride;
+        d->stride=src.stride;d->sourceStride=src.sourceStride?src.sourceStride:src.stride;
+        d->structured=src.structured;
         d->format=src.format;d->mips=src.mips;
         auto decl=program.declarations.find(target(to.name));
         if (decl!=program.declarations.end()) {
             if (d->image) texture_desc(*d,decl->second);
+            if (decl->second.structured || !decl->second.fmt.empty()) d->structured=decl->second.structured;
             if (!decl->second.fmt.empty()) d->format=decl->second.fmt;
             if (decl->second.stride) d->stride=positive(eval(decl->second.stride));
         }
@@ -128,6 +157,7 @@ void Machine::bind(const Transfer &transfer) {
         if (!value) throw Fault{"unreadable copy"};
         auto it=program.declarations.find(target(to.name));
         if (it!=program.declarations.end()) {
+            if (it->second.structured || !it->second.fmt.empty()) value.data->structured=it->second.structured;
             if (!it->second.fmt.empty()) value.data->format=it->second.fmt;
             if (it->second.stride) value.data->stride=positive(eval(it->second.stride));
         }

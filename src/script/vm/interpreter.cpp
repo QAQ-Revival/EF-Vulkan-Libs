@@ -58,6 +58,10 @@ void Machine::dispatch_shader(const List &list,Id arguments) {
 }
 
 void Machine::run(Id id,unsigned depth) {
+    // Abort terminates the current call chain without rolling back the work
+    // already done. A later independent top-level invocation starts fresh.
+    if (!depth) aborted=false;
+    else if (aborted) return;
     if (menuTransaction && program.symbols[id].alias) throw Fault{"aliased menu command"};
     id=target(id);
     if (!id) return;
@@ -72,20 +76,26 @@ void Machine::run(Id id,unsigned depth) {
     } restore{drawing,drawing};
     if (list->second.custom) {
         auto &shader=list->second;
-        if (shader.limit) {
-            if (shader.lastFrame!=frameNo) {shader.lastFrame=frameNo;shader.executions=0;}
-            if (shader.executions>=shader.limit) return;
-            ++shader.executions;
-        }
+        if (!shader.executions.acquire(frameNo)) return;
         drawing=&shader;
     }
     auto &commands=list->second.code;
-    for (size_t pc=0;pc<commands.size();) {
+    for (size_t pc=0;!aborted && pc<commands.size();) {
         if (!budget) throw Fault{"command limit"};
         --budget;
         ++program.stats.instructions;
         auto &i=commands[pc++];
         switch(i.op) {
+        case Op::Abort: aborted=true;return;
+        case Op::ResetLimit: {
+            const auto resolved=target(i.a);
+            if (auto it=program.lists.find(resolved);it!=program.lists.end() && it->second.custom)
+                it->second.executions.used=0;
+            else if (auto copy=program.copyLimits.find(resolved);copy!=program.copyLimits.end())
+                copy->second.used=0;
+            else if (!program.declarations.contains(resolved)) throw Fault{"unknown reset target"};
+            break;
+        }
         case Op::Branch:
             if (i.c) throw Fault{program.symbols[i.c].name};
             if (!eval(i.a)) pc=i.b;

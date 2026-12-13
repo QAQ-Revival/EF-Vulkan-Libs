@@ -43,6 +43,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
     if (!b.buffer) return {};
     auto length=cb && r.size?std::min<VkDeviceSize>(r.size,b.range):b.range;
     auto v=game_view({b.buffer,b.offset+dynamicOffset},length,cb?16:r.stride,source,&s);
+    if (v.data && r.stride && r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) v.data->structured=true;
     return v;
 }
 

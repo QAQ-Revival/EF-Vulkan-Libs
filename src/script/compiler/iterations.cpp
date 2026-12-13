@@ -11,7 +11,7 @@ struct Step {
     int slot=-1;
     std::array<float,3> groups{};
     bool parse(const Program &p,const List &list) {
-        if (!list.custom || list.limit || list.core || list.graphics || list.textLayout ||
+        if (!list.custom || list.executions.maximum || list.core || list.graphics || list.textLayout ||
             list.textDraw || list.shader.empty() || list.code.size()>259) return false;
         bool dispatched=false;
         std::array<bool,128> bound{};

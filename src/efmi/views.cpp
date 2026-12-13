@@ -150,6 +150,7 @@ View View::copy() const {
     }
     else result.data->bytes=std::make_shared<Bytes>(src.begin(),src.end());
     result.data->format = data->format;
+    result.data->structured = data->structured;
     result.data->stride = data->stride;
     result.data->sourceStride = data->sourceStride ? data->sourceStride : data->stride;
     return result;
