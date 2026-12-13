@@ -4,7 +4,8 @@
 namespace ttl_test {
 // Use the same packed donor indices as make_set. The replacement shares
 // sampled views with the donor, but changes its dynamic CB and fade record.
-inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Resources> &resources) {
+inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Resources> &resources,
+                                      ttl::SamplerCache &cache,vk::DescriptorState &registry) {
     auto &r=*resources;
     ttl::ReplayResources ledger;
     ledger.cmd=dev.cmd;ledger.pool=r.pool;ledger.poolOwner=resources;ledger.screen=extent;
@@ -16,7 +17,6 @@ inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Re
     ledger.opacity[{r.data,7*256}]={1,0,0,2};
     ledger.opacity[{r.data,8*256}]={.5f,0,0,2};
     for (auto view:r.images.colors.views) ledger.images.emplace(view,resources);
-    for (auto sampler:r.samplers) ledger.samplers.emplace(sampler,resources);
     vk::GameSet source;
     auto view=[&](U index,VkSampler sampler=VK_NULL_HANDLE) {
         return VkDescriptorImageInfo{sampler,r.images.colors.views[index],VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -24,7 +24,7 @@ inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Re
     for (U i=0;i<5;++i) {
         const U slot=i==0?0:i<3?1:2;
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool=r.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&r.shapes[slot];
+        ai.descriptorPool=i<3?r.gamePool:r.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&r.shapes[slot];
         VK(vkAllocateDescriptorSets(r.d,&ai,&r.sets[i]));
         if (i!=2) {source={};source.shape=std::make_shared<vk::SetShape>();source.shape->replayBindings=true;}
         std::vector<VkWriteDescriptorSet> writes;
@@ -55,6 +55,7 @@ inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Re
             else if (b.binding==3) entry.image=view(6);
             else if (b.binding==4) entry.buffer={r.data,(12+i)*256ull,16};
             else entry.image=view(4,r.samplers[1]);
+            if (entry.image.sampler) entry.samplerStamp=cache.stamp(entry.image.sampler);
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet=r.sets[i];write.dstBinding=b.binding;write.descriptorCount=1;write.descriptorType=b.descriptorType;
             if (i==2) {
@@ -67,7 +68,17 @@ inline ttl::ReplayResources provision(const Device &dev,const std::shared_ptr<Re
             writes.push_back(write);
         }
         vkUpdateDescriptorSets(r.d,U(writes.size()),writes.data(),U(copies.size()),copies.data());
-        if (i<3) CHECK(ledger.rememberSet(r.sets[i],r.layout->extended,slot,source,updates,r.pool,resources));
+        if (i<2) {
+            source.shape->device=dev.d;
+            const auto bindings=layoutOf(slot);
+            VkDescriptorSetLayoutCreateInfo shape{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            shape.bindingCount=U(bindings.size());shape.pBindings=bindings.data();
+            VK(vkCreateDescriptorSetLayout(dev.d,&shape,nullptr,&source.shape->replica));
+            r.layout->replayShapes[slot]=source.shape;
+            source.pool=r.gamePool;
+            registry.sets.emplace(r.sets[i],source);
+        }
+        if (i<3) CHECK(ledger.rememberSet(r.sets[i],r.layout->extended,slot,source,updates,r.gamePool,resources));
         else CHECK(ledger.rememberEffect(r.sets[i],r.layout->extended,slot,writes,r.pool,resources));
     }
     return ledger;

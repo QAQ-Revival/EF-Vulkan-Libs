@@ -35,6 +35,13 @@ bool ReplayResources::rememberSet(VkDescriptorSet output,VkPipelineLayout layout
     if (!output || !layout || (!recordingPool && !owner) || !source.shape || !source.shape->replayBindings)
         return false;
     Set result{layout,slot,std::move(owner),{},recordingPool};
+    return describeSet(result,source,updates) && sets.emplace(output,std::move(result)).second;
+}
+
+bool ReplayResources::describeSet(Set &result,const vk::GameSet &source,
+                                  std::span<const vk::Recording::Replacement> updates) {
+    if (!source.replayComplete || !source.shape || !source.shape->replayBindings) return false;
+    result.shape=source.shape;
     auto next=updates.begin();
     u32 dynamicCount=0;
     for (const auto &decl:source.shape->bindings) {
@@ -53,9 +60,15 @@ bool ReplayResources::rememberSet(VkDescriptorSet output,VkPipelineLayout layout
             if (donor==source.values.end() || !describe(dst,decl.descriptorType,
                 &donor->second.buffer,&donor->second.image)) return false;
         }
+        if (dst.sampler) {
+            // make_set keeps a combined binding's donor sampler even when
+            // replacing the image view. Preserve its original creation epoch.
+            const auto donor=source.values.find(decl.first);
+            if (donor==source.values.end() || donor->second.image.sampler!=dst.sampler) return false;
+            dst.samplerStamp=donor->second.samplerStamp;
+        }
     }
-    if (next!=updates.end() || dynamicCount!=source.shape->dynamicCount) return false;
-    return sets.emplace(output,std::move(result)).second;
+    return next==updates.end() && dynamicCount==source.shape->dynamicCount;
 }
 
 bool ReplayResources::rememberEffect(VkDescriptorSet output,VkPipelineLayout layout,u32 slot,

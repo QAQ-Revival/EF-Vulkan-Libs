@@ -173,6 +173,8 @@ add_library(efruntime STATIC
   src/vulkan/ttl/replay.h src/vulkan/ttl/replay.cpp
   src/vulkan/ttl/replay_input.cpp src/vulkan/ttl/replay_pipeline.cpp
   src/vulkan/ttl/replay_registration.cpp
+  src/vulkan/ttl/sampler_cache.h src/vulkan/ttl/sampler_cache.cpp
+  src/vulkan/ttl/replay_sets.cpp
   src/vulkan/ttl/capture.cpp src/vulkan/ttl/capture.h src/vulkan/ttl/capture_internal.h
   src/vulkan/ttl/capture_mask.cpp src/vulkan/ttl/capture_targets.cpp
   src/vulkan/ttl/layers.cpp src/vulkan/ttl/layers.h
@@ -355,7 +357,8 @@ if(EF_GPU_TEST)
   add_test(NAME ttl_capture_shaders COMMAND ttl_capture_tests --cpu)
   add_test(NAME ttl_capture COMMAND ttl_capture_tests --gpu)
   add_executable(ttl_replay_tests tests/ttl_replay.cpp tests/replay_game.h
-    tests/replay_data.h tests/replay_resources.h tests/replay_guards.h tests/replay_sets.h tests/replay_weather.h)
+    tests/replay_data.h tests/replay_resources.h tests/replay_guards.h tests/replay_sets.h tests/replay_weather.h
+    tests/replay_sampler.h)
   target_include_directories(ttl_replay_tests PRIVATE vendor/SPIRV-Headers/include)
   target_link_libraries(ttl_replay_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan user32)
   add_test(NAME ttl_replay_input COMMAND ttl_replay_tests --cpu)

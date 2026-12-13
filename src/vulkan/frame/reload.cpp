@@ -28,6 +28,7 @@ void reload_scripts(bool pressed) {
         return;
     }
     rt->kernels.prewarm(std::move(build.shaders));
+    rt->replaySamplers.reload();
     rt->graphicsSources.clear();
     for (auto &[_,pipeline]:rt->pipelines) {
         pipeline.custom.clear();

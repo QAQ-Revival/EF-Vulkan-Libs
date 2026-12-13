@@ -13,6 +13,7 @@
 #include "frame/memory_budget.h"
 #include "frame/surface.h"
 #include "recording.h"
+#include "ttl/sampler_cache.h"
 #include "ui/probe.h"
 #include <atomic>
 #include <chrono>
@@ -48,6 +49,7 @@ struct Runtime {
     std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
     std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
     DescriptorState desc;
+    ttl::SamplerCache replaySamplers;
     VkDescriptorSetLayout fxLayout{};
     bool independentBlend{};
     GraphicsSources graphicsSources;

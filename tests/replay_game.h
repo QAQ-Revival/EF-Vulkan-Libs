@@ -66,12 +66,12 @@ struct Game {
         info.renderPass=r.litPass;info.layout=r.layout->layout;
         graphics.recipe=std::make_shared<vk::PipelineRecipe>();
         CHECK(graphics.recipe->snapshot.capture(info,r.litPass,true,false));
-        VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.originals[i]));
+        if (!r.originals[i]) VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.originals[i]));
         state.pipeline=r.originals[i];
         // Independent reference pipeline uses the actual effective attributes.
         if (i) {bindings[2].stride=8;attrs[2].format=VK_FORMAT_R16G16B16A16_UINT;}
         stages[1].module=r.lit[i];info.layout=r.layout->extended;
-        VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.effective[i]));
+        if (!r.effective[i]) VK(vkCreateGraphicsPipelines(r.d,VK_NULL_HANDLE,1,&info,nullptr,&r.effective[i]));
         batch.pipeline=r.effective[i];
         batch.noFade=i==1;
         graphics.masked.mode=FragmentMode::MaskedGlow;

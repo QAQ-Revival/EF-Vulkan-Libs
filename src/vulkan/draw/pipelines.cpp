@@ -64,6 +64,11 @@ VkResult VKAPI_CALL onCreatePipelineLayout(VkDevice d,const VkPipelineLayoutCrea
                 if (api.CreatePipelineLayout(d,&more,nullptr,&clone->extended)!=VK_SUCCESS) clone->extended=nullptr;
             }
             std::unique_lock lock(rt->guard);
+            if (clone->extended && !ci->pNext && clone->extras<=clone->replayShapes.size())
+                for (u32 i=0;i<clone->extras;++i) {
+                    auto shape=rt->desc.shapes.find(ci->pSetLayouts[i]);
+                    if (shape!=rt->desc.shapes.end()) clone->replayShapes[i]=shape->second;
+                }
             rt->layouts[*out]=clone;
         }
     }

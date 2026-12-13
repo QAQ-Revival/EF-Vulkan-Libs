@@ -28,8 +28,8 @@ void checkDescriptors(const Game &game,const Resources &r,const ttl::ReplayResou
     CHECK(freeze(altered).expired());
     altered=ledger;altered.sets.at(r.sets[0]).bindings.at(32).buffer.range=15;
     CHECK(freeze(altered).expired());
-    for (auto sampler:r.samplers) {
-        altered=ledger;altered.samplers.erase(sampler);
+    for (auto binding:{2u,5u}) {
+        altered=ledger;++altered.sets.at(r.sets[1+index]).bindings.at(binding).samplerStamp;
         CHECK(freeze(altered).expired());
     }
     altered=ledger;altered.images.erase(r.images.colors.views[4]);
@@ -61,7 +61,7 @@ std::weak_ptr<const ttl::Replay> fromRecording(vk::Recording &recording,const Re
     auto &tracked=*recording.replay;
     tracked.buffers.clear();
     tracked.poolOwner.reset();
-    tracked.sets.at(r.sets[2]).owner.reset();
+    tracked.sets.erase(r.sets[0]); // unchanged base set from the tracked source
     tracked.sets.at(r.sets[4]).owner.reset();
     CHECK(freeze(tracked).expired());
     recording.descriptors.push_back(r.pool);

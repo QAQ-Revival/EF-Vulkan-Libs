@@ -45,6 +45,15 @@ VkResult VKAPI_CALL onResetCommandPool(VkDevice d,VkCommandPool pool,VkCommandPo
     }
     return r;
 }
+VkResult VKAPI_CALL onResetCommandBuffer(VkCommandBuffer cmd,VkCommandBufferResetFlags flags) {
+    auto result=api.ResetCommandBuffer(cmd,flags);
+    if (result==VK_SUCCESS && active.load()) {
+        std::unique_lock lock(rt->guard);
+        reset_recording(cmd,(flags&VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT)!=0);
+        rt->commands.erase(cmd);
+    }
+    return result;
+}
 VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *i) {
     auto r = api.BeginCommandBuffer(cmd, i);
     if (r == VK_SUCCESS && active.load()) {

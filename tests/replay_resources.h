@@ -26,7 +26,7 @@ struct Resources {
     VkDeviceMemory memory{};
     VkDescriptorSetLayout shapes[3]{};
     std::shared_ptr<vk::PipelineLayout> layout;
-    VkDescriptorPool pool{};
+    VkDescriptorPool pool{},gamePool{};
     VkDescriptorSet sets[5]{}; // VS, PS, replacing PS, narrow FX, wide FX.
     VkShaderModule vs{},ps{},lit[2]{};
     VkSampler samplers[2]{};
@@ -34,7 +34,7 @@ struct Resources {
     VkFramebuffer targets[4]{};
     VkPipeline originals[2]{},effective[2]{};
 
-    void init(const Device &dev,const ReplayCode &code) {
+    void init(const Device &dev,const ReplayCode &code,ttl::SamplerCache &cache) {
         d=dev.d;
         images.create(dev,ReplayData::upload());
         const ReplayData upload;
@@ -58,8 +58,10 @@ struct Resources {
         module(code.vertex,vs);module(code.original,ps);module(code.lit[0],lit[0]);module(code.lit[1],lit[1]);
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         VK(vkCreateSampler(d,&sampler,nullptr,&samplers[0]));
+        cache.created(samplers[0],sampler);
         sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         VK(vkCreateSampler(d,&sampler,nullptr,&samplers[1]));
+        cache.created(samplers[1],sampler);
         VkAttachmentDescription color{};
         color.format=Images::outputFormat;color.samples=VK_SAMPLE_COUNT_1_BIT;
         color.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
@@ -101,6 +103,16 @@ struct Resources {
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.poolSizeCount=U(std::size(sizes));pi.pPoolSizes=sizes;pi.maxSets=9;
         VK(vkCreateDescriptorPool(d,&pi,nullptr,&pool));
+        VK(vkCreateDescriptorPool(d,&pi,nullptr,&gamePool));
+    }
+
+    void dropSources(ttl::SamplerCache &cache) {
+        vkDestroyDescriptorPool(d,gamePool,nullptr);gamePool={};
+        for (auto &source:samplers) {
+            cache.removed(source);
+            vkDestroySampler(d,source,nullptr);
+            source={};
+        }
     }
 
     void begin(VkCommandBuffer cmd,U target) const {
@@ -117,6 +129,7 @@ struct Resources {
         if (litPass) vkDestroyRenderPass(d,litPass,nullptr);
         for (auto mod:{vs,ps,lit[0],lit[1]}) if (mod) vkDestroyShaderModule(d,mod,nullptr);
         if (pool) vkDestroyDescriptorPool(d,pool,nullptr);
+        if (gamePool) vkDestroyDescriptorPool(d,gamePool,nullptr);
         for (auto sampler:samplers) if (sampler) vkDestroySampler(d,sampler,nullptr);
         for (auto shape:shapes) if (shape) vkDestroyDescriptorSetLayout(d,shape,nullptr);
         if (data) vkDestroyBuffer(d,data,nullptr);

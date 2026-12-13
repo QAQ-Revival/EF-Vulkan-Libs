@@ -4,6 +4,23 @@
 #include <algorithm>
 
 namespace ef::vk {
+VkResult VKAPI_CALL onCreateSampler(VkDevice d,const VkSamplerCreateInfo *info,
+                                    const VkAllocationCallbacks *a,VkSampler *out) {
+    auto result=api.CreateSampler(d,info,a,out);
+    if (result==VK_SUCCESS && d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        if (d==active.load()) rt->replaySamplers.created(*out,*info);
+    }
+    return result;
+}
+void VKAPI_CALL onDestroySampler(VkDevice d,VkSampler sampler,const VkAllocationCallbacks *a) {
+    if (sampler && d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        if (d==active.load()) rt->replaySamplers.removed(sampler);
+    }
+    api.DestroySampler(d,sampler,a);
+}
+
 static bool image_type(VkDescriptorType t) {
     return t<=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || t==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
 }
@@ -77,8 +94,13 @@ void VKAPI_CALL onDestroyDescriptorPool(VkDevice d,VkDescriptorPool pool,const V
 static void track_write(GameSet &set,u32 index,VkDescriptorType type,const void *data) {
     if (!data) return;
     auto &entry=set.values[index];
+    entry.samplerStamp=0;
     if (buffer_type(type)) memcpy(&entry.buffer,data,sizeof(entry.buffer));
-    else if (image_type(type)) memcpy(&entry.image,data,sizeof(entry.image));
+    else if (image_type(type)) {
+        memcpy(&entry.image,data,sizeof(entry.image));
+        if (type==VK_DESCRIPTOR_TYPE_SAMPLER || type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+            entry.samplerStamp=rt->replaySamplers.stamp(entry.image.sampler);
+    }
     else if (type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
         memcpy(&entry.texel,data,sizeof(entry.texel));
 }
@@ -90,6 +112,7 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
             auto found=sets.find(w[i].dstSet);
             if (found==sets.end()) continue;
             found->second.version=++rt->desc.nextVersion;
+            if (w[i].pNext) found->second.replayComplete=false;
             auto binding=found->second.shape->find(w[i].dstBinding);
             if (!binding) continue;
             if (w[i].dstArrayElement+w[i].descriptorCount>binding->descriptorCount) ++rt->desc.spanningWrites;
@@ -107,6 +130,8 @@ void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescri
             auto from=sets.find(c[i].srcSet),to=sets.find(c[i].dstSet);
             if (to==sets.end()) continue;
             to->second.version=++rt->desc.nextVersion;
+            if (c[i].pNext || from==sets.end() || !from->second.replayComplete)
+                to->second.replayComplete=false;
             auto dst=to->second.shape->find(c[i].dstBinding);
             if (!dst) continue;
             auto src=from==sets.end()?nullptr:from->second.shape->find(c[i].srcBinding);
@@ -145,6 +170,7 @@ void onUpdateDescriptorSetWithTemplate(PFN_vkUpdateDescriptorSetWithTemplate nex
         auto found=registry.sets.find(set);
         auto pattern=registry.templates.find(t);
         if (found!=registry.sets.end()) found->second.version=++registry.nextVersion;
+        if (found!=registry.sets.end() && pattern==registry.templates.end()) found->second.replayComplete=false;
         if (found!=registry.sets.end() && pattern!=registry.templates.end()) {
             for(auto &e:pattern->second) {
                 auto binding=found->second.shape->find(e.dstBinding);

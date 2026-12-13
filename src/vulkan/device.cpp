@@ -30,6 +30,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->metrics.currentPipelines={};rt->metrics.slowestPipelines={};
     rt->slash={};rt->traceMenu=0;
     rt->maxSets=p.limits.maxBoundDescriptorSets;
+    rt->replaySamplers.start(*device,api.CreateSampler,api.DestroySampler,p.limits.maxSamplerAllocationCount);
     VkDescriptorSetLayoutBinding extras[]={
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT},
         {1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_FRAGMENT_BIT},
@@ -106,6 +107,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
             rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        rt->replaySamplers.close();
         rt->kernels.stop();
         rt->uploads.clear();
         rt->meshes={};

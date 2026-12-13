@@ -1,6 +1,7 @@
 #include "replay_game.h"
 #include "replay_sets.h"
 #include "replay_guards.h"
+#include "replay_sampler.h"
 #include <utility>
 
 #ifdef EF_ISOLATED_REPLAY
@@ -9,9 +10,18 @@ namespace ef::vk { Loader api{}; }
 
 namespace ttl_test {
 using Ticket=std::weak_ptr<const ttl::Replay>;
+static U samplerCopies{};
+VkResult VKAPI_CALL makeCopy(VkDevice d,const VkSamplerCreateInfo *info,const VkAllocationCallbacks *a,VkSampler *out) {
+    ++samplerCopies;
+    return vkCreateSampler(d,info,a,out);
+}
+VkResult VKAPI_CALL refuseSets(VkDevice,const VkDescriptorSetAllocateInfo *,VkDescriptorSet *) {
+    return VK_ERROR_OUT_OF_POOL_MEMORY;
+}
 
 Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared_ptr<Resources> &r,
-               const ttl::ReplayResources &ledger,const std::shared_ptr<ttl::LayerFrame> &frame,U i) {
+               const ttl::ReplayResources &ledger,const std::shared_ptr<ttl::LayerFrame> &frame,U i,
+               const ttl::ReplayOwners &context) {
     Game game(code,i!=0);
     game.build(*r);
     auto vertex=std::make_shared<vk::GraphicsShader>();
@@ -45,7 +55,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
     opacity.params={r->data,256ull*(7+i),16};
     auto freeze=[&](const ttl::ReplayResources &sources) {
         return ttl::Replay::freeze(recording,game.graphics,game.state,game.batch,
-                                   prepared,sources,frame,opacity);
+                                   prepared,sources,frame,opacity,&context);
     };
     const auto pins=recording.pins.size();
     checkDescriptors(game,*r,ledger,i,freeze);
@@ -77,9 +87,22 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
     CHECK(freeze(ledger).expired());
     game.batch.pipeline=effective;
     CHECK(recording.pins.size()==pins);
-    auto result=i?fromRecording(recording,*r,ledger,freeze):freeze(ledger);
+    CHECK(samplerCopies==(i?2u:0u));
+    // No raw sampler owner exists. A numeric game handle is insufficient.
+    CHECK(ttl::Replay::freeze(recording,game.graphics,game.state,game.batch,
+                              prepared,ledger,frame,opacity).expired());
+    auto source=ledger;
+    source.sets.erase(r->sets[0]);source.sets.erase(r->sets[1]);
+    if (!i) {
+        auto denied=context.api;
+        denied.AllocateDescriptorSets=refuseSets;
+        ttl::ReplayOwners failed{context.samplers,context.descriptors,denied};
+        CHECK(ttl::Replay::freeze(recording,game.graphics,game.state,game.batch,
+                                  prepared,source,frame,opacity,&failed).expired());
+        CHECK(recording.descriptors.empty() && recording.pins.size()==pins);
+    }
+    auto result=i?fromRecording(recording,*r,source,freeze):freeze(source);
     CHECK(!result.expired());
-    game.originalPass(*r,ledger.cmd);
     // Poison temporary vectors. Replay must not read this storage again.
     for (auto &set:game.state.sets) set.offsets.assign(64,0);
     for (auto &set:game.batch.sets) set.offsets.assign(64,UINT32_MAX);
@@ -89,6 +112,11 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
 
 void run(Device &dev,const ReplayCode &code) {
     vk::api.DestroyPipelineLayout=vkDestroyPipelineLayout;
+    vk::api.DestroyDescriptorSetLayout=vkDestroyDescriptorSetLayout;
+    vk::api.CreateDescriptorPool=vkCreateDescriptorPool;
+    vk::api.DestroyDescriptorPool=vkDestroyDescriptorPool;
+    vk::api.AllocateDescriptorSets=vkAllocateDescriptorSets;
+    vk::api.UpdateDescriptorSets=vkUpdateDescriptorSets;
     vk::api.CreateShaderModule=vkCreateShaderModule;
     vk::api.DestroyShaderModule=vkDestroyShaderModule;
     vk::api.CmdBindIndexBuffer=vkCmdBindIndexBuffer;
@@ -101,13 +129,17 @@ void run(Device &dev,const ReplayCode &code) {
     std::unique_ptr<ttl::Compositor> compositor;
     std::array<Ticket,2> tickets;
     auto layers=std::make_unique<ttl::LayerPool>(dev.d,vkGetDeviceProcAddr,dev.memory,64ull<<20);
+    auto cache=std::make_unique<ttl::SamplerCache>();
     {
-        auto r=std::make_shared<Resources>();
-        r->init(dev,code);
-        witness=r;
-        auto ledger=provision(dev,r);
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(dev.gpu,&props);
+        cache->start(dev.d,makeCopy,vkDestroySampler,props.limits.maxSamplerAllocationCount);
+        auto r=std::make_shared<Resources>();
+        r->init(dev,code,*cache);
+        witness=r;
+        vk::DescriptorState registry;
+        ttl::ReplayOwners context{*cache,registry,vk::api};
+        auto ledger=provision(dev,r,*cache,registry);
         const auto tile=ttl::Tile::plan(extent,{{0,0},extent},{0,0,4,2,0,1},props.limits);
         CHECK(tile);
         auto frame=layers->beginTiled(1,*tile);
@@ -117,7 +149,25 @@ void run(Device &dev,const ReplayCode &code) {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         VK(vkBeginCommandBuffer(cmd,&bi));
         r->images.upload(cmd);
-        for (U i=0;i<2;++i) tickets[i]=enqueue(recording,code,r,ledger,frame,i);
+        // Finish the original draw before destroying its Vulkan objects.
+        for (U i=0;i<2;++i) {
+            Game reference(code,i!=0);
+            reference.build(*r);
+            reference.originalPass(*r,cmd);
+        }
+        VK(vkEndCommandBuffer(cmd));
+        VkSubmitInfo reference{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        reference.commandBufferCount=1;reference.pCommandBuffers=&cmd;
+        VK(vkQueueSubmit(dev.queue,1,&reference,VK_NULL_HANDLE));
+        VK(vkQueueWaitIdle(dev.queue));
+        VK(vkResetCommandPool(dev.d,dev.pool,0));
+        CHECK(!samplerCopies);
+        VK(vkBeginCommandBuffer(cmd,&bi));
+        for (U i=0;i<2;++i) tickets[i]=enqueue(recording,code,r,ledger,frame,i,context);
+        CHECK(samplerCopies==2 && recording.descriptors.size()==3);
+        cache->reload();
+        r->dropSources(*cache);
+        registry.sets.clear();
     }
     // Both source passes are over. All CPU builders and the ledger are gone.
     CHECK(!witness.expired() && !held.expired());
@@ -142,9 +192,12 @@ void run(Device &dev,const ReplayCode &code) {
     VK(vkQueueWaitIdle(dev.queue));
     ReplayData::verify(witness.lock()->images.read());
     VK(vkResetCommandPool(dev.d,dev.pool,0));
+    const auto extraPool=witness.lock()->pool;
+    for (auto pool:recording.descriptors) if (pool!=extraPool) vkDestroyDescriptorPool(dev.d,pool,nullptr);
     recording.pages.clear();recording.descriptors.clear();recording.pins.clear();
+    cache->close();
     CHECK(witness.expired() && held.expired() && tickets[0].expired() && tickets[1].expired());
-    std::cout<<"allReplayOwnersReleased=1 storage=readonly separateSampler=1 combinedSampler=1 rainAndNoFade=1\n";
+    std::cout<<"sourcePoolGone=1 privateSets=4 privateSamplers="<<samplerCopies<<" allReplayOwnersReleased=1\n";
 }
 }
 
@@ -154,6 +207,7 @@ int main(int argc,char **argv) {
         ReplayCode code;
         code.compile();
         inputChecks(code);
+        samplerChecks();
         std::cout<<"Original, native lit and input policy checks passed\n";
         if (argc==2 && std::string_view(argv[1])=="--cpu") return 0;
         if (argc!=2 || std::string_view(argv[1])!="--gpu") return 77;

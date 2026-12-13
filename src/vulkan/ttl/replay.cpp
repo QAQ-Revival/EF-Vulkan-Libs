@@ -11,7 +11,7 @@ static bool ownedPool(const vk::Recording &recording,const ReplayResources &r,Vk
 std::weak_ptr<const Replay> Replay::freeze(vk::Recording &recording,const vk::GraphicsPipeline &g,
     const vk::CommandState &s,const vk::BatchDraw &b,
     std::shared_ptr<const ReplayPipeline> verified,const ReplayResources &resources,
-    std::shared_ptr<LayerFrame> frame,CaptureDraw opacity) {
+    std::shared_ptr<LayerFrame> frame,CaptureDraw opacity,const ReplayOwners *context) {
     if (!verified || !verified->matches(g,s,b) || !resources.cmd || !resources.pool ||
         (!resources.poolOwner && !ownedPool(recording,resources,resources.pool)) ||
         !resources.uniformAlignment || !frame || !frame->compatible() ||
@@ -28,14 +28,14 @@ std::weak_ptr<const Replay> Replay::freeze(vk::Recording &recording,const vk::Gr
     auto &draw=replay->draw;
     draw.count=b.draw.count;draw.first=b.draw.first;draw.base=b.draw.base;
     draw.instances=b.instances;draw.start=b.start;draw.flipViewport=input->flip;draw.litExtras=b.extra;
-    if (!replay->collect(g,s,b,resources,recording)) return {};
+    if (!replay->collect(g,s,b,resources,recording,context)) return {};
     replay->pinIndex=recording.pins.size();
     recording.pins.push_back(replay);
     return replay;
 }
 
 bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,const vk::BatchDraw &b,
-                     const ReplayResources &r,const vk::Recording &recording) {
+                     const ReplayResources &r,vk::Recording &recording,const ReplayOwners *context) {
     auto hold=[&](const Pin &owner) {
         if (!owner) return false;
         if (std::none_of(owners.begin(),owners.end(),[&](const auto &held) {
@@ -97,12 +97,29 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
     }
     // Only frozen sets with a known layout, contents and owner may survive
     // the end of the source pass. Offsets describe the effective set.
+    std::vector<ReplayResources::Set> copies;
     auto check=[&](u32 slot,VkDescriptorSet set,std::span<const u32> offsets) {
         auto it=r.sets.find(set);
-        if (!set || it==r.sets.end() || it->second.slot!=slot || it->second.layout!=g.layout->extended) return false;
-        if (!hold(it->second.owner) && !ownedPool(recording,r,it->second.privatePool)) return false;
+        if (!set) return false;
+        const auto copy=context && slot<base;
+        const ReplayResources::Set *src=nullptr;
+        if (it!=r.sets.end()) {
+            src=&it->second;
+            if (src->slot!=slot || src->layout!=g.layout->extended ||
+                (!hold(src->owner) && !ownedPool(recording,r,src->privatePool))) return false;
+            if (copy) src=&copies.emplace_back(*src);
+        } else if (copy && !replaced[slot]) {
+            const auto found=context->descriptors.sets.find(set);
+            if (found==context->descriptors.sets.end()) return false;
+            auto &candidate=copies.emplace_back();
+            candidate.slot=slot;candidate.layout=g.layout->extended;
+            if (!ReplayResources::describeSet(candidate,found->second,{})) return false;
+            src=&candidate;
+        } else return false;
+        if (copy && (!src->shape || !src->shape->replica || src->shape->device!=g.layout->d ||
+            src->shape!=g.layout->replayShapes[slot] || !src->shape->replayBindings)) return false;
         size_t index=0;
-        const auto &bindings=it->second.bindings;
+        const auto &bindings=src->bindings;
         for (const auto &[_,entry]:bindings) {
             if (vk::buffer_type(entry.type)) {
                 if (vk::dynamic(entry.type) && index>=offsets.size()) return false;
@@ -116,13 +133,17 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
                     entry.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) return false;
                 if ((combined || entry.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) && !sampled(entry.image)) return false;
                 if (combined || entry.type==VK_DESCRIPTOR_TYPE_SAMPLER) {
+                    if (copy) {
+                        if (!entry.samplerStamp || context->samplers.stamp(entry.sampler)!=entry.samplerStamp) return false;
+                        continue;
+                    }
                     auto sampler=r.samplers.find(entry.sampler);
-                    if (!entry.sampler || sampler==r.samplers.end() || !hold(sampler->second)) return false;
+                    if (!entry.sampler || entry.samplerStamp || sampler==r.samplers.end() || !hold(sampler->second)) return false;
                 }
             }
         }
         if (index!=offsets.size()) return false;
-        if (slot<base) return ReplayResources::proves(g,it->second);
+        if (slot<base) return ReplayResources::proves(g,*src);
         if (pipeline->rain!=bindings.contains(3) ||
             (pipeline->rain && bindings.at(3).type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)) return false;
         if (pipeline->mode==FragmentMode::Glow || pipeline->mode==FragmentMode::MaskedGlow) {
@@ -136,7 +157,8 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
     };
     for (u32 i=0;i<base;++i) if (!check(i,sets[i].set,sets[i].offsets)) return false;
     for (auto io:{&g.vs,&g.ps}) for (const auto &reg:io->bindings) if (reg.set>=base) return false;
-    return !draw.litExtras || check(base,draw.litExtras,{});
+    if (draw.litExtras && !check(base,draw.litExtras,{})) return false;
+    return !context || rewrite(recording,*context,copies);
 }
 
 VkResult Replay::record(VkCommandBuffer command,const vk::Recording &recording,const vk::Loader &api) const {

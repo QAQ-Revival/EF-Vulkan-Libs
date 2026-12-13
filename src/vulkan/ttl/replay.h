@@ -3,10 +3,19 @@
 #include "vulkan/draw/pipeline_recipe.h"
 #include "vulkan/recording.h"
 #include "vulkan/ttl/layers.h"
+#include "sampler_cache.h"
 #include <set>
 
 namespace ef::ttl {
 using Pin=std::shared_ptr<void>;
+
+// The caller holds the registry lock only while freezing. No pointers to this
+// context or to the game descriptor map survive preparation.
+struct ReplayOwners {
+    SamplerCache &samplers;
+    const vk::DescriptorState &descriptors;
+    const vk::Loader &api;
+};
 
 // Entries are supplied by the recording's allocator, for immutable versions
 // only. The set owner includes its pool. Every referenced buffer and view
@@ -18,6 +27,7 @@ struct ReplayResources {
         VkDescriptorBufferInfo buffer{};
         Sample image{};
         VkSampler sampler{};
+        std::uint64_t samplerStamp{};
     };
     struct Set {
         VkPipelineLayout layout;
@@ -25,6 +35,7 @@ struct ReplayResources {
         Pin owner;
         std::map<u32,Binding> bindings; // Vulkan dynamic-offset order.
         VkDescriptorPool privatePool{};
+        std::shared_ptr<vk::SetShape> shape;
     };
     VkCommandBuffer cmd{};
     VkExtent2D screen{};
@@ -43,6 +54,7 @@ struct ReplayResources {
     bool rememberEffect(VkDescriptorSet set,VkPipelineLayout layout,u32 slot,
         std::span<const VkWriteDescriptorSet> writes,VkDescriptorPool recordingPool,Pin owner={});
     static bool proves(const vk::GraphicsPipeline &g,const Set &set);
+    static bool describeSet(Set &dst,const vk::GameSet &source,std::span<const vk::Recording::Replacement> updates);
 };
 
 struct ReplayInput {
@@ -93,13 +105,14 @@ class Replay {
     CaptureDraw draw;
     std::vector<Pin> owners;
     bool collect(const vk::GraphicsPipeline &,const vk::CommandState &,const vk::BatchDraw &,const ReplayResources &,
-                 const vk::Recording &);
+                 vk::Recording &,const ReplayOwners *);
+    bool rewrite(vk::Recording &recording,const ReplayOwners &context,std::span<ReplayResources::Set> base);
 public:
     // Resetting the recording expires deferred work.
     static std::weak_ptr<const Replay> freeze(vk::Recording &recording,const vk::GraphicsPipeline &g,
         const vk::CommandState &s,const vk::BatchDraw &draw,
         std::shared_ptr<const ReplayPipeline> verified,const ReplayResources &resources,
-        std::shared_ptr<LayerFrame> frame,CaptureDraw opacity);
+        std::shared_ptr<LayerFrame> frame,CaptureDraw opacity,const ReplayOwners *context=nullptr);
     VkResult record(VkCommandBuffer sameRecording,const vk::Recording &recording,const vk::Loader &api) const;
 };
 }

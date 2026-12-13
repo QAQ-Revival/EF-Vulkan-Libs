@@ -7,6 +7,9 @@ namespace ef::vk {
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkDevice *device);
 void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a);
+VkResult VKAPI_CALL onCreateSampler(VkDevice d,const VkSamplerCreateInfo *info,const VkAllocationCallbacks *a,VkSampler *out);
+void VKAPI_CALL onDestroySampler(VkDevice d,VkSampler sampler,const VkAllocationCallbacks *a);
+VkResult VKAPI_CALL onResetCommandBuffer(VkCommandBuffer cmd,VkCommandBufferResetFlags flags);
 
 // resources/buffers.cpp
 VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *b);
