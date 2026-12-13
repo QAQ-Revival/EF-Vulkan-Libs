@@ -152,30 +152,42 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling) {
 }
 }
 
-// Execute the small EFMI reference kernels directly on the mapped source
-// data. The same byte layouts are used when publishing Vulkan buffers.
-bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindow *window,std::string_view *reason) {
-    if (reason) *reason={};
+CoreKernel core_kernel(const std::filesystem::path &source) {
     auto name = source.filename().wstring();
     std::transform(name.begin(),name.end(),name.begin(),::towlower);
+    if (name==L"mergedskeleton_bonedatainitializer.hlsl") return CoreKernel::InitializeBones;
+    if (name==L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl") return CoreKernel::ImportRolling;
+    if (name==L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") return CoreKernel::ImportConstant;
+    if (name==L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl") return CoreKernel::ConfigRolling;
+    if (name==L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") return CoreKernel::ConfigConstant;
+    if (name==L"skapekeysetter.hlsl" || name==L"shapekeysetter.hlsl") return CoreKernel::SetShape;
+    if (name==L"shapekeyloader.hlsl") return CoreKernel::LoadShape;
+    if (name==L"shapekeydequantizer.hlsl") return CoreKernel::DequantizeShape;
+    if (name==L"shapekeyedpositioncopier.hlsl") return CoreKernel::CopyPosition;
+    return CoreKernel::Unknown;
+}
+
+// The script compiler resolves the kernel once. Native rigs call the same
+// implementation directly without constructing a synthetic shader path.
+bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::string_view *reason) {
+    if (reason) *reason={};
     const auto &p = c.params;
     auto x = [&](size_t i){ return positive(p[i]); };
     try {
         if (!c.groups[0] || !c.groups[1] || !c.groups[2]) return true;
-        if (name == L"mergedskeleton_bonedatainitializer.hlsl") {
+        if (kernel==CoreKernel::InitializeBones) {
             const auto prior=c.uav[0].data?c.uav[0].data->zeroFrom:SIZE_MAX;
             Buffer out(c.uav[0],true);
             const auto n = std::min<size_t>(size_t(c.groups[0])*64, out.bytes.size()/48);
-            for (size_t i=0;i<n*12;++i) out.put<float>(i, (i%12)%5 == 0 ? 1.f : 0.f);
+            static constexpr float identity[]{1,0,0,0, 0,1,0,0, 0,0,1,0};
+            for (size_t i=0;i<n;++i) memcpy(out.output.data()+i*sizeof(identity),identity,sizeof(identity));
             if (n) out.v.data->zeroFrom=std::max(prior,out.v.offset+n*48);
-        } else if (name == L"mergedskeleton_bonedataimporter_rollingbuffer.hlsl" ||
-                   name == L"mergedskeleton_bonedataimporter_constantbuffer.hlsl") {
-            const auto issue=import_bones(c,window,name.find(L"rollingbuffer")!=std::wstring::npos);
+        } else if (kernel==CoreKernel::ImportRolling || kernel==CoreKernel::ImportConstant) {
+            const auto issue=import_bones(c,window,kernel==CoreKernel::ImportRolling);
             if (reason) *reason=issue;
             return issue.empty();
-        } else if (name == L"mergedskeleton_instanceconfigoverrider_rollingbuffer.hlsl" ||
-                   name == L"mergedskeleton_instanceconfigoverrider_constantbuffer.hlsl") {
-            const bool rolling = name.find(L"rollingbuffer") != std::wstring::npos;
+        } else if (kernel==CoreKernel::ConfigRolling || kernel==CoreKernel::ConfigConstant) {
+            const bool rolling=kernel==CoreKernel::ConfigRolling;
             Buffer config(c.cb[0],rolling?window:nullptr), dst(c.uav[0],true);
             const size_t first=size_t(x(1))*16, length=rolling?256:64;
             if (config.bytes.size()<first+length || dst.output.size()<length) throw Invalid{};
@@ -185,10 +197,10 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindo
                 if (value >= 1536) value = x(0)+(i?x(3):0);
                 dst.put<u32>(size_t(x(2))*4+20+i,value);
             }
-        } else if (name == L"skapekeysetter.hlsl" || name == L"shapekeysetter.hlsl") {
+        } else if (kernel==CoreKernel::SetShape) {
             Buffer values(c.uav[3],true);
             values.put<float>(size_t(x(0))+x(0)/127,p[1]);
-        } else if (name == L"shapekeyloader.hlsl") {
+        } else if (kernel==CoreKernel::LoadShape) {
             Buffer config(c.inputs[0]), ids(c.inputs[1]), offsets(c.inputs[2]), values(c.uav[3]), dst(c.uav[0],true);
             size_t batch=x(0), base=(2+batch*33)*4, start=config.at<u32>(base);
             size_t idStride=ids.v.data ? std::max(1u,ids.v.data->stride/4) : 1;
@@ -208,8 +220,8 @@ bool core_dispatch(const std::filesystem::path &source, Compute &c,InstanceWindo
                     }
                 }
             }
-        } else if (name == L"shapekeydequantizer.hlsl" || name == L"shapekeyedpositioncopier.hlsl") {
-            bool convert = name == L"shapekeydequantizer.hlsl";
+        } else if (kernel==CoreKernel::DequantizeShape || kernel==CoreKernel::CopyPosition) {
+            const bool convert=kernel==CoreKernel::DequantizeShape;
             Buffer positions(c.inputs[convert?1:0]), cfg(c.inputs[0]), deltas(c.uav[0]), dst(c.uav[convert?2:0],true);
             size_t n=std::min<size_t>(x(1),size_t(c.groups[0])*64);
             if (x(2)<3 || x(3)<3 || n>dst.bytes.size()/12) throw Invalid{};

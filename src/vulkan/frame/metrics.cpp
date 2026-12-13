@@ -126,6 +126,7 @@ void log_frame() {
            <<" readback="<<compute.readbackNs*perFrame/1e6<<" readbackKB="<<compute.readbackBytes*perFrame/1024
            <<" interval GPU="<<compute.dispatches<<" images="<<compute.images<<" small="<<compute.small
            <<" cpuHead="<<compute.cpuHead<<" gpuHead="<<compute.gpuHead
+           <<" cpuWeighted="<<compute.cpuWeighted<<" gpuWeighted="<<compute.gpuWeighted
            <<" cpuShape="<<compute.cpuShape<<" zeroShape="<<compute.zeroShape<<" gpuShape="<<compute.gpuShape
            <<" repacked="<<compute.repacked<<" reusedDispatches="<<compute.replays<<"/"<<compute.comparisons
            <<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits

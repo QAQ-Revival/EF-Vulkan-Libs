@@ -22,7 +22,7 @@ void Machine::dispatch_shader(const List &list,Id arguments) {
     std::string_view coreReason;
     if (list.core) {
         const auto start=std::chrono::steady_clock::now();
-        const bool done=core_dispatch(path,cs,input?&instance:nullptr,&coreReason);
+        const bool done=core_dispatch(list.kernel,cs,input?&instance:nullptr,&coreReason);
         program.stats.coreNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
         if (done) return;
     }

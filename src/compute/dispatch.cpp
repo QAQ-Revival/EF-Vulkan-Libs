@@ -63,6 +63,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     auto &k=*it->second;
     if (k.small!=SmallKernel::None) {
         const bool done=run_small(k.small,cs);
+        if (k.small==SmallKernel::WeightedBones) ++(done?stats.cpuWeighted:stats.gpuWeighted);
         if (head_field_kernel(k.small)) ++(done?stats.cpuHead:stats.gpuHead);
         if (k.small==SmallKernel::PositionDelta) {
             ++(done?stats.cpuShape:stats.gpuShape);

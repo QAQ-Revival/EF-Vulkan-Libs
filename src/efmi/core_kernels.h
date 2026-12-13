@@ -2,7 +2,16 @@
 #include "resources.h"
 
 namespace ef {
+enum class CoreKernel : uint8_t {
+    Unknown, InitializeBones, ImportRolling, ImportConstant, ConfigRolling, ConfigConstant,
+    SetShape, LoadShape, DequantizeShape, CopyPosition
+};
+CoreKernel core_kernel(const std::filesystem::path &source);
 // Static reason for a rejected bone import. Report it only if the fallback fails too.
-bool core_dispatch(const std::filesystem::path &source, Compute &cs,InstanceWindow *window=nullptr,
+bool core_dispatch(CoreKernel kernel,Compute &cs,InstanceWindow *window=nullptr,
                    std::string_view *reason=nullptr);
+inline bool core_dispatch(const std::filesystem::path &source,Compute &cs,InstanceWindow *window=nullptr,
+                          std::string_view *reason=nullptr) {
+    return core_dispatch(core_kernel(source),cs,window,reason);
+}
 } // namespace ef

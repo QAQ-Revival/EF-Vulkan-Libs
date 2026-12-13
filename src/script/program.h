@@ -1,5 +1,6 @@
 #pragma once
 #include "scripts.h"
+#include "efmi/core_kernels.h"
 #include "syntax.h"
 #include "rig/identity.h"
 #include "menu/controller.h"
@@ -59,6 +60,7 @@ struct List {
     fs::path vertex,pixel;
     std::shared_ptr<GraphicsPass> graphics;
     u32 limit{},lastFrame{},executions{};
+    CoreKernel kernel{};
     bool custom{},core{},textLayout{},textDraw{},nativeCommand{};
 };
 struct Decl {

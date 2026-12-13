@@ -98,9 +98,8 @@ View &Machine::skeleton_config() {
     // Rolling source offsets point three rows before the first matrix.
     compute.params[0]=float(pose.currentRow-3);
     compute.params[3]=float(rows);
-    static const fs::path rolling=L"MergedSkeleton_InstanceConfigOverrider_RollingBuffer.hlsl";
-    static const fs::path constant=L"MergedSkeleton_InstanceConfigOverrider_ConstantBuffer.hlsl";
-    if (!core_dispatch(rollingPose?rolling:constant,compute)) throw Fault{"invalid native instance config"};
+    if (!core_dispatch(rollingPose?CoreKernel::ConfigRolling:CoreKernel::ConfigConstant,compute))
+        throw Fault{"invalid native instance config"};
     poseConfig=std::move(compute.uav[0]);
     return poseConfig;
 }

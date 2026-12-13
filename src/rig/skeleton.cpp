@@ -10,12 +10,6 @@ constexpr u32 rowsPerBone=3, rowBytes=16, implicitBones=512;
 constexpr u32 implicitRows=implicitBones*rowsPerBone;
 constexpr u32 maxRows=256u*1024*1024/rowBytes; // Same buffer limit as the script VM.
 
-// core_dispatch selects CPU implementations by these names. No shader files
-// are loaded and no GPU work is submitted.
-const std::filesystem::path initialize="MergedSkeleton_BoneDataInitializer.hlsl";
-const std::filesystem::path rolling="MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl";
-const std::filesystem::path constant="MergedSkeleton_BoneDataImporter_ConstantBuffer.hlsl";
-
 bool prepare(Layout &layout) {
     if (!layout.bones || !layout.slots || layout.components.empty() ||
         uint64_t(layout.bones)*layout.slots>(maxRows-implicitRows)/(2*rowsPerBone)) return false;
@@ -79,7 +73,7 @@ bool Skeleton::reset(Layout layout) {
     data->zeroFrom=0;
     cs.uav[0]={std::move(data)};
     cs.groups={implicitBones/64,1,1};
-    if (!core_dispatch(initialize,cs)) return false;
+    if (!core_dispatch(CoreKernel::InitializeBones,cs)) return false;
     next->layout=std::move(layout);
     state=std::move(next);
     return true;
@@ -146,7 +140,7 @@ Selection Skeleton::update(const Input &in) {
     cs.params[6]=float(poseRows);
     const auto revision=cs.uav[0].data->revision;
     std::string_view reason;
-    if (!core_dispatch(isRolling?rolling:constant,cs,nullptr,&reason))
+    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason))
         return {Status::Fallback,reason.empty()?"bone-import":reason};
     // Two implicit (static) rolling offsets do not import either pose.
     if (cs.uav[0].data->revision==revision) return {Status::Fallback,"implicit-poses"};

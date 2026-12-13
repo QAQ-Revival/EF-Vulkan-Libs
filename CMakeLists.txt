@@ -54,6 +54,7 @@ add_library(efrules STATIC
   src/efmi/rules.cpp src/efmi/rules.h
   src/efmi/shader_rule.h
   src/efmi/small_kernels.cpp src/efmi/small_kernels.h
+  src/efmi/weighted_bones.cpp src/efmi/weighted_bones.h
   src/efmi/views.cpp
 
   src/script/program.h
@@ -284,6 +285,9 @@ add_test(NAME rules COMMAND rule_tests)
 add_executable(core_tests tests/core.cpp)
 target_link_libraries(core_tests PRIVATE efrules)
 add_test(NAME core COMMAND core_tests)
+add_executable(weighted_bones_tests tests/weighted_bones.cpp)
+target_link_libraries(weighted_bones_tests PRIVATE efrules)
+add_test(NAME weighted_bones COMMAND weighted_bones_tests)
 add_executable(head_field_tests tests/head_field.cpp)
 target_link_libraries(head_field_tests PRIVATE efrules)
 add_test(NAME head_field COMMAND head_field_tests)

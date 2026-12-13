@@ -132,6 +132,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 auto file=pair_of(raw).second;
                 list.shader=asset(root,dir,file);
                 list.core=inside(root/"Core"/"EFMI"/"Shaders",list.shader);
+                list.kernel=list.core?core_kernel(list.shader):CoreKernel::Unknown;
                 list.textLayout=list.core && lower(utf(list.shader.filename()))=="textprinter.hlsl";
             } else if (key=="gs" && value!="null" && list.custom) {
                 auto shader=asset(root,dir,pair_of(raw).second);

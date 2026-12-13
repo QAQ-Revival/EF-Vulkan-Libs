@@ -255,11 +255,16 @@ int main() {
     uv.write()[8]=17;
     CHECK(saved.read()[8]==42 && copy.read()[8]==42 && uv.repack(12).read()[12]==17);
     ef::Compute cs;
+    CHECK(ef::core_kernel("Shaders/ShapeKEYSetter.hlsl")==ef::CoreKernel::SetShape);
+    CHECK(ef::core_kernel("SkapeKeySetter.hlsl")==ef::CoreKernel::SetShape);
+    CHECK(ef::core_kernel("ShapeKeySetter.hlsli")==ef::CoreKernel::Unknown);
     cs.groups = {8,1,1};
     cs.uav[0] = allocate(1600*16);
     cs.uav[0].data->zeroFrom=0;
     CHECK(ef::core_dispatch("MergedSkeleton_BoneDataInitializer.hlsl",cs));
     CHECK(cs.uav[0].data->zeroFrom==512*48);
+    for (unsigned i=0;i<512*12;++i)
+        CHECK(word<float>(cs.uav[0],i)==((i%12)%5==0?1.f:0.f));
     CHECK(word<float>(cs.uav[0],511*12+10)==1 && word<float>(cs.uav[0],511*12+11)==0);
     cs.cb[0] = allocate(256);
     cs.inputs[0] = allocate(1600*16);
@@ -369,6 +374,8 @@ int main() {
         auto &list=program.lists[id];
         list.core=true;
         list.shader="Core/EFMI/Shaders/MergedSkeleton_BoneDataImporter_RollingBuffer.hlsl";
+        list.kernel=ef::core_kernel(list.shader);
+        CHECK(list.kernel==ef::CoreKernel::ImportRolling);
         const auto one=program.expr({ef::script::Code::Num,0,0,0,1.f});
         program.args.push_back({one,one,one});
         list.code.push_back({ef::script::Op::Dispatch,0});
