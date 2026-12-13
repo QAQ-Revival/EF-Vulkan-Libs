@@ -61,12 +61,10 @@ Result main(float4 p:SV_Position,float2 uv:TEXCOORD0) {
 )";
     std::ofstream("gpu-case/Mods/scale.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
-struct Output {float4 position:SV_Position;float2 uv:TEXCOORD0;};
-Output main(float2 a:POSITION0,float2 b:POSITION1) {
-    Output r;
-    r.position=float4((a+b)*IniParams.Load(int2(237,0)).x,0,1);
-    r.uv=a*0.5+0.5;
-    return r;
+void main(float2 a:POSITION0,float2 b:POSITION1,out float4 position:SV_Position0,out float2 uv:TEXCOORD0) {
+    position.xy=(a+b)*IniParams.Load(int2(237,0)).x;
+    position.zw=float2(0,1);
+    uv=a*0.5+0.5;
 }
 )";
     std::ofstream("gpu-case/Mods/wrong.hlsl")<<R"(
@@ -77,3 +75,38 @@ Result main(float4 p:SV_Position,float4 missing:TEXCOORD0) {
 }
 )";
 }
+
+// Restrict the scissor to the upper half. The D3D triangle points up, so
+// the top contains 1/4 of the samples. A vertical mirror gives 3/4 while
+// the total area (and a full-frame occlusion query) is unchanged.
+struct ViewportFixture {
+    VkPipeline fixed{},dynamic{};
+    static constexpr uint32_t queries=4;
+    bool create(VkDevice d,PFN_vkCreateGraphicsPipelines createPipeline,VkGraphicsPipelineCreateInfo info) {
+        auto vp=*info.pViewportState;
+        const VkRect2D top{{0,0},{32,16}};
+        vp.pScissors=&top;
+        info.pViewportState=&vp;
+        if (createPipeline(d,nullptr,1,&info,nullptr,&fixed)!=VK_SUCCESS) return false;
+        const VkDynamicState kind=VK_DYNAMIC_STATE_VIEWPORT;
+        VkPipelineDynamicStateCreateInfo states{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        states.dynamicStateCount=1;
+        states.pDynamicStates=&kind;
+        info.pDynamicState=&states;
+        vp.pViewports=nullptr;
+        return createPipeline(d,nullptr,1,&info,nullptr,&dynamic)==VK_SUCCESS;
+    }
+    void record(VkCommandBuffer cmd,VkQueryPool pool,uint32_t first,PFN_vkCmdBindPipeline bind,
+                PFN_vkCmdSetViewport viewport,PFN_vkCmdDrawIndexed draw) const {
+        for (uint32_t i=0;i<queries;++i) {
+            if (i<2) bind(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,i?dynamic:fixed);
+            if (i) {
+                const VkViewport v{0,i==2?32.f:0.f,32,i==2?-32.f:32.f,0,1};
+                viewport(cmd,0,1,&v);
+            }
+            vkCmdBeginQuery(cmd,pool,first+i,0);
+            draw(cmd,3,1,30,0,12);
+            vkCmdEndQuery(cmd,pool,first+i);
+        }
+    }
+};

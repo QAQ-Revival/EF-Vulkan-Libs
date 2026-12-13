@@ -126,7 +126,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     }
     if (packet.graphics) {
         draw.step="custom";
-        auto variant=custom_pipeline(layout,packet.graphics,draw.wide);
+        auto variant=custom_pipeline(layout,packet.graphics,draw.wide,s.raster);
         if (variant && variant->pipeline) {
             draw.pipeline=variant->pipeline;
             if (variant->extra && !bind_custom_parameters(cmd,layout,packet,draw,variant->extra)) return false;

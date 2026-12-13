@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "packet.h"
+#include "pipeline_recipe.h"
 #include "pose_sample.h"
 #include <algorithm>
 #include <sstream>
@@ -49,6 +50,16 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
         if (in.rainSlot>=0) row<<" rain="<<in.rainSlot<<(rain?"*":"");
         if (packet.glow) row<<" nativeGlow=1";
         if (packet.cutout.data) row<<" cutout=1";
+        for (size_t j=0;j<batch.size();++j) {
+            const auto &pass=out.draws[j].graphics;
+            if (!pass || pass->vertex.empty()) continue;
+            row<<" customVS="<<std::hex<<layout.vs.fingerprint<<std::dec<<"/"<<j<<"/";
+            if (batch[j].keptMesh) row<<"game";
+            else if (layout.recipe) {
+                const auto *view=layout.recipe->viewport(s.raster,layout.raster.viewport);
+                row<<(view && view->height>0?"invertY":"keepY");
+            }
+        }
         const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
         const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
         row<<" extent="<<extent.width<<"x"<<extent.height<<" depth="<<in.depth;

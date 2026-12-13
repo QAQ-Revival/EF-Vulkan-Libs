@@ -39,5 +39,5 @@ struct Interface {
 };
 bool include_file(const std::filesystem::path &path,std::string &out,unsigned nesting=0);
 Interface reflect(std::span<const u32> words);
-std::vector<u32> compile_hlsl(std::string_view src, VkShaderStageFlagBits stage, std::string &error);
+std::vector<u32> compile_hlsl(std::string_view src,VkShaderStageFlagBits stage,std::string &error,bool invertY=false);
 } // namespace ef

@@ -3,24 +3,27 @@
 #include <algorithm>
 
 namespace ef {
-const GraphicsSource &graphics_source(GraphicsSources &cache,const std::filesystem::path &file,VkShaderStageFlagBits stage) {
-    auto [it,created]=cache.try_emplace(std::pair{file,stage});
+const GraphicsSource &graphics_source(GraphicsSources &cache,const std::filesystem::path &file,
+                                      VkShaderStageFlagBits stage,bool invertY) {
+    invertY=invertY && stage==VK_SHADER_STAGE_VERTEX_BIT;
+    auto [it,created]=cache.try_emplace(std::tuple{file,stage,invertY});
     auto &shader=it->second;
     if (created) {
         std::string body,error;
         if (!include_file(file,body)) return shader;
-        shader.words=compile_hlsl(body,stage,error);
+        shader.words=compile_hlsl(body,stage,error,invertY);
         if (!shader.words.empty()) shader.reflection=reflect(shader.words);
     }
     return shader;
 }
 
-bool graphics_varyings(const Interface &vs,const Interface &ps) {
+GraphicsLink graphics_varyings(const Interface &vs,const Interface &ps) {
     if (vs.stage!=VK_SHADER_STAGE_VERTEX_BIT || ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT || vs.complexIO || ps.complexIO)
-        return false;
+        return {"stage-interface"};
     for (u32 i=0;i<ps.inputFormat.size();++i)
-        if (ps.inputFormat[i] && vs.outputFormat[i]!=ps.inputFormat[i]) return false;
-    return true;
+        if (ps.inputFormat[i] && vs.outputFormat[i]!=ps.inputFormat[i])
+            return {"varying",i,vs.outputFormat[i],ps.inputFormat[i]};
+    return {};
 }
 
 namespace {
@@ -38,17 +41,19 @@ const Register *match(const Register &r,const Interface &base) {
 }
 }
 
-bool link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraSet,
-                   std::vector<u32> &words,u32 &usesExtra) {
+GraphicsLink link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraSet,
+                           std::vector<u32> &words,u32 &usesExtra) {
     const auto &iface=shader.reflection;
-    if (shader.words.size()<5 || !iface.stage || iface.stage!=base.stage || iface.complexIO) return false;
+    if (shader.words.size()<5) return {"compile"};
+    if (!iface.stage || iface.stage!=base.stage || iface.complexIO) return {"stage-interface"};
     if (iface.stage==VK_SHADER_STAGE_VERTEX_BIT)
         for (u32 i=0;i<iface.inputFormat.size();++i)
-            if (iface.inputFormat[i] && iface.inputFormat[i]!=base.inputFormat[i]) return false;
+            if (iface.inputFormat[i] && iface.inputFormat[i]!=base.inputFormat[i])
+                return {"vertex-input",i,base.inputFormat[i],iface.inputFormat[i]};
     struct Destination {u32 set,binding,seen{};};
     std::map<u32,Destination> slots;
     for (auto &r:iface.bindings) {
-        if (r.set || r.descriptors!=1) return false;
+        if (r.set || r.descriptors!=1) return {"descriptor-array",r.binding};
         if (extraSet && r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.binding==15 && r.size==4096) {
             slots[r.id]={extraSet,0};usesExtra|=1;continue;
         }
@@ -59,18 +64,19 @@ bool link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraS
             }
         }
         auto original=match(r,base);
-        if (!original || original->type!=r.type || original->descriptors!=1 ||
+        if (!original) return {"missing-binding",r.binding};
+        if (original->type!=r.type || original->descriptors!=1 ||
             original->uintImage!=r.uintImage || original->sampled2D!=r.sampled2D ||
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && !r.sampled2D) ||
             (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (!r.stride || r.stride!=original->stride ||
                 (original->readOnly && !r.readOnly))) ||
-            (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size>original->size)) return false;
+            (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size>original->size)) return {"binding-layout",r.binding};
         slots[r.id]={original->set,original->binding};
     }
     words=shader.words;
     for (size_t i=5;i<words.size();) {
         const auto n=words[i]>>16,op=words[i]&0xffff;
-        if (!n || n>words.size()-i) return false;
+        if (!n || n>words.size()-i) return {"invalid-module"};
         if (op==SpvOpDecorate && n==4) {
             auto found=slots.find(words[i+1]);
             if (found!=slots.end()) {
@@ -81,6 +87,7 @@ bool link_graphics(const GraphicsSource &shader,const Interface &base,u32 extraS
         }
         i+=n;
     }
-    return std::all_of(slots.begin(),slots.end(),[](auto &item){return item.second.seen==3;});
+    for (const auto &[_,slot]:slots) if (slot.seen!=3) return {"binding-decoration",slot.binding};
+    return {};
 }
 } // namespace ef

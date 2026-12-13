@@ -211,36 +211,58 @@ VkPipeline no_fade_pipeline(GraphicsPipeline &layout,const GraphicsPipeline::Var
     return it->second;
 }
 
-std::shared_ptr<CustomPipeline> custom_pipeline(GraphicsPipeline &layout,const std::shared_ptr<const GraphicsPass> &pass,bool wide) {
+std::shared_ptr<CustomPipeline> custom_pipeline(GraphicsPipeline &layout,const std::shared_ptr<const GraphicsPass> &pass,
+                                               bool wide,const RecordedRaster &raster) {
     if (!pass) return {};
-    auto [it,created]=layout.custom.try_emplace(std::pair{pass,wide});
+    bool invertY=false;
+    if (!pass->vertex.empty() && layout.recipe) {
+        const auto *view=layout.recipe->viewport(raster,layout.raster.viewport);
+        // D3D clip +Y points to the top. A negative Vulkan viewport already
+        // does this. An unknown dynamic value must not poison the cache.
+        if (!view || !view->height) return {};
+        invertY=view->height>0;
+    }
+    auto [it,created]=layout.custom.try_emplace(std::tuple{pass,wide,invertY});
     if (!created) return it->second;
     ++rt->metrics.customRejected;
-    if (!layout.recipe) return {};
+    // Report the first link attempt for this pipeline key, never per frame.
+    auto reject=[&](GraphicsLink issue) -> std::shared_ptr<CustomPipeline> {
+        if (rt->metrics.customRejected<=12) {
+            rt->log<<"custom reject vs="<<std::hex<<layout.vs.fingerprint<<" ps="<<layout.ps.fingerprint
+                   <<std::dec<<" reason="<<issue.failure;
+            if (issue.slot!=UINT32_MAX) rt->log<<" slot="<<issue.slot;
+            if (issue.required) rt->log<<" provided="<<issue.provided<<" required="<<issue.required;
+            rt->log<<'\n';
+        }
+        return {};
+    };
+    if (!layout.recipe) return reject({"pipeline-snapshot"});
     Timing::Measure timer{rt->metrics.variantFirstUse,&rt->metrics.currentPipelines.firstUse};
     const auto set=layout.layout->extended?layout.layout->extras:0;
     Overrides edits;
     const Interface *vs=&layout.vs,*ps=&layout.ps;
-    auto link=[&](const fs::path &file,VkShaderStageFlagBits stage,const Interface *&io,VkShaderModule &out) {
-        if (file.empty()) return true;
-        const auto &compiled=graphics_source(rt->graphicsSources,file,stage);
+    auto link=[&](const fs::path &file,VkShaderStageFlagBits stage,const Interface *&io,VkShaderModule &out) -> GraphicsLink {
+        if (file.empty()) return {};
+        const auto &compiled=graphics_source(rt->graphicsSources,file,stage,invertY);
         std::vector<u32> words;
-        if (!link_graphics(compiled,*io,set,words,edits.extra)) return false;
+        if (auto result=link_graphics(compiled,*io,set,words,edits.extra);!result) return result;
         io=&compiled.reflection;
         out=module(words);
-        return out!=nullptr;
+        if (!out) return {"shader-module"};
+        return {};
     };
-    if (!link(pass->vertex,VK_SHADER_STAGE_VERTEX_BIT,vs,edits.vs) ||
-        !link(pass->pixel,VK_SHADER_STAGE_FRAGMENT_BIT,ps,edits.ps)) return {};
-    if ((edits.vs || edits.ps) && ps->stage && !graphics_varyings(*vs,*ps)) return {};
+    if (auto result=link(pass->vertex,VK_SHADER_STAGE_VERTEX_BIT,vs,edits.vs);!result) return reject(result);
+    if (auto result=link(pass->pixel,VK_SHADER_STAGE_FRAGMENT_BIT,ps,edits.ps);!result) return reject(result);
+    if ((edits.vs || edits.ps) && ps->stage)
+        if (auto result=graphics_varyings(*vs,*ps);!result) return reject(result);
     auto info=layout.recipe->snapshot.info;
     CustomState state;
-    if (!state.apply(info,*pass,*ps,rt->independentBlend)) return {};
+    if (!state.apply(info,*pass,*ps,rt->independentBlend)) return reject({"state"});
     auto pipeline=std::make_shared<CustomPipeline>();
     pipeline->device=rt->device;
     pipeline->extra=edits.extra;
     pipeline->pipeline=build(layout,info,nullptr,wide,nullptr,false,false,&edits);
-    if (!pipeline->pipeline) return {};
+    if (!pipeline->pipeline) return reject({"pipeline-create"});
     --rt->metrics.customRejected;
     return it->second=std::move(pipeline);
 }

@@ -272,7 +272,7 @@ ${end} = OpLabel\n
     API(CmdCopyBuffer); API(CmdUpdateBuffer); API(CmdFillBuffer);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
-    API(CmdBindPipeline); API(CmdDrawIndexed); API(CmdDrawIndexedIndirect);
+    API(CmdBindPipeline); API(CmdDrawIndexed); API(CmdDrawIndexedIndirect); API(CmdSetViewport);
     API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(QueueSubmit);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
@@ -470,12 +470,14 @@ ${end} = OpLabel\n
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&pipeline));
     const auto &metrics=ef::vk::rt->metrics;
     CHECK(metrics.deferred==1 && !metrics.builtVariants && !metrics.patched);
+    ViewportFixture orientation;
+    CHECK(orientation.create(d,CreateGraphicsPipelines,pi));
     DestroyShaderModule(d,stages[1].module,nullptr);
     stages[1].module=shader(d,camera_fixture::assemble());
     CHECK(stages[1].module);
     VkPipeline camera;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&camera));
-    CHECK(metrics.deferred==2 && !metrics.builtVariants && !metrics.patched);
+    CHECK(metrics.deferred==4 && !metrics.builtVariants && !metrics.patched);
     // Only the original pipeline survives. A later Mod draw must use
     // private copies, even after the game releases its shader modules.
     for (auto &stage:stages) {
@@ -487,7 +489,8 @@ ${end} = OpLabel\n
     attr[0].location=7;
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,totalQueries=meshQuery+1;
+    constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
+    constexpr u32 totalQueries=topQuery+ViewportFixture::queries;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -596,6 +599,8 @@ ${end} = OpLabel\n
     vkCmdBeginQuery(cmd,qp,meshQuery,0);
     CmdDrawIndexed(cmd,3,1,9,0,15);
     vkCmdEndQuery(cmd,qp,meshQuery);
+    orientation.record(cmd,qp,topQuery,CmdBindPipeline,CmdSetViewport,CmdDrawIndexed);
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
@@ -640,7 +645,11 @@ ${end} = OpLabel\n
     CHECK(metrics.noFade==2 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
     CHECK(samples[meshQuery]==samples[0]+samples[0]/2);
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
-    CHECK(metrics.customBuilt==2 && metrics.customRejected==2 && metrics.customDraws==2 && metrics.customKept==1);
+    for (u32 i=topQuery;i<totalQueries;++i) CHECK(samples[i]*4==samples[queries+3]);
+    CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
+    CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
+    DestroyPipeline(d,orientation.dynamic,nullptr);
+    DestroyPipeline(d,orientation.fixed,nullptr);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
     CHECK(oldOwner.expired());

@@ -9,7 +9,7 @@
 #include <regex>
 
 namespace ef {
-std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits stage, std::string &error) {
+std::vector<u32> compile_hlsl(std::string_view source,VkShaderStageFlagBits stage,std::string &error,bool invertY) {
     static bool initialized=glslang::InitializeProcess();
     if (!initialized) return {};
     auto lang=stage==VK_SHADER_STAGE_COMPUTE_BIT?EShLangCompute:
@@ -42,6 +42,9 @@ std::vector<u32> compile_hlsl(std::string_view source, VkShaderStageFlagBits sta
     shader.setEnvClient(glslang::EShClientVulkan,glslang::EShTargetVulkan_1_1);
     shader.setEnvTarget(glslang::EShTargetSpv,glslang::EShTargetSpv_1_3);
     shader.setHlslIoMapping(true);
+    // Only the D3D vertex override needs a viewport-dependent conversion.
+    // Leave UVs, motion vectors and the native Vulkan programs untouched.
+    if (lang==EShLangVertex && invertY) shader.setInvertY(true);
     shader.setAutoMapLocations(true);
     shader.setAutoMapBindings(true);
     shader.setShiftBinding(glslang::EResTexture,32);
