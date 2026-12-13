@@ -59,7 +59,12 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
 void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline p) {
     if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && track_meshes.load()) {
         std::unique_lock lock(rt->guard);
-        rt->commands[cmd].pipeline = p;
+        auto &state=rt->commands[cmd];
+        state.pipeline=p;
+        if (state.raster.any()) {
+            const auto it=rt->pipelines.find(p);
+            state.raster.bind(it==rt->pipelines.end()?RasterRequirements{}:it->second.raster);
+        }
     }
     api.CmdBindPipeline(cmd, point, p);
 }
@@ -112,6 +117,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto &parent=rt->commands[cmd];
+        parent.raster={};
         for (u32 i=0;i<count;++i) {
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;

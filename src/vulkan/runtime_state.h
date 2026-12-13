@@ -58,6 +58,7 @@ struct Runtime {
     std::vector<VkQueueFamilyProperties> families;
     std::atomic_bool reloadUI{};
     std::atomic_bool watchDepthCopy{};
+    std::atomic_bool watchRaster{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;

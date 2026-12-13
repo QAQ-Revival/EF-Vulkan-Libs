@@ -151,7 +151,7 @@ static bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,u32 count
             if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.discardSlot).data) ++rt->metrics.discardMaps;
     for (size_t i=0;i<batch.size();++i) {
         record_packet(cmd,s,layout,batch[i]);
-        if (result.draws[i].opacity) observe_translucent(s,layout,result.draws[i]);
+        if (result.draws[i].opacity) observe_translucent(s,layout,result.draws[i],batch[i]);
         if (batch[i].noFade) ++rt->metrics.noFade;
         if (result.draws[i].graphics) ++rt->metrics.customDraws;
     }

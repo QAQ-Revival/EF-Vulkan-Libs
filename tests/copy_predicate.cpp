@@ -1,6 +1,7 @@
 #include "shader/predicates.h"
 #include "script/scripts.h"
 #include "vulkan/ttl/sequence.h"
+#include "vulkan/ttl/pass.h"
 #include <fstream>
 #include <iostream>
 
@@ -65,4 +66,41 @@ filter_index=321
     CHECK(!event.finish(13,depth,copy));
     CHECK(event.finish(12,depth,copy) && !event.finish(12,depth,copy));
     CHECK(!event.begin(13,scene,copy));
+    CHECK(event.begin(13,scene,depth));
+    event.note(2,true);event.note(2,true);
+    CHECK(event.requests==2 && event.compatible && event.litPass==2);
+    event.note(3,true);
+    CHECK(!event.compatible);
+    CHECK(event.begin(14,scene,depth) && !event.requests);
+    event.note(5,false);event.note(5,true);
+    CHECK(!event.compatible);
+    constexpr uint64_t MiB=1ull<<20;
+    CHECK(ttl::layer_headroom(0,0)==0);
+    CHECK(ttl::layer_headroom(1024*MiB,1025*MiB)==0);
+    CHECK(ttl::layer_headroom(16384*MiB,15693*MiB)==0);
+    CHECK(ttl::layer_headroom(16384*MiB,4000*MiB)==1024*MiB);
+    VkAttachmentDescription attachments[2]{};
+    for (auto &a:attachments) {a.samples=VK_SAMPLE_COUNT_1_BIT;a.storeOp=VK_ATTACHMENT_STORE_OP_STORE;}
+    attachments[0].finalLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    VkAttachmentReference colourRef{0},depthRef{1};
+    VkSubpassDescription sub{};
+    sub.colorAttachmentCount=1;sub.pColorAttachments=&colourRef;sub.pDepthStencilAttachment=&depthRef;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.subpassCount=1;info.pSubpasses=&sub;info.attachmentCount=2;info.pAttachments=attachments;
+    ttl::PassScope pass;
+    pass.begin(ttl::StoredTargets::classic(info),{{0,0},{1920,1080}});
+    CHECK(pass.covers(1920,1080) && !pass.covers(1280,720));
+    attachments[1].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    CHECK(!ttl::StoredTargets::classic(info).available());
+    VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO},d=a;
+    a.imageView=reinterpret_cast<VkImageView>(1);d.imageView=reinterpret_cast<VkImageView>(2);
+    a.imageLayout=attachments[0].finalLayout;d.imageLayout=attachments[1].finalLayout;
+    a.storeOp=d.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo render{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    render.layerCount=1;render.colorAttachmentCount=1;render.pColorAttachments=&a;render.pDepthAttachment=&d;
+    pass.begin(ttl::StoredTargets::dynamic(render),{{10,0},{1920,1080}});
+    CHECK(pass.serial==2 && pass.stored.available() && !pass.covers(1920,1080));
+    render.flags=VK_RENDERING_SUSPENDING_BIT;
+    CHECK(!ttl::StoredTargets::dynamic(render).available());
 }

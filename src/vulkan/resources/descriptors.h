@@ -4,6 +4,7 @@
 #include "shader/shader.h"
 #include "shader/rain.h"
 #include "shader/predicates.h"
+#include "vulkan/ttl/pass.h"
 #include <map>
 #include <deque>
 
@@ -56,6 +57,7 @@ struct Framebuffer {
 // Pipelines can outlive the game's shader modules and render pass. Only
 // private replicas are used for variants created after the original call.
 struct RenderPass {
+    ttl::StoredTargets stored;
     VkDevice device{};
     VkRenderPass replica{};
     std::vector<PassTargets> subpasses;
@@ -91,6 +93,7 @@ struct DescriptorState {
         };
         bool sampledUpload{};
         bool singleSample{};
+        bool sampleable{};
         u32 layers{};
         uint64_t revision{};
         std::vector<Level> uploads;

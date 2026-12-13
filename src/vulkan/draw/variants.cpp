@@ -1,5 +1,5 @@
 #include "variants.h"
-#include "pipeline_snapshot.h"
+#include "pipeline_recipe.h"
 #include "custom_state.h"
 #include "vulkan/runtime_state.h"
 #include "shader/patch.h"
@@ -8,12 +8,6 @@
 #include <algorithm>
 
 namespace ef::vk {
-struct PipelineRecipe {
-    PipelineSnapshot snapshot;
-    std::shared_ptr<RenderPass> pass;
-    std::array<std::shared_ptr<GraphicsShader>,2> sources;
-};
-
 namespace {
 std::shared_ptr<GraphicsShader> source(VkShaderModule module) {
     auto it=rt->desc.graphicsShaders.find(module);

@@ -95,6 +95,8 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         uid::report(rt->log);
         uid::suspend();
         track_meshes.store(false);
+        rt->watchRaster.store(false,std::memory_order_relaxed);
+        rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
         rt->reloadKey=false;
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);

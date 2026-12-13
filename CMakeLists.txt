@@ -168,7 +168,10 @@ add_library(efruntime STATIC
   src/vulkan/draw/pipeline_snapshot.cpp src/vulkan/draw/pipeline_snapshot.h
   src/vulkan/draw/variants.cpp src/vulkan/draw/variants.h
   src/vulkan/ttl/compositor.cpp src/vulkan/ttl/compositor.h src/vulkan/ttl/shader.h
-  src/vulkan/ttl/sequence.cpp src/vulkan/ttl/sequence.h
+  src/vulkan/ttl/sequence.cpp src/vulkan/ttl/sequence.h src/vulkan/ttl/pass.h
+  src/vulkan/draw/pipeline_recipe.h src/vulkan/draw/raster.h src/vulkan/draw/raster.cpp
+  src/vulkan/ttl/replay.h src/vulkan/ttl/replay.cpp
+  src/vulkan/ttl/replay_input.cpp src/vulkan/ttl/replay_pipeline.cpp
   src/vulkan/ttl/capture.cpp src/vulkan/ttl/capture.h src/vulkan/ttl/capture_internal.h
   src/vulkan/ttl/capture_mask.cpp src/vulkan/ttl/capture_targets.cpp
   src/vulkan/ttl/layers.cpp src/vulkan/ttl/layers.h
@@ -344,15 +347,20 @@ if(EF_GPU_TEST)
   target_link_libraries(ttl_capture_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan)
   add_test(NAME ttl_capture_shaders COMMAND ttl_capture_tests --cpu)
   add_test(NAME ttl_capture COMMAND ttl_capture_tests --gpu)
+  add_executable(ttl_replay_tests tests/ttl_replay.cpp tests/replay_game.h
+    tests/replay_data.h tests/replay_resources.h)
+  target_link_libraries(ttl_replay_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan user32)
+  add_test(NAME ttl_replay_input COMMAND ttl_replay_tests --cpu)
+  add_test(NAME ttl_replay COMMAND ttl_replay_tests --gpu)
   # The test explicitly enables core and synchronization validation. Isolate
   # unrelated, potentially stale third-party overlay manifests in its process.
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ttl-empty-implicit")
-  set_tests_properties(ttl_compositor ttl_capture PROPERTIES RESOURCE_LOCK gpu_fixture
+  set_tests_properties(ttl_compositor ttl_capture ttl_replay PROPERTIES RESOURCE_LOCK gpu_fixture
     ENVIRONMENT "VK_IMPLICIT_LAYER_PATH=${CMAKE_CURRENT_BINARY_DIR}/ttl-empty-implicit"
     ENVIRONMENT_MODIFICATION "VK_INSTANCE_LAYERS=unset:"
     FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
   if(DEFINED ENV{VULKAN_SDK})
-    set_property(TEST ttl_compositor ttl_capture APPEND PROPERTY ENVIRONMENT "VK_LAYER_PATH=$ENV{VULKAN_SDK}/Bin")
+    set_property(TEST ttl_compositor ttl_capture ttl_replay APPEND PROPERTY ENVIRONMENT "VK_LAYER_PATH=$ENV{VULKAN_SDK}/Bin")
   endif()
   add_executable(present_tests tests/present.cpp)
   target_link_libraries(present_tests PRIVATE efruntime Vulkan::Vulkan user32)

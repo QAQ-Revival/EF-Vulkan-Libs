@@ -2,6 +2,7 @@
 #include "vulkan/resources/descriptors.h"
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
+#include "raster.h"
 #include "vulkan/ttl/sequence.h"
 #include "shader/predicates.h"
 
@@ -18,7 +19,9 @@ struct CommandState {
     std::unique_ptr<IndexCommands> indices;
     uint64_t lastScript{};
     ef::SampledDepth depth;
+    RecordedRaster raster;
     ef::ttl::Sequence transparency;
+    ef::ttl::PassScope passScope;
     struct InstanceCheck { ef::View window;u32 hash,digest; };
     std::vector<InstanceCheck> instances;
     std::shared_ptr<Framebuffer> framebuffer;
@@ -40,6 +43,7 @@ struct CommandState {
 struct PipelineRecipe;
 struct GraphicsPipeline {
     PassTargets targets;
+    RasterRequirements raster;
     bool depthTest{},depthWrite{},stencil{};
     u32 dynamicDepth{};
     VkCompareOp depthCompare{};

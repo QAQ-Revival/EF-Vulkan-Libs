@@ -40,6 +40,7 @@ struct Metrics {
     uint64_t cutouts{},unavailableCutouts{},discardMaps{};
     uint64_t noFade{};
     uint64_t ttlRequests{},ttlLit{},ttlLayers{},ttlDepthCopies{};
+    uint64_t ttlInputs{},ttlBudgetFits{},ttlBudgetLimited{};
     uint64_t rainSamples{},rainMaps{},unavailableRain{};
     uint64_t nativeDraws{},emissions{},unavailableGlow{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;

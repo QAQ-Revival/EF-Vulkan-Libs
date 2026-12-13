@@ -88,6 +88,10 @@ void VKAPI_CALL onCmdBeginRenderPass(VkCommandBuffer cmd,const VkRenderPassBegin
 void onCmdBeginRenderPass2(PFN_vkCmdBeginRenderPass2 next,VkCommandBuffer cmd,
                            const VkRenderPassBeginInfo *i,const VkSubpassBeginInfo *subpass);
 void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const VkRenderingInfo *i);
+void onCmdSetViewport(PFN_vkCmdSetViewport next,VkCommandBuffer cmd,u32 first,u32 count,const VkViewport *values);
+void onCmdSetViewportWithCount(PFN_vkCmdSetViewportWithCount next,VkCommandBuffer cmd,u32 count,const VkViewport *values);
+void onCmdSetScissor(PFN_vkCmdSetScissor next,VkCommandBuffer cmd,u32 first,u32 count,const VkRect2D *values);
+void onCmdSetScissorWithCount(PFN_vkCmdSetScissorWithCount next,VkCommandBuffer cmd,u32 count,const VkRect2D *values);
 void onCmdSetDepthTestEnable(PFN_vkCmdSetDepthTestEnable next,VkCommandBuffer cmd,VkBool32 v);
 void onCmdSetDepthWriteEnable(PFN_vkCmdSetDepthWriteEnable next,VkCommandBuffer cmd,VkBool32 v);
 void onCmdSetDepthCompareOp(PFN_vkCmdSetDepthCompareOp next,VkCommandBuffer cmd,VkCompareOp op);

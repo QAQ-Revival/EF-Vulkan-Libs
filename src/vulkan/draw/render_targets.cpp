@@ -8,6 +8,7 @@ namespace ef::vk {
 // instance. A fragment shader can declare outputs that are not attached.
 static void remember_pass(VkDevice device,VkRenderPass pass,const auto &info,auto create) {
     auto saved=std::make_shared<RenderPass>();
+    saved->stored=ttl::StoredTargets::classic(info);
     saved->device=device;
     // Replicate the pass once while the complete subpass graph is valid.
     // All pipeline snapshots using this pass share the replica.
@@ -75,18 +76,25 @@ void bind_framebuffer(CommandState &s,VkFramebuffer fb,const void *chain) {
         break;
     }
 }
-static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info) {
+static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,bool direct) {
     if (!active.load()) return;
     std::unique_lock lock(rt->guard);
-    bind_framebuffer(rt->commands[cmd],info.framebuffer,info.pNext);
+    auto &state=rt->commands[cmd];
+    bind_framebuffer(state,info.framebuffer,info.pNext);
+    ttl::StoredTargets stored{};
+    if (direct && !info.pNext && rt->watchRaster.load(std::memory_order_relaxed)) {
+        const auto pass=rt->desc.passes.find(info.renderPass);
+        if (pass!=rt->desc.passes.end()) stored=pass->second->stored;
+    }
+    state.passScope.begin(stored,info.renderArea);
 }
 void VKAPI_CALL onCmdBeginRenderPass(VkCommandBuffer cmd,const VkRenderPassBeginInfo *i,VkSubpassContents contents) {
-    begin_pass(cmd,*i);
+    begin_pass(cmd,*i,contents==VK_SUBPASS_CONTENTS_INLINE);
     api.CmdBeginRenderPass(cmd,i,contents);
 }
 void onCmdBeginRenderPass2(PFN_vkCmdBeginRenderPass2 next,VkCommandBuffer cmd,
                            const VkRenderPassBeginInfo *i,const VkSubpassBeginInfo *subpass) {
-    begin_pass(cmd,*i);
+    begin_pass(cmd,*i,subpass && subpass->contents==VK_SUBPASS_CONTENTS_INLINE);
     next(cmd,i,subpass);
 }
 void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const VkRenderingInfo *i) {
@@ -94,6 +102,7 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         std::unique_lock lock(rt->guard);
         auto &s=rt->commands[cmd];
         s.framebuffer.reset();
+        s.passScope.begin(ttl::StoredTargets::dynamic(*i),i->renderArea);
         auto &targets=s.dynamicTargets;
         targets={};targets.known=true;
         s.dynamicExtent=i->renderArea.extent;

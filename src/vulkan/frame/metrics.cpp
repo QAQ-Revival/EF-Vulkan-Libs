@@ -55,7 +55,10 @@ void log_frame() {
         rt->log<<"TTL requests="<<std::exchange(rt->metrics.ttlRequests,0ull)
                <<" lit="<<std::exchange(rt->metrics.ttlLit,0ull)
                <<" compatibleTargets="<<std::exchange(rt->metrics.ttlLayers,0ull)
-               <<" matchingDepthCopies="<<std::exchange(rt->metrics.ttlDepthCopies,0ull)<<'\n';
+               <<" matchingDepthCopies="<<std::exchange(rt->metrics.ttlDepthCopies,0ull)
+               <<" storedInputs="<<std::exchange(rt->metrics.ttlInputs,0ull)
+               <<" estimatedFits="<<std::exchange(rt->metrics.ttlBudgetFits,0ull)
+               <<" limited="<<std::exchange(rt->metrics.ttlBudgetLimited,0ull)<<'\n';
     if (rt->metrics.cutouts || rt->metrics.unavailableCutouts || rt->metrics.discardMaps)
         rt->log<<"cutouts="<<std::exchange(rt->metrics.cutouts,0ull)<<" unavailableCutouts="
                <<std::exchange(rt->metrics.unavailableCutouts,0ull)
