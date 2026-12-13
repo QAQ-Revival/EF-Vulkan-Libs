@@ -227,6 +227,7 @@ ${end} = OpLabel\n
     GlowFixture glow;
     glow.write(ef::crc32c(indices+9,6),retain);
     custom_graphics_fixture(ef::crc32c(indices+30,6));
+    vertex_draw_fixture(ef::crc32c(vertices,sizeof(vertices)));
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -272,7 +273,8 @@ ${end} = OpLabel\n
     API(CmdCopyBuffer); API(CmdUpdateBuffer); API(CmdFillBuffer);
     API(CreateBuffer); API(BindBufferMemory2KHR); API(MapMemory); API(UnmapMemory); API(DestroyBuffer);
     API(CreateGraphicsPipelines); API(BeginCommandBuffer); API(CmdBindVertexBuffers); API(CmdBindIndexBuffer);
-    API(CmdBindPipeline); API(CmdDrawIndexed); API(CmdDrawIndexedIndirect); API(CmdSetViewport);
+    API(CmdBindPipeline); API(CmdDrawIndexed); API(CmdDrawIndexedIndirect); API(CmdSetViewport); API(CmdDraw);
+    API(CmdDrawIndirect);
     API(DestroyDevice); API(AllocateCommandBuffers); API(DestroyCommandPool);
     API(QueueSubmit);
     API(CreateDescriptorSetLayout); API(AllocateDescriptorSets); API(UpdateDescriptorSets); API(CmdBindDescriptorSets);
@@ -497,7 +499,7 @@ ${end} = OpLabel\n
     blend[0].colorWriteMask=0;
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
-    constexpr u32 refQuery=topQuery+ViewportFixture::queries,totalQueries=refQuery+2;
+    constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,totalQueries=vertexQuery+6;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -583,6 +585,12 @@ ${end} = OpLabel\n
     // They must both see the incremented frame number exactly once.
     VK(AllocateCommandBuffers(d,&ca,&cmd));
     VK(BeginCommandBuffer(cmd,&begin));
+    VkDrawIndirectCommand viaBuffer{3,1,0,32};
+    CmdUpdateBuffer(cmd,deviceIB,128,sizeof(viaBuffer),&viaBuffer);
+    VkMemoryBarrier drawReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    drawReady.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;drawReady.dstAccessMask=VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                         0,1,&drawReady,0,nullptr,0,nullptr);
     CmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
@@ -617,6 +625,16 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,refQuery+i);
     }
     CHECK(metrics.directBufferRefs==directBefore+1 && metrics.streamBytes==bytesBefore);
+    const auto failedBefore=metrics.fallback.load();
+    for (u32 i=0;i<5;++i) {
+        vkCmdBeginQuery(cmd,qp,vertexQuery+i,0);
+        CmdDraw(cmd,3,1,0,30+i);
+        vkCmdEndQuery(cmd,qp,vertexQuery+i);
+    }
+    CHECK(metrics.fallback.load()==failedBefore+1);
+    vkCmdBeginQuery(cmd,qp,vertexQuery+5,0);
+    CmdDrawIndirect(cmd,deviceIB,128,1,sizeof(viaBuffer));
+    vkCmdEndQuery(cmd,qp,vertexQuery+5);
     // Restore the base colour and alpha behind the emission cutout.
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,queries+1+i,0);
@@ -637,7 +655,7 @@ ${end} = OpLabel\n
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
     CHECK(metrics.builtVariants && !metrics.failedVariants);
-    CHECK(metrics.indirectCalls==2 && metrics.indirectDraws==2 && !metrics.indirectUnresolved);
+    CHECK(metrics.indirectCalls==3 && metrics.indirectDraws==3 && !metrics.indirectUnresolved);
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
              <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);
@@ -663,6 +681,9 @@ ${end} = OpLabel\n
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
     for (u32 i=topQuery;i<refQuery;++i) CHECK(samples[i]*4==samples[queries+3]);
     CHECK(samples[refQuery]*4==samples[0] && samples[refQuery+1]==samples[0]);
+    CHECK(samples[vertexQuery]==samples[0] && samples[vertexQuery+1]==samples[0]);
+    CHECK(samples[vertexQuery+2]==2*samples[0] && !samples[vertexQuery+3] && samples[vertexQuery+4]==samples[0]);
+    CHECK(samples[vertexQuery+5]==2*samples[0]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==5 && metrics.customRejected==2 && metrics.customDraws==6 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);

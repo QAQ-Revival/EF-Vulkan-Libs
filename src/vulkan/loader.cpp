@@ -60,6 +60,8 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ROUTE(CmdCopyQueryPoolResults,"",false)
     ROUTE(CmdDrawIndexedIndirect,"",false)
     ROUTE(CmdDraw,"",false)
+    ROUTE(CmdDrawIndirect,"",false)
+    PROMOTED(CmdDrawIndirectCount,KHR)
     PROMOTED(CmdDrawIndexedIndirectCount,KHR)
     PROMOTED(CmdCopyImage2,KHR)
     PROMOTED(CmdBlitImage2,KHR)
@@ -154,7 +156,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
     if (!api.CreateDevice || !api.GetPhysicalDeviceProperties || !api.GetPhysicalDeviceMemoryProperties ||
         !api.CreateBuffer || !api.GetBufferMemoryRequirements || !api.AllocateMemory || !api.FreeMemory ||
         !api.MapMemory || !api.UnmapMemory || !api.BindBufferMemory || !api.DestroyBuffer ||
-        !api.CmdBindIndexBuffer || !api.CmdBindVertexBuffers || !api.CmdDrawIndexed) return false;
+        !api.CmdBindIndexBuffer || !api.CmdBindVertexBuffers || !api.CmdDrawIndexed || !api.CmdDraw) return false;
     if (MH_Initialize() != MH_OK) return false;
     const auto ia = reinterpret_cast<void *>(GetProcAddress(loader, "vkGetInstanceProcAddr"));
     const auto da = reinterpret_cast<void *>(GetProcAddress(loader, "vkGetDeviceProcAddr"));

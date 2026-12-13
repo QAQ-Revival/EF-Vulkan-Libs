@@ -6,8 +6,8 @@
 namespace ef::vk {
 // A staging map can change before submission. Only resolve arguments
 // whose bytes originate in immutable commands from this recording.
-struct IndirectDraws {
-    using Draw=VkDrawIndexedIndirectCommand;
+template<class Draw>
+struct IndirectList {
     std::shared_ptr<const ef::Bytes> bytes;
     size_t offset{};
     u32 count{},stride{};
@@ -57,4 +57,6 @@ private:
         return inline_bytes(writes,range,buffer.serial,length);
     }
 };
+using IndirectDraws=IndirectList<VkDrawIndexedIndirectCommand>;
+using VertexIndirectDraws=IndirectList<VkDrawIndirectCommand>;
 } // namespace ef::vk

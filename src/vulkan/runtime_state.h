@@ -63,6 +63,7 @@ struct Runtime {
     std::atomic_bool watchDepthCopy{};
     std::atomic_bool watchRaster{};
     std::atomic_bool watchViewport{};
+    std::atomic_bool watchVertices{};
     uint64_t nextResource{};
     u32 frame=1,lastFrame=1;
     std::unordered_map<VkPipelineLayout,std::shared_ptr<PipelineLayout>> layouts;

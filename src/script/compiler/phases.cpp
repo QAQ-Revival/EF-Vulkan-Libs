@@ -46,7 +46,7 @@ void Compiler::link_phases() {
     for (const auto &[id,list]:program.lists)
         if (list.post && program.symbols[id].name.starts_with("commandlist")) live.insert(id);
     for (const auto &[_,rules]:program.triggers)
-        for (const auto &t:rules) if (!t.indexRule && t.post) live.insert(none);
+        for (const auto &t:rules) if (!t.indexRule && !t.vertexRule && t.post) live.insert(none);
     if (!live.empty()) {
         std::unordered_multimap<Id,Id> callers;
         for (const auto &[id,list]:program.lists) for (const auto &op:list.code) {
@@ -54,7 +54,7 @@ void Compiler::link_phases() {
             if (inherited(program,op)) callers.emplace(checks(op)?none:op.a,id);
         }
         for (const auto &[_,rules]:program.triggers)
-            for (const auto &t:rules) if (!t.indexRule) callers.emplace(t.command,none);
+            for (const auto &t:rules) if (!t.indexRule && !t.vertexRule) callers.emplace(t.command,none);
         std::vector<Id> pending(live.begin(),live.end());
         for (size_t i=0;i<pending.size();++i) {
             auto [it,end]=callers.equal_range(pending[i]);

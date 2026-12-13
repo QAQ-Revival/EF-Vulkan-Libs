@@ -111,7 +111,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 const auto found=uidSkips.find(&raw);
                 code.push_back({Op::Skip,found==uidSkips.end()?0u:found->second});
             }
-            else if (key=="draw" && value=="from_caller") code.push_back({Op::Caller});
+            else if ((key=="draw" || key=="drawinstanced") && value=="from_caller") code.push_back({Op::Caller});
             else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
                 const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;
                 if (value=="auto" && op!=Op::Dispatch) {
@@ -158,7 +158,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 auto shader=asset(root,dir,pair_of(raw).second);
                 list.textDraw=inside(root/"Core"/"EFMI"/"Shaders",shader) && lower(utf(shader.filename()))=="textprinter.hlsl";
             } else if (key=="draw" || key=="drawinstanced") {
-                code.push_back({Op::Render,arguments(value)});
+                code.push_back({Op::Render,arguments(value),u32(key=="drawinstanced")});
             } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
                        key.starts_with("persist ") || param_index(key)>=0) {
                 const bool local=take(key,"local ");

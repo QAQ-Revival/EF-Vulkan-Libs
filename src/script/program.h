@@ -1,5 +1,6 @@
 #pragma once
 #include "scripts.h"
+#include "draw_match.h"
 #include "efmi/core_kernels.h"
 #include "syntax.h"
 #include "rig/identity.h"
@@ -98,21 +99,15 @@ struct Pool {
     std::vector<Entry> objects;
     size_t next{};
 };
-struct DrawRange {
-    int first,base;
-    bool operator==(const DrawRange &) const=default;
-    bool matches(u32 index,int vertex) const {
-        return (first<0 || u32(first)==index) && (base==INT_MIN || base==vertex);
-    }
-};
 struct Trigger {
     Id command{}, post{};
     u32 count{};
-    bool indexRule{},native{};
+    bool indexRule{},native{},vertexRule{};
     u32 format{};
-    int first=-1, base=INT_MIN, priority{};
-    bool accepts(u32 indices,u32 start,int vertex) const {
-        return indexRule && (!count || count==indices) && DrawRange{first,base}.matches(start,vertex);
+    int priority{};
+    DrawRange range;
+    bool accepts(const DrawArgs &draw) const {
+        return (draw.vertices?vertexRule:indexRule) && (!count || count==draw.count) && range.matches(draw);
     }
     std::optional<float> filter;
 };
@@ -194,6 +189,8 @@ struct Program {
     std::unordered_map<u32,std::vector<Trigger>> triggers;
     std::unordered_map<u32,std::vector<DrawRange>> ranges;
     std::vector<DrawRange> anyCount;
+    std::unordered_map<u32,std::vector<DrawRange>> vertexRanges;
+    std::vector<DrawRange> anyVertices;
     std::vector<Key> keys;
     std::map<Id,Preset> presets;
     std::map<string,size_t> failures;

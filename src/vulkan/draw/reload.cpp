@@ -27,6 +27,7 @@ void pin_script(VkCommandBuffer cmd,GraphicsPipeline &layout,bool wide) {
 // Only the ordered shader rewrites affect the compiled script variants.
 void reload_graphics(bool rulesChanged) {
     rt->watchViewport.store(rt->scripts.stats().graphicsPasses!=0,std::memory_order_relaxed);
+    rt->watchVertices.store(rt->scripts.stats().vertexSelectors!=0,std::memory_order_relaxed);
     rt->graphicsSources.clear();
     if (rulesChanged) for (auto &[_,shader]:rt->desc.graphicsShaders)
         if (shader) clear_script_modules(*shader);

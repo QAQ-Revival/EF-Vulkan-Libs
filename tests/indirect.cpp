@@ -1,6 +1,7 @@
 #include "vulkan/draw/indirect.h"
 #include "vulkan/hooks.h"
 #include "vulkan/runtime_state.h"
+#include <fstream>
 #include <iostream>
 
 #define CHECK(x) do {if (!(x)) {std::cerr<<"Failed at "<<__LINE__<<": "<<#x<<"\n";return 1;}} while(0)
@@ -8,6 +9,10 @@ using namespace ef::vk;
 using ef::u32;
 namespace {
 unsigned forwarded{};
+VkDrawIndexedIndirectCommand recorded{};
+void VKAPI_CALL direct(VkCommandBuffer,u32 count,u32 instances,u32 first,int base,u32 start) {
+    recorded={count,instances,first,base,start};
+}
 void VKAPI_CALL original(VkCommandBuffer,VkBuffer,VkDeviceSize,VkBuffer,VkDeviceSize,u32,u32) {++forwarded;}
 }
 int main() {
@@ -95,6 +100,20 @@ int main() {
     writes.back().pattern=1;
     count=2;
     CHECK(IndirectDraws::read_count(writes,r,{buffer,124},count) && count==1);
+    // The prefilter runs on the decoded arguments. The actual draw handler
+    // has no active device in this fixture, so it forwards the exact values.
+    const std::filesystem::path dir="indirect-case/Mods";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir/"match.ini")<<"[TextureOverrideActor]\nhash=aa112233\nmatch_index_count=18\n"
+        "match_first_index=8\nmatch_first_vertex=-9\nmatch_instance_count=>=5\nmatch_first_instance=7\nhandling=skip\n";
+    rt->scripts.load(dir);
+    api.CmdDrawIndexed=direct;
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    CHECK(forwarded==3 && rt->metrics.indirectDraws==1 && !std::memcmp(&recorded,&a,sizeof(a)));
+    writes.push_back({IndexWrite::Fill,buffer,3,96,4});
+    writes.back().pattern=8;
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    CHECK(forwarded==4 && rt->metrics.indirectDraws==1);
     // Later recordings cannot borrow arguments from an earlier submission.
     writes.clear();
     CHECK(!draws.load(writes,r,base,1,0));

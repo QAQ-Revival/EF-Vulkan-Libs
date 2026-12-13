@@ -14,10 +14,11 @@ void Machine::check_texture(int i,unsigned depth,Id phase) {
         int &slot,previous;
         ~Restore(){slot=previous;}
     } restore{textureSlot,std::exchange(textureSlot,i)};
+    const auto draw=input->arguments();
     if (phase!=PostOnly)
-        for (auto &t:it->second) if (!t.indexRule) run(t.command,depth+1);
+        for (auto &t:it->second) if (!t.indexRule && !t.vertexRule && t.range.matches(draw)) run(t.command,depth+1);
     if (phase!=Inherit)
-        for (auto &t:it->second) if (!t.indexRule && t.post) run(t.post,depth+1);
+        for (auto &t:it->second) if (!t.indexRule && !t.vertexRule && t.post && t.range.matches(draw)) run(t.post,depth+1);
 }
 void Machine::dispatch_shader(const List &list,Id arguments) {
     auto &values=program.args[arguments];
@@ -187,7 +188,7 @@ void Machine::run(Id id,unsigned depth) {
             break;
         }
         case Op::Render:
-            if (out) throw Fault{"non-indexed custom draw"};
+            if (out) {emit(i);break;}
             if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {
                 auto &a=program.args[i.a];
                 auto count=positive(eval(a[0])),start=positive(eval(a[1]));

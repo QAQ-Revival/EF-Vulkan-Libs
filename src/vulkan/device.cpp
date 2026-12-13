@@ -73,6 +73,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->hunting.configure(rt->base,rt->log);
         const auto &stats=rt->scripts.stats();
         rt->watchViewport.store(stats.graphicsPasses!=0,std::memory_order_relaxed);
+        rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);
         uid::configure(rt->base,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
             <<" unrecognised="<<stats.uidConflicts<<'\n';
@@ -101,6 +102,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         track_meshes.store(false);
         rt->watchRaster.store(false,std::memory_order_relaxed);
         rt->watchViewport.store(false,std::memory_order_relaxed);
+        rt->watchVertices.store(false,std::memory_order_relaxed);
         rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
         rt->reloadKey=false;

@@ -76,10 +76,15 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
         auto [k,v]=pair_of(lower(l));
         if (k=="hash") {
             if (v.size()!=8 || std::from_chars(v.data(),v.data()+v.size(),hash,16).ptr!=v.data()+v.size()) hash=0;
-        } else if (k=="match_index_count") t.count=u32(std::max(0,number(v,0)));
-        else if (k=="match_first_index") t.first=number(v);
-        else if (k=="match_first_vertex") t.base=number(v,INT_MIN);
-        else if (k=="match_priority") t.priority=number(v,0);
+        } else if (auto *test=t.range.field(k)) {
+            if (!test->parse(v,test==&t.range.base)) {
+                // A malformed guard must not turn a narrow match into an
+                // unrestricted skip for every instance of the same mesh.
+                ++program.stats.invalid;
+                ++program.failures["invalid "+k+" in "+s.name];
+                return;
+            }
+        } else if (k=="match_priority") t.priority=number(v,0);
         else if (k=="match_format") {
             take(v,"dxgi_format_");
             t.format=format_code(v);
@@ -90,11 +95,23 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     }
     if (!hash && (!t.format || !t.filter)) return;
     ++program.stats.overrides;
-    if (t.count) { ++program.stats.selectors; t.indexRule=true; }
+    if (t.range.indices.op!=DrawTest::Any) {
+        ++program.stats.selectors;
+        t.indexRule=true;
+        if (t.range.indices.op==DrawTest::Equal) t.count=t.range.indices.value;
+    }
+    if (t.range.vertices.op!=DrawTest::Any && t.range.indices.matches(0) &&
+        !(t.range.vertices.op==DrawTest::Equal && !t.range.vertices.value)) {
+        ++program.stats.vertexSelectors;
+        t.vertexRule=true;
+        auto &options=t.range.vertices.op==DrawTest::Equal?
+            program.vertexRanges[t.range.vertices.value]:program.anyVertices;
+        if (std::find(options.begin(),options.end(),t.range)==options.end()) options.push_back(t.range);
+    }
+    if (!t.range.vertices.matches(0)) t.indexRule=false;
     if (t.indexRule) {
         auto &options=t.count?program.ranges[t.count]:program.anyCount;
-        const DrawRange range{t.first,t.base};
-        if (std::find(options.begin(),options.end(),range)==options.end()) options.push_back(range);
+        if (std::find(options.begin(),options.end(),t.range)==options.end()) options.push_back(t.range);
     }
     compile(key,s,dir);
     if (has_post(s)) {

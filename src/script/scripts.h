@@ -4,9 +4,15 @@
 
 namespace ef {
 using Dispatch = std::function<bool(const std::filesystem::path &, Compute &)>;
+struct DrawArgs {
+    u32 count{},first{};
+    int base{};
+    u32 instances=1,start{},vertices{};
+};
 struct Input {
     u32 hash{}, count{}, first{}, instances = 1, start{}, number{};
     int base{};
+    DrawArgs arguments() const {return {count,first,base,instances,start,vertices};}
     u32 width = 1, height = 1;
     std::array<u32, 16> vsSize{}, psSize{};
     struct Stage {
@@ -26,6 +32,7 @@ struct Input {
     int targetWidth{},targetHeight{};
     unsigned uidControlled{},uidHidden{};
     std::function<View(std::string_view)> resolve;
+    u32 vertices{};
 };
 struct Glow {
     View texture;
@@ -55,6 +62,7 @@ struct Packet {
     View cutout,rainSample;
     bool namedMaterial{},noFade{};
     std::shared_ptr<const Opacity> opacity;
+    bool nonIndexed{};
 };
 struct Output {
     std::vector<Packet> draws;
@@ -70,6 +78,7 @@ struct MaterialFeatures {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
+    size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
     bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
@@ -112,10 +121,17 @@ public:
     const std::vector<ShaderRule> &shader_rules() const;
     const std::vector<ShaderPredicate> &shader_predicates() const;
     bool persist(const std::filesystem::path &path);
-    bool interested(u32 hash, u32 count, u32 first,int base=0) const;
-    float filter(u32 hash, u32 count, u32 first, u32 format=0) const;
+    bool interested(u32 hash,const DrawArgs &draw) const;
+    bool interested(u32 hash,u32 count,u32 first,int base=0) const {
+        return interested(hash,DrawArgs{count,first,base});
+    }
+    float filter(u32 hash,const DrawArgs &draw,u32 format=0) const;
+    float filter(u32 hash,u32 count,u32 first,u32 format=0) const {
+        return filter(hash,DrawArgs{count,first},format);
+    }
     float material_filter(bool shadow) const;
-    bool wants_draw(u32 count,u32 first,int base) const;
+    bool wants_draw(const DrawArgs &draw) const;
+    bool wants_draw(u32 count,u32 first,int base) const {return wants_draw(DrawArgs{count,first,base});}
     Output execute(const Input &draw);
     const Statistics &stats() const;
     std::string diagnostics(size_t limit = 6) const;

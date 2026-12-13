@@ -116,6 +116,10 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
 
 // draw/indexed_draw.cpp
 void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start);
+void onCmdDrawIndirect(PFN_vkCmdDrawIndirect next,VkCommandBuffer cmd,VkBuffer args,
+                       VkDeviceSize offset,u32 count,u32 stride);
+void onCmdDrawIndirectCount(PFN_vkCmdDrawIndirectCount next,VkCommandBuffer cmd,VkBuffer args,
+                            VkDeviceSize offset,VkBuffer counter,VkDeviceSize countOffset,u32 maximum,u32 stride);
 void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start);
 void onCmdDrawIndexedIndirect(PFN_vkCmdDrawIndexedIndirect next,VkCommandBuffer cmd,VkBuffer args,
                               VkDeviceSize offset,u32 count,u32 stride);

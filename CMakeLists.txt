@@ -73,6 +73,7 @@ add_library(efrules STATIC
   src/script/compiler/menu_actions.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
+  src/script/draw_match.h src/script/draw_match.cpp
   src/script/compiler/recursive.cpp src/script/compiler/recursive.h
   src/script/compiler/phases.cpp
   src/script/compiler/keys.cpp src/script/vm/keys.cpp
@@ -167,6 +168,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
   src/vulkan/draw/indexed_draw.cpp
+  src/vulkan/draw/scripted_draw.cpp src/vulkan/draw/vertex_draw.cpp
   src/vulkan/draw/indirect.cpp src/vulkan/draw/indirect.h
   src/vulkan/draw/materials.cpp
   src/vulkan/draw/mesh_cache.h
@@ -325,6 +327,9 @@ add_test(NAME regions COMMAND region_tests)
 add_executable(slot_range_tests tests/slot_ranges.cpp)
 target_link_libraries(slot_range_tests PRIVATE efrules)
 add_test(NAME slot_ranges COMMAND slot_range_tests)
+add_executable(draw_match_tests tests/draw_match.cpp)
+target_link_libraries(draw_match_tests PRIVATE efrules)
+add_test(NAME draw_match COMMAND draw_match_tests)
 add_executable(key_tests tests/keys.cpp)
 target_link_libraries(key_tests PRIVATE efrules)
 add_test(NAME keys COMMAND key_tests)

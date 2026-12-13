@@ -105,9 +105,14 @@ void Machine::emit(const Instruction &cmd) {
     if (out->draws.size()>=1024) throw Fault{"draw count"};
     Draw d{};
     u32 instances=1,start=0;
+    const bool nonIndexed=cmd.op==Op::Render || (cmd.op==Op::Caller && input->vertices);
     if (cmd.op==Op::Caller) {
-        d={input->count,input->first,input->base};
+        d=nonIndexed?Draw{input->vertices,u32(input->base),0}:Draw{input->count,input->first,input->base};
         instances=input->instances;start=input->start;
+    } else if (cmd.op==Op::Render) {
+        const auto &a=program.args[cmd.a];
+        d={positive(eval(a[0])),positive(eval(a[cmd.b?2:1])),0};
+        if (cmd.b) {instances=positive(eval(a[1]));start=positive(eval(a[3]));}
     } else if (cmd.op==Op::AutoIndexed || cmd.op==Op::AutoInstanced) {
         const auto &ib=view(program.intern("ib"));
         const auto width=ib.index_width();
@@ -122,6 +127,7 @@ void Machine::emit(const Instruction &cmd) {
     }
     if (instances && d.count) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
+        packet.nonIndexed=nonIndexed;
         capture(packet);
         if (cmd.op==Op::Translucent && (input->outputs&1) && !(input->outputs&4)) {
             const auto &fields=program.translucency;
@@ -187,7 +193,7 @@ Output Machine::execute(const Input &draw) {
         // The same shader can serve native and legacy characters. Keep the
         // legacy material callbacks only for draws with a legacy participant.
         result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
-            [&](const Trigger &t){return !t.native && t.accepts(draw.count,draw.first,draw.base);});
+            [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
@@ -195,7 +201,7 @@ Output Machine::execute(const Input &draw) {
             break;
         }
         for (const auto &t:it->second) {
-            if (!t.accepts(draw.count,draw.first,draw.base)) continue;
+            if (!t.accepts(draw.arguments())) continue;
             result.matched=true;
             ++program.stats.matches;
             run(t.command);
@@ -204,12 +210,11 @@ Output Machine::execute(const Input &draw) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
             if (changed_bindings(slots) || (native && native->bind(draw,nullptr))) {
-                auto &packet=result.draws.emplace_back(slots,Draw{draw.count,draw.first,draw.base},draw.instances,draw.start);
-                capture(packet);
+                emit({Op::Caller});
                 result.skip=true;
             }
         }
-        for (const auto &t:it->second) if (t.post && t.accepts(draw.count,draw.first,draw.base)) run(t.post);
+        for (const auto &t:it->second) if (t.post && t.accepts(draw.arguments())) run(t.post);
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};

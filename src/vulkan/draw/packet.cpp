@@ -46,8 +46,13 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
     if (!draw.instances || !draw.draw.count) return false;
     const auto &slots=packet.slots;
     draw.wide=slots.wideBlend && layout.blendOffset!=UINT32_MAX;
-    if (slots.ib.original==-2) return false;
-    if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
+    draw.nonIndexed=packet.nonIndexed;
+    if (draw.nonIndexed) {
+        draw.maxVertex=int64_t(draw.draw.first)+draw.draw.count-1;
+        if (draw.maxVertex>UINT32_MAX) return false;
+    } else if (slots.ib.original==-2) return false;
+    else if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) {
+        if (!s.ib.buffer) return false;
         const auto width=slots.ib.index_width();
         if (!width) return false;
         auto data=slots.ib.read();
@@ -117,7 +122,7 @@ bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &
             ++rt->metrics.aliasBindings;
             break;
         }
-        if (draw.vb[j].buffer || !draw.ib.buffer) continue;
+        if (draw.vb[j].buffer || (!draw.ib.buffer && !draw.nonIndexed)) continue;
         auto original=rt->buffers.find(s.vb[j].buffer);
         if (original==rt->buffers.end() || s.vb[j].offset>=original->second.size) return false;
         auto available=original->second.size-s.vb[j].offset;
@@ -166,7 +171,8 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
         else api.CmdBindVertexBuffers(cmd,i,1,&draw.vb[i].buffer,&draw.vb[i].offset);
     }
     if (draw.ib.buffer) api.CmdBindIndexBuffer(cmd,draw.ib.buffer,draw.ib.offset,draw.type);
-    api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
+    if (draw.nonIndexed) api.CmdDraw(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.start);
+    else api.CmdDrawIndexed(cmd,draw.draw.count,draw.instances,draw.draw.first,draw.draw.base,draw.start);
     if (draw.ib.buffer) {
         if (s.indexSize) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
         else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);

@@ -40,7 +40,8 @@ float Machine::read(Id id) {
     if (int i=slot(n,"o",8);i>=0) return input && (input->outputs&(1u<<i))?0.f:-0.f;
     if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
     if (n=="draw_number") return float(serial);
-    if (n=="draw_type") return input?4.f:0.f;
+    if (n=="draw_type") return input?(input->vertices?3.f:4.f):0.f;
+    if (n=="vertex_count") return input?float(input->vertices):0;
     if (n=="index_count") return input?float(input->count):0;
     if (n=="first_index") return input?float(input->first):0;
     if (n=="first_vertex") return input?float(input->base):0;

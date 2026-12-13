@@ -1,6 +1,7 @@
 #include "hunting.h"
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "vulkan/draw/packet.h"
 #include <charconv>
 #include <fstream>
 
@@ -100,11 +101,13 @@ void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u3
     if (active.load() && count && instances) {
         const bool watch=count==3 && instances==1 && !first && !start && rt->watchDepthCopy.load(std::memory_order_relaxed);
         const bool hunt=rt->hunting.nonindexed();
-        if (!watch && !hunt) {next(cmd,count,instances,first,start);return;}
+        const bool scripted=rt->watchVertices.load(std::memory_order_relaxed);
+        if (!watch && !hunt && !scripted) {next(cmd,count,instances,first,start);return;}
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);
         if (state!=rt->commands.end()) {
             if (hunt && rt->hunting.consider(state->second,{count,instances,first,start})) return;
+            if (scripted && vertex_draw(cmd,state->second,count,instances,first,start)) return;
             if (watch) observe_depth_copy(state->second);
         }
     }

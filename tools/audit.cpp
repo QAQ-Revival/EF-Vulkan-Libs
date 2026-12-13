@@ -187,7 +187,7 @@ int wmain(int argc, wchar_t **argv) {
     }
 #endif
     std::cout << "Shader predicates="<<s.shaderPredicates<<" unsupported groups="<<s.unsupportedRegex
-              <<" indexed custom passes="<<s.graphicsPasses<<'\n';
+              <<" custom graphics passes="<<s.graphicsPasses<<" vertex selectors="<<s.vertexSelectors<<'\n';
     std::cout << "Program: " << s.files << " files, " << s.actions << " commands, " << s.selectors
               << " IB selectors, " << s.callbacks << " callbacks, " << s.invalid << " uncompiled, "
               << s.dispatches<<" dispatches, "<< s.errors << " execution failures\n" << vm.diagnostics(32);

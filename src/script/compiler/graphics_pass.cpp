@@ -11,11 +11,11 @@ bool graphics_state(SV key) {
 
 void Compiler::graphics_pass(List &list,const Section &section,const fs::path &dir) {
     auto pass=std::make_shared<GraphicsPass>();
-    bool indexed=false;
+    bool draws=false;
     for (const auto &line:section.lines) {
         auto [key,raw]=pair_of(line);
         auto value=lower(raw);
-        if (key=="drawindexed" || key=="drawindexedinstanced" || (key=="draw" && value=="from_caller")) indexed=true;
+        if (key=="drawindexed" || key=="drawindexedinstanced" || key=="draw" || key=="drawinstanced") draws=true;
         if (key=="vs" || key=="ps") {
             auto &path=key=="vs"?list.vertex:list.pixel;
             if (value!="null") path=asset(root,dir,raw);
@@ -30,7 +30,7 @@ void Compiler::graphics_pass(List &list,const Section &section,const fs::path &d
     pass->vertex=list.vertex;pass->pixel=list.pixel;
     if (!pass->vertex.empty() || !pass->pixel.empty() || !pass->states.empty() || pass->unsupported || pass->redirected) {
         list.graphics=std::move(pass);
-        if (indexed) ++program.stats.graphicsPasses;
+        if (draws) ++program.stats.graphicsPasses;
     }
 }
 } // namespace ef::script

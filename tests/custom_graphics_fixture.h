@@ -2,6 +2,26 @@
 #include <fstream>
 #include <iomanip>
 
+inline void vertex_draw_fixture(uint32_t hash) {
+    std::ofstream("gpu-case/Mods/vertex-draw.ini")<<std::hex<<std::setfill('0')
+        <<"[TextureOverrideVB]\nhash="<<std::setw(8)<<hash<<R"(
+match_vertex_count=3
+match_first_vertex=0
+match_instance_count=1
+match_first_instance=>=31
+handling=skip
+if first_instance==31 && draw_type==3 && vertex_count==3 && index_count==0
+    draw=from_caller
+elif first_instance==32
+    draw=3,0
+    drawinstanced=3,1,0,0
+elif first_instance==34
+    draw=3,0
+    draw=3,999
+endif
+)";
+}
+
 // A caller replay uses its own pixel shader and a file mask. A separate
 // explicit draw uses a replacement vertex shader. Both must restore the
 // game's pipeline and descriptors for the very next unmodified draw.

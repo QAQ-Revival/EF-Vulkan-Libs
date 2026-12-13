@@ -3,6 +3,8 @@
 #include "script/scripts.h"
 
 namespace ef::vk {
+bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw);
+bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start);
 struct BatchDraw {
     int64_t maxVertex=-1;
     Bound ib{};
@@ -10,7 +12,7 @@ struct BatchDraw {
     std::array<Bound,16> vb{};
     std::array<VkDeviceSize,16> stride{};
     VkPipeline pipeline{};
-    bool wide{},noFade{},keptMesh{};
+    bool wide{},noFade{},keptMesh{},nonIndexed{};
     const char *step="index";
     VkDescriptorSet extra{};
     ef::Draw draw{};

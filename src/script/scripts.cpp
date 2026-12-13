@@ -36,16 +36,19 @@ void Scripts::present(const Frame &frame) { impl->present_frame(frame); }
 const std::vector<OverlayItem> &Scripts::overlay() const {return impl->menu;}
 const std::vector<ShaderRule> &Scripts::shader_rules() const {return impl->program.patches;}
 const std::vector<ShaderPredicate> &Scripts::shader_predicates() const {return impl->program.predicates;}
-bool Scripts::wants_draw(u32 count,u32 first,int base) const {
+bool Scripts::wants_draw(const DrawArgs &draw) const {
     // An index count alone can match hundreds of unrelated scene draws.
     // Test the remaining known arguments before reading any device memory.
-    for (auto &range:impl->program.anyCount) if (range.matches(first,base)) return true;
-    auto it=impl->program.ranges.find(count);
-    if (it==impl->program.ranges.end()) return false;
-    for (auto &range:it->second) if (range.matches(first,base)) return true;
+    const auto &p=impl->program;
+    const auto &broad=draw.vertices?p.anyVertices:p.anyCount;
+    for (auto &range:broad) if (range.matches(draw)) return true;
+    const auto &ranges=draw.vertices?p.vertexRanges:p.ranges;
+    auto it=ranges.find(draw.vertices?draw.vertices:draw.count);
+    if (it==ranges.end()) return false;
+    for (auto &range:it->second) if (range.matches(draw)) return true;
     return false;
 }
-float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
+float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format) const {
     int priority=INT_MIN;
     float index=0;
     bool matched=false;
@@ -53,7 +56,7 @@ float Scripts::filter(u32 hash,u32 count,u32 first,u32 format) const {
         auto found=impl->program.triggers.find(id);
         if (found==impl->program.triggers.end()) continue;
         for(const auto &t:found->second) {
-            if ((t.count && t.count!=count) || (t.first>=0 && u32(t.first)!=first) ||
+            if ((t.count && t.count!=draw.count) || !t.range.matches(draw) ||
                 (t.format && t.format!=format) || t.priority<priority) continue;
             matched=true;
             if (t.filter) {index=*t.filter;priority=t.priority;}
@@ -66,10 +69,10 @@ float Scripts::material_filter(bool shadow) const {
     for (auto &rule:impl->program.materials) if (rule.shadow==shadow) return rule.filter;
     return -1;
 }
-bool Scripts::interested(u32 hash,u32 count,u32 first,int base) const {
+bool Scripts::interested(u32 hash,const DrawArgs &draw) const {
     auto it=impl->program.triggers.find(hash);
     if (it==impl->program.triggers.end()) return false;
-    for (auto &t:it->second) if (t.accepts(count,first,base)) return true;
+    for (auto &t:it->second) if (t.accepts(draw)) return true;
     return false;
 }
 Output Scripts::execute(const Input &draw) { return impl->execute(draw); }
