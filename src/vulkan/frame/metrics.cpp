@@ -75,7 +75,8 @@ void log_frame() {
            <<" peak="<<rt->budget.peak/MiB<<" capacity="<<rt->budget.capacity/MiB
            <<" fileImages="<<compute.fileBytes/MiB<<" peakFileImages="<<compute.peakFileBytes/MiB
            <<" sharedFiles="<<compute.fileShares<<" evictedFiles="<<compute.evictedFiles
-           <<" released="<<compute.evictedBytes/MiB<<'\n';
+           <<" released="<<compute.evictedBytes/MiB
+           <<" reusedImages="<<compute.reusedImages<<" changedImages="<<compute.changedImages<<'\n';
     const auto perFrame=1.0/std::max(1u,frames);
     if (compute.compiled || compute.shared || compute.precompiled || compute.reloadHits || compute.decoded || rt->metrics.graphicsSetup.ns) {
         rt->log<<"setup interval ms HLSL="<<compute.compileNs/1e6<<" compiled="<<compute.compiled

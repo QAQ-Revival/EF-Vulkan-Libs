@@ -38,7 +38,8 @@ bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkG
 void Kernels::Impl::clear_cache(bool reloading) {
     cancel_prewarm();
     recent.reset();
-    files.clear();
+    if (reloading) files.reload();
+    else files.clear();
     clear_sparse();
     release_iterations();
     paths.clear();
@@ -118,6 +119,8 @@ ComputeStats Kernels::take_stats() {
     result.fileBytes=files.bytes;
     result.peakFileBytes=files.peak;
     result.fileShares=std::exchange(files.shared,0ull);
+    result.reusedImages=std::exchange(files.revalidated,0ull);
+    result.changedImages=std::exchange(files.invalidated,0ull);
     result.evictedFiles=std::exchange(files.evicted,0ull);
     result.evictedBytes=std::exchange(files.freed,0ull);
     result.precompiled=context->precompiled.exchange(0);

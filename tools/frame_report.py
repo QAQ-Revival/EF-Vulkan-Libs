@@ -24,6 +24,8 @@ else:
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?"
 PAIR = re.compile(rf"(?:^|\s)([\w./()-]+)=({NUMBER})(?=\s|;|$)")
 READY = "EF-Vulkan-Libs ready "
+RELOAD_PHASES = ("save", "kernels", "activate", "graphics", "resources")
+RELOAD_FIELDS = tuple(f"reload_{part}_ms" for part in RELOAD_PHASES)
 SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures", *VM_FIELDS)
 PATCH_COUNTERS = ("patched", "patchFailures")
 OPTIONAL_COUNTS = {
@@ -97,7 +99,8 @@ def add_line(row, line):
             row["headroom_mib"] = values["budget"] - values["usage"]
             row["budget_mib"] = values["budget"]
         copy_values(row, values, {"capacity": "capacity_mib", "fileImages": "files_mib",
-                    "sharedFiles": "shares", "evictedFiles": "evicted", "released": "released_mib"})
+                    "sharedFiles": "shares", "evictedFiles": "evicted", "released": "released_mib",
+                    "reusedImages": "reused_images", "changedImages": "changed_images"})
     elif line.startswith("draw lock "):
         copy_values(row, numbers(line), {"waits": "lock_waits", "ms/frame": "lock_ms_f", "longestMs": "lock_max_ms"})
     elif line.startswith("compute CPU ms/frame "):
@@ -217,7 +220,9 @@ def parse(stream):
             times = numbers(line)
             if "background" in times and "switch" in times and min(times["background"], times["switch"]) >= 0:
                 events = session.pending_events
-                for part in ("background", "switch"):
+                for part in ("background", "switch", *RELOAD_PHASES):
+                    if part not in times or times[part] < 0:
+                        continue
                     key = f"reload_{part}_ms"
                     events[key] = events.get(key, 0) + times[part]
                 events["reload_longest_ms"] = max(events.get("reload_longest_ms", 0), times["switch"])
@@ -260,7 +265,7 @@ def summarize(rows):
     # These event lines are absent on idle intervals. Missing launch-wide
     # metrics stay absent for builds that did not support them.
     sparse = {field for group in OPTIONAL_COUNTS.values() for field in group.values()}
-    sparse.update(("reload_switch_ms", "reload_background_ms", "reload_hits", "reload_failures"))
+    sparse.update(("reload_switch_ms", "reload_background_ms", "reload_hits", "reload_failures", *RELOAD_FIELDS))
     for key in sorted(sparse):
         if any(key in row for row in rows):
             out[key] = sum(row.get(key, 0) for row in rows)
@@ -276,7 +281,7 @@ def summarize(rows):
                 out["min_" + key] = min(values)
             else:
                 out["max_" + key] = max(values)
-    for key in ("shares", "evicted", "released_mib"):
+    for key in ("shares", "evicted", "released_mib", "reused_images", "changed_images"):
         if key in common:
             out[key] = sum(r[key] for r in rows)
     if "graphics_setup_ms" in out:
@@ -355,7 +360,7 @@ def table(report, summary_only):
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
-        ("Memory", "max_usage_mib min_headroom_mib max_files_mib shares evicted released_mib"),
+        ("Memory", "max_usage_mib min_headroom_mib max_files_mib shares evicted released_mib reused_images changed_images"),
     ):
         if label == "Variants" and "variants_built" not in s:
             continue
@@ -364,7 +369,7 @@ def table(report, summary_only):
         if label == "Memory" and "max_files_mib" not in s:
             continue
         print("  " + label, " ".join(f"{k}={fmt(s.get(k))}" for k in keys.split()))
-    events = ("reload_switch_ms", "reload_longest_ms", "reload_background_ms", "reload_hits", "reload_failures")
+    events = ("reload_switch_ms", "reload_longest_ms", "reload_background_ms", "reload_hits", "reload_failures", *RELOAD_FIELDS)
     additional = [("F10", events), ("Character", VM_FIELDS), ("Menu", ("menus", "menu_recorded", "menu_replayed", "menu_ms_f"))]
     for prefix, group in OPTIONAL_COUNTS.items():
         additional.append((prefix.split()[0].rstrip("="), group.values()))

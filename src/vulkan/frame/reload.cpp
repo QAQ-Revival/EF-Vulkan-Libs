@@ -16,21 +16,26 @@ void reload_scripts(bool pressed) {
         return;
     }
     if (status!=ScriptReload::Status::Ready) return;
-    const auto start=std::chrono::steady_clock::now();
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now();
     if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
         reload.discard();
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
         return;
     }
     ScriptReload::Build build;
+    const auto saved=Clock::now();
     rt->kernels.reload();
+    const auto cleared=Clock::now();
     if (!reload.activate(rt->scripts,build)) {
         rt->log<<"F10 kept current scripts because initialization failed"<<std::endl;
         return;
     }
+    const auto activated=Clock::now();
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
     reload_graphics(build.rulesChanged);
+    const auto relinked=Clock::now();
     rt->reloadUI.store(true);
     rt->activity.configure(rt->scripts);
     rt->uiProbe.configure(rt->base,rt->log);
@@ -46,7 +51,10 @@ void reload_scripts(bool pressed) {
            <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
     if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
-    const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    rt->log<<"F10 ms background="<<build.backgroundMs<<" switch="<<elapsed<<std::endl;
+    const auto done=Clock::now();
+    auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+    rt->log<<"F10 ms background="<<build.backgroundMs<<" switch="<<ms(start,done)
+           <<" save="<<ms(start,saved)<<" kernels="<<ms(saved,cleared)<<" activate="<<ms(cleared,activated)
+           <<" graphics="<<ms(activated,relinked)<<" resources="<<ms(relinked,done)<<std::endl;
 }
 }

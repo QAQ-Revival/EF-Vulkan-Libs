@@ -125,7 +125,7 @@ add_library(efruntime STATIC
   src/compute/context.h
   src/compute/iterations.cpp
   src/compute/iteration_storage.cpp
-  src/compute/file_textures.h
+  src/compute/file_textures.h src/compute/file_version.h src/compute/file_version.cpp
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
   src/compute/image_upload.cpp

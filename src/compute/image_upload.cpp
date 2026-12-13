@@ -22,6 +22,9 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     ImagePixels pixels;
     const bool fromFile=!old && !data->file.empty();
     const bool fromGame=!old && bool(data->gamePixels);
+    // Capture before reading. An edit during decoding must invalidate
+    // the upload on the next reload even if the file length is unchanged.
+    const auto version=fromFile && !fromGame && !write?file_version(data->file):FileVersion{};
     if (fromGame && !data->gamePixels(&pixels)) return {};
     if (fromFile) {
         const auto decoding=Clock::now();
@@ -116,7 +119,7 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if (!finish(stats.imageWaitNs)) return {};
     ++stats.images;
-    if (fromFile && !write && !fromGame) files.add(*data,t);
+    if (fromFile && !write && !fromGame) files.add(*data,t,version);
     else {
         data->fileTexture.reset();
         data->texture=t;

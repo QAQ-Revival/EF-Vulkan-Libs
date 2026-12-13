@@ -26,6 +26,7 @@ struct ComputeStats {
     uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};
     uint64_t precompiled{},backgroundNs{},firstUseNs{},reloadHits{};
     uint64_t fileBytes{},peakFileBytes{},fileShares{},evictedFiles{},evictedBytes{};
+    uint64_t reusedImages{},changedImages{};
     double sampledGpuNs{};
 };
 class Kernels {

@@ -2,6 +2,7 @@
 #include "vulkan/frame/memory_budget.h"
 #include "vulkan/api.h"
 #include <cstring>
+#include <fstream>
 #include <iostream>
 
 #define CHECK(x) do {if (!(x)) {std::cerr<<"Failed at "<<__LINE__<<": "<<#x<<"\n";return 1;}} while(0)
@@ -14,6 +15,66 @@ std::shared_ptr<Texture> image() {
     t->format=VK_FORMAT_R8G8B8A8_UNORM;
     t->allocation=64*MiB;
     return t;
+}
+
+int reload_images() {
+    FileTextures files;
+    // An F10 that only changes menu scripts should not upload an
+    // unchanged texture again. Look up each resident file at most once.
+    namespace fs=std::filesystem;
+    auto dir=fs::absolute("residency-case");
+    fs::create_directories(dir);
+    const auto path=dir/"source.dds",swap=dir/"new.dds";
+    std::ofstream(path)<<"one";
+    auto time=fs::last_write_time(path);
+    Data first,second,third,explicitColor;
+    explicitColor.format="r8g8b8a8_unorm_srgb";
+    first.file=second.file=third.file=explicitColor.file=path;
+    auto version=file_version(path);
+    files.add(first,image());
+    auto old=first.uploaded();
+    files.reload();
+    CHECK(!files.get(first) && old && !files.bytes);
+    if (!version) {fs::remove(path);return 0;}
+    files.add(first,image(),version);
+    auto pinned=first.uploaded();
+    files.reload();
+    CHECK(!files.revalidated && files.bytes==64*MiB);
+    CHECK(files.get(second)==pinned && files.revalidated==1);
+    CHECK(files.get(third)==pinned && files.revalidated==1);
+    CHECK(!files.get(explicitColor));
+
+    // Keep both the length and write time, but replace the file itself.
+    std::ofstream(swap)<<"two";
+    fs::last_write_time(swap,time);
+    fs::rename(swap,path);
+    CHECK(files.get(second)==pinned);
+    files.reload();
+    CHECK(!files.get(first) && !files.get(second) && files.invalidated==1);
+    CHECK(!files.bytes && pinned);
+    files.add(second,image(),file_version(path));
+    CHECK(files.get(third)==second.uploaded() && second.uploaded()!=pinned);
+    // An in-place change with a restored mtime must also invalidate.
+    std::ofstream(path)<<"six";
+    fs::last_write_time(path,time);
+    files.reload();
+    CHECK(!files.get(third) && files.invalidated==2 && !files.bytes);
+    files.add(third,image(),file_version(path));
+    files.reload();
+    files.frame(18000);
+    files.budget(1100*MiB,1000*MiB,1600*MiB);
+    fs::remove(path);
+    CHECK(!files.get(first) && !files.bytes && files.invalidated==3);
+    files.frame(18001);
+
+    std::ofstream(path)<<"one";
+    files.add(first,image(),file_version(path));
+    files.reload();
+    CHECK(files.bytes==64*MiB);
+    files.reload();
+    CHECK(!files.bytes && !first.uploaded());
+    fs::remove(path);
+    return 0;
 }
 }
 
@@ -71,6 +132,7 @@ int main() {
     CHECK(files.bytes==64*MiB && files.peak==9*64*MiB);
     files.clear();
 
+    CHECK(!reload_images());
     vk::MemoryBudget budget;
     VkPhysicalDeviceMemoryProperties props{};
     props.memoryHeapCount=3;

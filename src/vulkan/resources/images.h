@@ -17,7 +17,7 @@ struct Texture {
     VkImageView alternate{};
     VkImageView base{};
     VkDeviceMemory memory{};
-    uint64_t allocation{},lastSampleMs{};
+    uint64_t allocation{},lastSampleMs{},fileGeneration{};
     VkFormat format{};
     VkComponentMapping components{};
     u32 width{},height{},mips=1;
