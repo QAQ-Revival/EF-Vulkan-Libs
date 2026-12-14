@@ -4,10 +4,88 @@
 #include "script/scripts.h"
 #include <fstream>
 #include <iostream>
+#include <spirv/unified1/spirv.h>
 
 #define CHECK(x) do { if (!(x)) {std::cerr<<"Failure line "<<__LINE__<<": " #x "\n";return 1;} } while(0)
 
+namespace {
+int visibility() {
+    using namespace camera_fixture;
+    using V=ef::VisibleShader;
+    CHECK(ef::visible_shader(assemble()).words.empty()); // UV noise is not screen dither.
+    auto text=screen_fixture();
+    auto direct=ef::visible_shader(assemble(text));
+    CHECK(direct.modes==V::Distance && !direct.words.empty() && !ef::camera_fade_operand(direct.words));
+    CHECK(ef::visible_shader(direct.words).words.empty());
+    auto mix=text;
+    mix.replace(mix.find("%limit ="),mix.find("%floor =")-mix.find("%limit ="),R"(
+%limit = OpFSub %f %one %first
+%screen = OpLoad %v4 %position
+%xy = OpVectorShuffle %v2 %screen %screen 0 1
+)");
+    mix.replace(mix.find("%cond ="),mix.find("OpStore %normal")-mix.find("%cond ="),R"(
+%test = OpFOrdGreaterThan %bool %min %zero
+%gate = OpSelect %f %test %one %zero
+%base = OpFMul %f %second %limit
+%alpha = OpFMul %f %base %gate
+%result = OpCompositeInsert %v4 %alpha %white 3
+OpStore %color %result
+)");
+    auto alpha=ef::visible_shader(assemble(mix));
+    CHECK(alpha.modes==V::Opacity && !alpha.words.empty());
+    CHECK(ef::visible_shader(alpha.words).words.empty());
+    mix.replace(mix.find("%one %first"),11,"%one %d");
+    CHECK(ef::visible_shader(assemble(mix)).words.empty());
+    // A separate real alpha threshold and zero coverage must survive.
+    auto hair=text;
+    hair.insert(hair.find("%void ="),"OpDecorate %tex DescriptorSet 0\nOpDecorate %tex Binding 3\n");
+    hair.insert(hair.find("%main ="),R"(
+%image = OpTypeImage %f 2D 0 0 0 1 Unknown
+%pair = OpTypeSampledImage %image
+%ptr = OpTypePointer UniformConstant %pair
+%tex = OpVariable %ptr UniformConstant
+)");
+    hair.insert(hair.find("%cmp ="),R"(
+%sampled = OpLoad %pair %tex
+%tap = OpImageSampleImplicitLod %v4 %sampled %coord
+%a0 = OpCompositeExtract %f %tap 3
+%scaled = OpFMul %f %a0 %second
+%hard = OpFOrdLessThan %bool %scaled %first
+OpSelectionMerge %kept None
+OpBranchConditional %hard %reject %kept
+%reject = OpLabel
+OpKill
+%kept = OpLabel
+%root = OpExtInst %f %glsl Sqrt %scaled
+)");
+    hair.replace(hair.find("%cmp ="),hair.find("%cond =")-hair.find("%cmp ="),R"(
+%cmp = OpFOrdGreaterThanEqual %bool %root %zero
+%absolute = OpExtInst %f %glsl FAbs %n
+%neg = OpFNegate %f %absolute
+%sign = OpSelect %f %cmp %absolute %neg
+%min = OpFSub %f %root %sign
+)");
+    auto raw=assemble(hair);
+    auto fixed=ef::visible_shader(raw);
+    CHECK(fixed.modes==V::Coverage && fixed.words.size()==raw.size());
+    unsigned hard=0,zero=0,kills=0;
+    for (size_t i=5;i<raw.size();i+=raw[i]>>16) {
+        auto op=fixed.words[i]&65535;
+        if (op==SpvOpFOrdLessThan) {
+            CHECK(raw[i+3]==fixed.words[i+3] && raw[i+4]==fixed.words[i+4]);++hard;
+        }
+        if (op==SpvOpFOrdLessThanEqual) ++zero;
+        if (op==SpvOpKill) ++kills;
+    }
+    CHECK(hard==1 && zero==1 && kills==2);
+    hair.replace(hair.find("%tap 3"),6,"%tap 2");
+    CHECK(ef::visible_shader(assemble(hair)).words.empty());
+    return 0;
+}
+}
+
 int main() {
+    CHECK(!visibility());
     using namespace camera_fixture;
     auto changed=[](std::string from,std::string to) {
         auto code=source;
@@ -90,4 +168,5 @@ drawindexed=3,9,0
     input.start=1;
     out=vm.execute(input);
     CHECK(!out.failed && p.size()==4 && !p[0].noFade && !p[1].noFade && !p[2].noFade && p[3].noFade);
+    return 0;
 }

@@ -27,6 +27,10 @@ void copy_mapped(void *to,const void *from,size_t n) {
         _mm_storeu_si128(out,a); _mm_storeu_si128(out+1,b);
         _mm_storeu_si128(out+2,c); _mm_storeu_si128(out+3,d);
     }
+    // Remapping one bone reads three 16-byte rows. Keep complete rows
+    // on the streaming path even when there is no 64-byte block.
+    for (;n>=16;n-=16,src+=16,dst+=16)
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(dst),_mm_stream_load_si128((__m128i *)src));
     if (n) std::memcpy(dst,src,n);
 }
 std::array<unsigned char,64> region_sample(const unsigned char *data,size_t length) {

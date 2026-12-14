@@ -60,6 +60,7 @@ struct Skeleton::State {
     Layout layout;
     std::vector<Last> last;
     Compute cs;
+    PaletteSpare spare;
 };
 
 Skeleton::Skeleton()=default;
@@ -139,6 +140,7 @@ Selection Skeleton::update(const Input &in) {
     // Current and previous matrices can arrive in separate passes. A
     // complete fine pose must survive a coarse history-only update.
     BoneImport selection;
+    selection.spare=&state->spare;
     if (last.frame==in.frame) {
         if (last.current<=in.lod) selection.requested&=~1u;
         if (last.history<=in.lod) selection.requested&=~2u;

@@ -503,6 +503,14 @@ ${end} = OpLabel\n
     VkPipeline camera;
     VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&camera));
     CHECK(metrics.deferred==4 && !metrics.builtVariants && !metrics.patched);
+    auto screenStage=shader(d,camera_fixture::assemble(camera_fixture::screen_fixture()));
+    CHECK(screenStage && metrics.screenFade==1);
+    auto screenInfo=pi;
+    VkPipelineShaderStageCreateInfo screenStages[]{stages[0],stages[1]};
+    screenStages[1].module=screenStage;screenInfo.pStages=screenStages;
+    VkPipeline visibleCamera{};
+    VK(CreateGraphicsPipelines(d,nullptr,1,&screenInfo,nullptr,&visibleCamera));
+    DestroyShaderModule(d,screenStage,nullptr);
     DepthFixture depth;
     std::string clipError;
     auto clip=shader(d,ef::compile_hlsl("void main(float4 p:SV_Position){if (p.y<16) discard;}",
@@ -524,7 +532,7 @@ ${end} = OpLabel\n
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
-    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,totalQueries=maskQuery+3;
+    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3,totalQueries=visibleQuery+2;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -634,6 +642,15 @@ ${end} = OpLabel\n
         CmdDrawIndexed(cmd,3,1,9,0,20+i);
         vkCmdEndQuery(cmd,qp,fadeQuery+i);
     }
+    // First bypass all script dispatch, then verify that the separate
+    // material cutout still works on a derived pipeline.
+    CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,visibleCamera);
+    vkCmdBeginQuery(cmd,qp,visibleQuery,0);
+    ef::vk::api.CmdDrawIndexed(cmd,3,1,3,0,0);
+    vkCmdEndQuery(cmd,qp,visibleQuery);
+    vkCmdBeginQuery(cmd,qp,visibleQuery+1,0);
+    CmdDrawIndexed(cmd,3,1,9,0,22);
+    vkCmdEndQuery(cmd,qp,visibleQuery+1);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     // One ordinary draw and one incompatible vertex-only override. Both
     // should keep the replacement mesh, the second with the native cutout.
@@ -713,6 +730,8 @@ ${end} = OpLabel\n
     CHECK(!samples[fadeQuery] && samples[fadeQuery+1]==samples[0]);
     CHECK(samples[fadeQuery+2]*2==samples[0] && !samples[fadeQuery+3]);
     CHECK(metrics.noFade==3 && ef::vk::rt->pipelines.at(camera).noFade.size()==2);
+    CHECK(samples[visibleQuery]==samples[0] && samples[visibleQuery+1]*2==samples[0]);
+    CHECK(ef::vk::rt->pipelines.at(visibleCamera).noFade.empty());
     CHECK(samples[meshQuery]==samples[0]+samples[0]/2);
     CHECK(ef::vk::rt->pipelines.at(pipeline).custom.size()==4);
     for (u32 i=topQuery;i<refQuery;++i) CHECK(samples[i]*4==samples[queries+3]);
@@ -755,6 +774,7 @@ ${end} = OpLabel\n
     }
     depth.release(d);
     DestroyPipeline(d,camera,nullptr);
+    DestroyPipeline(d,visibleCamera,nullptr);
     DestroyPipeline(d,pipeline,nullptr);
     DestroyPipelineLayout(d,layout,nullptr);
     DestroyDescriptorPool(d,descriptors,nullptr);

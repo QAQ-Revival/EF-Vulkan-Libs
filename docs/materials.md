@@ -142,7 +142,9 @@ The applied numeric fields have already been mixed. `hue_turns` is measured in f
 
 ## Camera fade
 
-Declare `camera-fade` in `requires` to control the near-camera fade in a native draw. The value can come from a key, a preference or a menu variable.
+The runtime removes recognized screen-space camera dithering at shader creation, including game draws without a Mod entry. The same code is used for subsequent material and vertex overrides. Texture cutouts, zero alpha and independent discard tests remain active. The interval log reports distance, opacity and coverage edits under `visible modules`.
+
+Declare `camera-fade` in `requires` to request the additional per-draw fade rule. The value can come from a key, a preference or a menu variable.
 
 ```ini
 material.no_fade = $keep_visible
@@ -150,9 +152,9 @@ drawindexed = 300, 0, 0
 material = clear
 ```
 
-Zero keeps the game's fade. A nonzero value suppresses the recognised instance-based dither test on compatible main and shadow passes. Both material save modes preserve this override. Clearing the material restores the default. An existing RabbitFX switch bound directly to the pass's `w172` is the default when available. Standalone packages default to the game's fade.
+Zero leaves the module-wide behavior in effect. A nonzero value additionally suppresses the recognised instance-based dither test on compatible main and shadow passes. Both material save modes preserve this override. Clearing the material restores the default. An existing RabbitFX switch bound directly to the pass's `w172` is the default when available.
 
-The renderer checks the noise calculation, the three instance parameters and all consumers of the discard condition. Mixed alpha tests and ambiguous shaders keep their original behaviour. Texture cutouts remain independent. The interval counter `nativeNoFade` counts draws recorded with a matching pipeline.
+The renderer checks the pixel coordinate source, noise calculation, instance parameters and consumers of each dither condition. A separate texture-driven coverage decision retains the zero-coverage test. The interval counter `nativeNoFade` counts additional per-draw variants.
 
 ## Face shadow discard
 

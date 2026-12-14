@@ -3,16 +3,36 @@
 #include "variants.h"
 #include "depth_cutout.h"
 #include "shader/discard.h"
+#include "shader/camera_fade.h"
 #include <algorithm>
 
 namespace ef::vk {
 VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo *ci,const VkAllocationCallbacks *a,VkShaderModule *out) {
-    auto result=api.CreateShaderModule(d,ci,a,out);
+    // Fix the proven screen-door operation at its source. Unmodified game
+    // draws, vertex-only overrides and material variants must all agree.
+    VisibleShader visible;
+    if (d==active.load() && !ci->flags && !ci->pNext && !(ci->codeSize%4)) {
+        try {visible=visible_shader({ci->pCode,ci->codeSize/4});}
+        catch (...) {visible={};}
+    }
+    auto effective=*ci;
+    if (!visible.words.empty()) effective.pCode=visible.words.data();
+    auto result=api.CreateShaderModule(d,&effective,a,out);
+    if (result!=VK_SUCCESS && !visible.words.empty()) {
+        visible={};
+        result=api.CreateShaderModule(d,ci,a,out);
+    }
     if (result==VK_SUCCESS && d==active.load()) {
         try {
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
             std::unique_lock lock(rt->guard);
+            if (visible.modes&VisibleShader::Distance) {
+                reflected.cameraFade=true;
+                ++rt->metrics.screenFade;
+            }
+            if (visible.modes&VisibleShader::Opacity) ++rt->metrics.screenOpacity;
+            if (visible.modes&VisibleShader::Coverage) ++rt->metrics.screenCoverage;
             const bool legacy=reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT &&
                 (((reflected.outputs==3 || reflected.outputs==31) && !rt->scripts.shader_rules().empty()) ||
                  rt->scripts.stats().maskRules);
@@ -35,7 +55,11 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                 source->device=d;
                 source->effects=effects;
                 source->replayable=replayable;
-                source->original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
+                if (visible.words.empty()) source->original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
+                else {
+                    source->original=std::move(visible.words);
+                    source->fadeOperand=0; // Already visible. Do not build duplicate pipelines.
+                }
                 source->rain=rain;
                 rt->desc.graphicsShaders[*out]=std::move(source);
             }

@@ -42,6 +42,7 @@ struct Metrics {
     uint64_t cutouts{},unavailableCutouts{},discardMaps{};
     CutoutMisses cutoutMisses;
     uint64_t noFade{};
+    u32 screenFade{},screenOpacity{},screenCoverage{};
     uint64_t ttlRequests{},ttlLit{},ttlLayers{},ttlDepthCopies{};
     uint64_t ttlInputs{},ttlBudgetFits{},ttlBudgetLimited{};
     uint64_t rainSamples{},rainMaps{},unavailableRain{};

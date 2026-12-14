@@ -35,7 +35,8 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (rt->scripts.stats().shaderPredicates) {
         if (!layout.shaderMatches) {
             const auto &rules=rt->scripts.shader_predicates();
-            if (auto &source=layout.pixelSource;source && rt->scripts.stats().fadeRules && layout.ps.outputs<=1) {
+            if (auto &source=layout.pixelSource;source && !layout.ps.cameraFade &&
+                rt->scripts.stats().fadeRules && layout.ps.outputs<=1) {
                 if (!source->fadeOperand) source->fadeOperand=camera_fade_operand(source->original);
                 layout.ps.cameraFade=*source->fadeOperand!=0;
             }

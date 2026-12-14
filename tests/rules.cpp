@@ -9,7 +9,10 @@ int main() {
     CHECK(ef::crc32c("123456789", 9) == 0xe3069283);
     alignas(64) unsigned char bytes[4096];
     for (size_t i=0;i<sizeof(bytes);++i) bytes[i]=static_cast<unsigned char>(i*19+(i>>8));
-    for (unsigned off:{0,1,2,8,16}) for (unsigned n:{0,6,63,64,65,119,2048,4080}) {
+    for (unsigned off:{0,1,2,8,16}) for (unsigned n:{0,6,15,16,17,32,47,48,49,63,64,65,96,119,144,2048,4080}) {
+        std::array<unsigned char,4096> copy{};
+        ef::copy_mapped(copy.data()+3,bytes+off,n);
+        CHECK(!std::memcmp(copy.data()+3,bytes+off,n) && !copy[2] && !copy[n+3]);
         std::array<unsigned char,64> expected{};
         if (n<=64) std::memcpy(expected.data(),bytes+off,n);
         else for (size_t i=0;i<4;++i)

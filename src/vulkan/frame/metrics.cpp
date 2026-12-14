@@ -53,6 +53,10 @@ void log_frame() {
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)
                <<" unavailableGlow="<<std::exchange(rt->metrics.unavailableGlow,0ull)<<'\n';
     if (rt->metrics.noFade) rt->log<<"nativeNoFade="<<std::exchange(rt->metrics.noFade,0ull)<<'\n';
+    if (rt->metrics.screenFade || rt->metrics.screenOpacity || rt->metrics.screenCoverage)
+        rt->log<<"visible modules distance="<<std::exchange(rt->metrics.screenFade,0u)
+               <<" opacity="<<std::exchange(rt->metrics.screenOpacity,0u)
+               <<" coverage="<<std::exchange(rt->metrics.screenCoverage,0u)<<'\n';
     if (rt->metrics.ttlRequests || rt->metrics.ttlDepthCopies)
         rt->log<<"TTL requests="<<std::exchange(rt->metrics.ttlRequests,0ull)
                <<" lit="<<std::exchange(rt->metrics.ttlLit,0ull)

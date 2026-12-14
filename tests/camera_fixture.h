@@ -82,6 +82,22 @@ OpReturn
 OpFunctionEnd
 )";
 
+inline std::string screen_fixture() {
+    auto fixture=camera_fixture::source;
+    auto replace=[&](std::string_view a,std::string_view b) {fixture.replace(fixture.find(a),a.size(),b);};
+    replace(" %uv %color %normal"," %uv %color %normal %position");
+    replace("OpDecorate %uv Location 0","OpDecorate %uv Location 0\nOpDecorate %position BuiltIn FragCoord");
+    replace("%color = OpVariable",R"(
+%pixel = OpTypePointer Input %v4
+%position = OpVariable %pixel Input
+%color = OpVariable)");
+    replace("%floor = OpExtInst %v2 %glsl Floor %coord",R"(
+%screen = OpLoad %v4 %position
+%xy = OpVectorShuffle %v2 %screen %screen 0 1
+%floor = OpExtInst %v2 %glsl Floor %xy)");
+    return fixture;
+}
+
 inline std::vector<uint32_t> assemble(const std::string &text=source) {
     std::vector<uint32_t> words;
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_1);

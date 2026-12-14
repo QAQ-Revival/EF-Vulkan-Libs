@@ -109,6 +109,39 @@ bool merging() {
     return true;
 }
 
+bool sparse_snapshots() {
+    Skeleton rig;
+    CHECK(rig.reset({512,32,{{0,1,{{}}}}}));
+    auto in=rolling_input();
+    CHECK(rig.update(in).status==Status::Imported);
+    const auto first=rig.record();
+    ++in.frame;
+    matrix(in.matrices,1539,20);
+    CHECK(rig.update(in).status==Status::Imported);
+    auto second=rig.record();
+    CHECK(first.data->bytes!=second.data->bytes);
+    ++in.frame;
+    matrix(in.matrices,1539,30);
+    CHECK(rig.update(in).status==Status::Imported);
+    const auto third=rig.record();
+    CHECK(matches(first,1536,1) && matches(second,1536,20) && matches(third,1536,30));
+    auto spare=std::weak_ptr<Bytes>(second.data->bytes);
+    second={};
+    ++in.frame;
+    auto bad=in;
+    bad.matrices.length=80;
+    CHECK(rig.update(bad).status==Status::Fallback && rig.record().data==third.data);
+    matrix(in.matrices,1539,40);
+    CHECK(rig.update(in).status==Status::Imported);
+    const auto fourth=rig.record();
+    CHECK(spare.lock()==fourth.data->bytes && matches(fourth,1536,40));
+    CHECK(matches(first,1536,1) && matches(third,1536,30));
+    CHECK(matches(fourth,3072,41) && fourth.read().back()==0 && fourth.size()==first.size());
+    rig.clear_slot(0);
+    CHECK(matches(fourth,1536,40) && matches(rig.record(),1536,0,0));
+    return true;
+}
+
 bool failure_and_retry() {
     Skeleton rig;
     auto in=rolling_input();
@@ -211,5 +244,5 @@ bool constant_and_history() {
 }
 
 int main() {
-    return merging() && failure_and_retry() && constant_and_history() && split_poses()?0:1;
+    return merging() && sparse_snapshots() && failure_and_retry() && constant_and_history() && split_poses()?0:1;
 }

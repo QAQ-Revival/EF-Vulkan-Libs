@@ -48,6 +48,27 @@ u32 positive(float x,const char *reason=nullptr) {
     return static_cast<u32>(x);
 }
 
+// Draw packets can hold an older pose. Only reuse an allocation after all
+// those owners have left. Both versions keep their complete logical range.
+void recycle_palette(Data &dst,PaletteSpare &spare) {
+    auto &bytes=dst.bytes;
+    if (!bytes || bytes->size()>(4u<<20) || dst.zeroFrom>=bytes->size()) return;
+    // View::write drops this private snapshot before checking shared bytes.
+    if (dst.recorded.use_count()==1) dst.recorded.reset();
+    if (bytes.use_count()==1) return;
+    const auto prefix=dst.zeroFrom;
+    if (spare.bytes.use_count()==1 && spare.bytes->size()==bytes->size()) {
+        std::memcpy(spare.bytes->data(),bytes->data(),prefix);
+        if (spare.prefix>prefix)
+            std::fill(spare.bytes->begin()+prefix,spare.bytes->begin()+spare.prefix,0);
+        bytes.swap(spare.bytes);
+    } else {
+        // Leave the first detachment (and any still-pinned case) to View.
+        spare.bytes=bytes;
+    }
+    spare.prefix=prefix;
+}
+
 // Validate both poses and the entire remap before acquiring the writable
 // view. The compute fallback and subsequent draws share this palette.
 std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,BoneImport *selection) {
@@ -132,6 +153,8 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,Bon
     } else runs[used++]={0,n*matrix};
 
     const auto written=std::max(dst.data->zeroFrom,dst.offset+end);
+    if (selection && selection->spare && !dst.offset && !dst.length)
+        recycle_palette(*dst.data,*selection->spare);
     auto output=dst.write();
     for (size_t side=0;side<count;++side) {
         const auto pose=poses[side];

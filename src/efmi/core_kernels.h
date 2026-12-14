@@ -7,9 +7,16 @@ enum class CoreKernel : uint8_t {
     SetShape, LoadShape, DequantizeShape, CopyPosition
 };
 CoreKernel core_kernel(const std::filesystem::path &source);
+// One previous allocation per active native skeleton. Other users of the
+// importer keep the normal copy-on-write behaviour.
+struct PaletteSpare {
+    std::shared_ptr<Bytes> bytes;
+    size_t prefix{};
+};
 // Bit zero is the current pose. Bit one is its motion history.
 struct BoneImport {
     u32 requested=3,written{};
+    PaletteSpare *spare{};
 };
 // Static reason for a rejected bone import. Report it only if the fallback fails too.
 bool core_dispatch(CoreKernel kernel,Compute &cs,InstanceWindow *window=nullptr,
