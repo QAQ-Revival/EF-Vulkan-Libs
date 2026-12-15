@@ -131,6 +131,7 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
     m.variantCost.ns+=ns;
     m.longestVariantNs=std::max(m.longestVariantNs,ns);
     if (result!=VK_SUCCESS || !out) {++m.failedVariants;return nullptr;}
+    rt->graphicsCache.recorded(selected);
     if (custom) ++m.customBuilt;
     else ++m.builtVariants;
     return out;

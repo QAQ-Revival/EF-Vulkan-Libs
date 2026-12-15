@@ -187,7 +187,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/custom_state.cpp src/vulkan/draw/custom_state.h
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
-  src/vulkan/draw/graphics_cache.h
+  src/vulkan/draw/graphics_cache.h src/vulkan/draw/graphics_cache.cpp
   src/vulkan/draw/indexed_draw.cpp
   src/vulkan/draw/scripted_draw.cpp src/vulkan/draw/vertex_draw.cpp
   src/vulkan/draw/pose_gate.cpp src/vulkan/draw/pose_gate.h
@@ -288,6 +288,10 @@ add_executable(variant_tests tests/variants.cpp)
 target_compile_definitions(variant_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(variant_tests PRIVATE efruntime user32)
 add_test(NAME variants COMMAND variant_tests)
+add_executable(graphics_cache_tests tests/graphics_cache.cpp)
+target_compile_definitions(graphics_cache_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(graphics_cache_tests PRIVATE efruntime)
+add_test(NAME graphics_cache COMMAND graphics_cache_tests)
 add_executable(constant_graphics_tests tests/constant_graphics.cpp tests/blend_case.h)
 target_compile_definitions(constant_graphics_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(constant_graphics_tests PRIVATE efruntime user32)

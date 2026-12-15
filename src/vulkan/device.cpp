@@ -33,7 +33,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     rt->uniformRefAlignment=p.limits.minUniformBufferOffsetAlignment;
     rt->storageRefAlignment=p.limits.minStorageBufferOffsetAlignment;
-    rt->graphicsCache.start(*device,api.device);
+    rt->graphicsCache.start(*device,api.device,p,rt->base,rt->log);
     rt->replaySamplers.start(*device,api.CreateSampler,api.DestroySampler,p.limits.maxSamplerAllocationCount);
     VkDescriptorSetLayoutBinding extras[]={
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
@@ -129,7 +129,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         for(auto &[_,p]:rt->pipelines) p.release_variants(d);
         rt->pipelines.clear();
         rt->graphicsSources.clear();
-        rt->graphicsCache.close(d);
+        rt->graphicsCache.close(d,rt->log);
         rt->layouts.clear();
         rt->desc={};
         rt->transparent={};rt->opaque={};

@@ -1,25 +1,25 @@
 #pragma once
 #include <vulkan/vulkan.h>
+#include <filesystem>
+#include <iosfwd>
 #include <span>
 
 namespace ef::vk {
-// Device lifetime only. The driver synchronizes cache access between
-// pipeline creation threads. No caller-owned handle survives the call.
+// Only the runtime-owned handle is persisted. The driver synchronizes
+// cache access between pipeline creation threads.
 struct GraphicsCache {
     VkPipelineCache handle{};
     PFN_vkDestroyPipelineCache destroy{};
+    PFN_vkGetPipelineCacheData query{};
+    VkPipelineCacheHeaderVersionOne expected{};
+    std::filesystem::path file;
+    uint32_t driver{},loadedBytes{},checksum{};
+    bool used{};
 
-    void start(VkDevice device,PFN_vkGetDeviceProcAddr get) {
-        if (!get) return;
-        auto create=reinterpret_cast<PFN_vkCreatePipelineCache>(get(device,"vkCreatePipelineCache"));
-        destroy=reinterpret_cast<PFN_vkDestroyPipelineCache>(get(device,"vkDestroyPipelineCache"));
-        VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        if (create && destroy && create(device,&info,nullptr,&handle)!=VK_SUCCESS) handle=nullptr;
-    }
-    void close(VkDevice device) {
-        if (handle) destroy(device,handle,nullptr);
-        handle=nullptr;
-    }
+    void start(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceProperties &properties,
+               const std::filesystem::path &base,std::ostream &log);
+    void close(VkDevice device,std::ostream &log);
+    void recorded(VkPipelineCache cache) {if (cache && cache==handle) used=true;}
     VkPipelineCache select(VkPipelineCache supplied,std::span<const VkGraphicsPipelineCreateInfo> batch) const {
         if (supplied || !handle) return supplied;
         // Binary imports and capture requests require a null cache. Preserve

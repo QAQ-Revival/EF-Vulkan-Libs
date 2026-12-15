@@ -80,3 +80,9 @@ The scene uses synthetic 3840×2160 inputs, including colour, shadow, depth and 
 Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names the remaining GPU dispatches. File image bytes cover only the runtime's file texture cache.
 
 The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
+
+## Pipeline cache
+
+An orderly device shutdown can save the runtime's private graphics pipeline cache under `ShaderCache/EF-Vulkan-Libs/graphics.vkcache` beside the active DLL. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
+
+`Graphics cache load=restored` records the bytes the driver accepted at startup. Individual pipeline hits depend on the driver. A changed device, driver or cache UUID, a malformed file, or rejected data starts with an empty cache. The runtime never saves an application-supplied handle. F10 keeps the device cache alive.

@@ -120,6 +120,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
     if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;
     const auto driver=std::chrono::steady_clock::now()-start;
     std::unique_lock lock(rt->guard);
+    rt->graphicsCache.recorded(selected);
     auto &frame=rt->metrics.currentPipelines;
     const auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(driver).count());
     u32 edited=0;
