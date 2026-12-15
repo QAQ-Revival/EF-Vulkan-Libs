@@ -120,7 +120,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     }
     // Offsets belong to the bind command, not the set. Recompute them
     // above even when both the donor and all uploaded ranges are unchanged.
-    if (bank.version==set.version && bank.last && bank.replacements==resolved) {
+    if (!replay && bank.version==set.version && bank.last && bank.replacements==resolved) {
         made.replacement=bank.last;
         ++rt->metrics.setsReused;
         return true;

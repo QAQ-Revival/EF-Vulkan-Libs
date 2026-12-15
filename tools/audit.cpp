@@ -163,7 +163,8 @@ int wmain(int argc, wchar_t **argv) {
         }
     }
     auto &s=vm.stats();
-    if (s.opaqueTranslucency) std::cout<<"TTL: opaque fallback from first draw (capture inactive)\n";
+    if (s.nativeTranslucency) std::cout<<"TTL: recognised depth-copy replay (script-only probe uses opaque draws)\n";
+    else if (s.opaqueTranslucency) std::cout<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (s.nativeEntries || s.fallbackPacks)
         std::cout<<"Native entries="<<s.nativeEntries<<" fallback packs="<<s.fallbackPacks<<"\n";
 #ifdef EF_GPU_TEST

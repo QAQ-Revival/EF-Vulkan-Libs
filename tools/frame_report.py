@@ -38,6 +38,8 @@ OPTIONAL_COUNTS = {
     "TTL requests=": {"requests": "ttl_requests", "lit": "ttl_lit", "compatibleTargets": "ttl_targets",
                       "matchingDepthCopies": "ttl_copies", "storedInputs": "ttl_inputs",
                       "estimatedFits": "ttl_estimated_fits", "limited": "ttl_budget_limited"},
+    "TTL replay ": {"armed": "ttl_armed", "composed": "ttl_composed", "opaque": "ttl_opaque",
+                    "ineligible": "ttl_ineligible", "pipeline": "ttl_pipeline_misses", "resources": "ttl_resource_misses"},
 }
 
 

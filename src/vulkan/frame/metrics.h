@@ -46,6 +46,7 @@ struct Metrics {
     u32 screenFade{},screenOpacity{},screenCoverage{};
     uint64_t ttlRequests{},ttlLit{},ttlLayers{},ttlDepthCopies{};
     uint64_t ttlInputs{},ttlBudgetFits{},ttlBudgetLimited{};
+    uint64_t ttlIneligible{},ttlPipelineMiss{},ttlResourceMiss{},ttlArmed{},ttlCommitted{},ttlKept{};
     uint64_t rainSamples{},rainMaps{},unavailableRain{};
     uint64_t nativeDraws{},emissions{},unavailableGlow{};
     Timing hashCost,scriptCost,bindCost,gpuCost,uiCost,menuCost;

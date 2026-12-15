@@ -209,6 +209,9 @@ add_library(efruntime STATIC
   src/vulkan/draw/restore_trace.cpp src/vulkan/draw/restore_trace.h src/vulkan/draw/restore_gate.h
   src/vulkan/ttl/restore.h src/vulkan/ttl/restore.cpp src/vulkan/ttl/restore_bindings.cpp
   src/vulkan/ttl/reserve.h src/vulkan/ttl/reserve.cpp src/vulkan/ttl/reserve_sets.cpp
+  src/vulkan/ttl/live.h src/vulkan/ttl/live_capture.cpp src/vulkan/ttl/live_boundary.cpp
+  src/vulkan/ttl/live_device.h src/vulkan/ttl/live_device.cpp src/vulkan/ttl/live_target.cpp
+  src/vulkan/ttl/live_resources.cpp src/vulkan/ttl/pending.h src/vulkan/ttl/pending.cpp
   src/vulkan/ttl/capture.cpp src/vulkan/ttl/capture.h src/vulkan/ttl/capture_internal.h
   src/vulkan/ttl/capture_mask.cpp src/vulkan/ttl/capture_targets.cpp
   src/vulkan/ttl/layers.cpp src/vulkan/ttl/layers.h
@@ -308,6 +311,10 @@ add_executable(ttl_reserve_tests tests/ttl_reserve.cpp tests/reserve_dispatch.h 
 target_compile_definitions(ttl_reserve_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(ttl_reserve_tests PRIVATE efruntime user32)
 add_test(NAME ttl_reserve COMMAND ttl_reserve_tests)
+add_executable(ttl_live_tests tests/ttl_live.cpp)
+target_compile_definitions(ttl_live_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(ttl_live_tests PRIVATE efruntime user32)
+add_test(NAME ttl_live COMMAND ttl_live_tests)
 add_executable(hunting_tests tests/hunting.cpp)
 target_compile_definitions(hunting_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(hunting_tests PRIVATE efruntime user32)
@@ -444,7 +451,8 @@ if(EF_GPU_TEST)
   add_test(NAME ttl_capture COMMAND ttl_capture_tests --gpu)
   add_executable(ttl_replay_tests tests/ttl_replay.cpp tests/replay_game.h
     tests/replay_data.h tests/replay_resources.h tests/replay_guards.h tests/replay_sets.h tests/replay_weather.h
-    tests/replay_sampler.h tests/replay_batch.h tests/replay_batch_pixels.h)
+    tests/replay_sampler.h tests/replay_batch.h tests/replay_batch_pixels.h
+    tests/live_replay.h tests/live_composite.h)
   target_include_directories(ttl_replay_tests PRIVATE vendor/SPIRV-Headers/include)
   target_link_libraries(ttl_replay_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan user32)
   add_test(NAME ttl_replay_input COMMAND ttl_replay_tests --cpu)

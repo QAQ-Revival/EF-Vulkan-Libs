@@ -69,6 +69,14 @@ void log_frame() {
                <<" storedInputs="<<std::exchange(rt->metrics.ttlInputs,0ull)
                <<" estimatedFits="<<std::exchange(rt->metrics.ttlBudgetFits,0ull)
                <<" limited="<<std::exchange(rt->metrics.ttlBudgetLimited,0ull)<<'\n';
+    if (rt->metrics.ttlIneligible || rt->metrics.ttlPipelineMiss || rt->metrics.ttlResourceMiss ||
+        rt->metrics.ttlArmed || rt->metrics.ttlCommitted || rt->metrics.ttlKept)
+        rt->log<<"TTL replay armed="<<std::exchange(rt->metrics.ttlArmed,0ull)
+               <<" composed="<<std::exchange(rt->metrics.ttlCommitted,0ull)
+               <<" opaque="<<std::exchange(rt->metrics.ttlKept,0ull)
+               <<" ineligible="<<std::exchange(rt->metrics.ttlIneligible,0ull)
+               <<" pipeline="<<std::exchange(rt->metrics.ttlPipelineMiss,0ull)
+               <<" resources="<<std::exchange(rt->metrics.ttlResourceMiss,0ull)<<'\n';
     if (rt->metrics.cutouts || rt->metrics.unavailableCutouts || rt->metrics.discardMaps) {
         rt->log<<"cutouts="<<std::exchange(rt->metrics.cutouts,0ull)<<" unavailableCutouts="
                <<std::exchange(rt->metrics.unavailableCutouts,0ull)

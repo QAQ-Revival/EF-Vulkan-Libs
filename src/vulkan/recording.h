@@ -2,7 +2,7 @@
 #include "resources/buffers.h"
 #include "resources/upload_ranges.h"
 
-namespace ef::ttl {struct ReplayResources;}
+namespace ef::ttl {struct ReplayResources;struct Pending;}
 namespace ef::vk {
 // Owned by a command buffer until its next successful begin, or until its
 // pool is reset or destroyed. Queue presentation does not imply completion.
@@ -18,6 +18,7 @@ struct Recording {
     // Optional, enabled only by an eligible replay recording. No other
     // command buffer can borrow these private descriptor or upload pages.
     std::shared_ptr<ttl::ReplayResources> replay;
+    std::shared_ptr<ttl::Pending> pending;
     struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};
     std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t,bool>,Snapshot> snapshots;
     struct Replacement {

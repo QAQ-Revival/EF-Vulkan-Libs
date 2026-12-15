@@ -3,6 +3,7 @@
 #include "replay_guards.h"
 #include "replay_sampler.h"
 #include "replay_batch.h"
+#include "live_replay.h"
 #include <utility>
 
 #ifdef EF_ISOLATED_REPLAY
@@ -228,6 +229,8 @@ int main(int argc,char **argv) {
             installDispatch();
             run(dev,code);
             batch::runPrepared(dev,code,enqueue);
+            batch::runLive(dev,code,false);
+            batch::runLive(dev,code,true);
         }
         std::cout<<"validationErrors="<<diagnostics.errors.load()<<" warnings="<<diagnostics.warnings.load()<<'\n';
         return diagnostics.errors || diagnostics.warnings?1:0;

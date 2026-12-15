@@ -11,6 +11,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
     it->second.replay.reset();
+    retire_transparency(it->second);
     it->second.setPools.clear();
     it->second.effects={};
     it->second.scratch.clear();

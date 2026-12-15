@@ -26,6 +26,7 @@ void observe_translucent(CommandState &s,const GraphicsPipeline &layout,const Pa
     // Do not take the registry lock on every viewport change in sessions
     // with no lit translucency. A missed first value keeps the default path.
     rt->watchRaster.store(true,std::memory_order_relaxed);
+    if (rt->scripts.stats().nativeTranslucency) rt->setRestoreTracking(true);
     ++rt->metrics.ttlLit;
     const auto &targets=s.dynamicTargets.known?s.dynamicTargets:layout.targets;
     if (!targets.known || !(targets.colors&1) || targets.colors&~3u || !targets.depth) return;
@@ -43,9 +44,8 @@ void observe_translucent(CommandState &s,const GraphicsPipeline &layout,const Pa
     }
 }
 
-// Retain only an interval count of same-recording matches. No extra draw,
-// readback, barrier or change to the game's attachment layout is issued.
-void observe_depth_copy(CommandState &s) {
+// The matching copy must still execute. Commit only after its pass ends.
+void observe_depth_copy(VkCommandBuffer cmd,CommandState &s) {
     if (!s.transparency.pending(rt->frame)) return;
     auto pipeline=rt->pipelines.find(s.pipeline);
     if (pipeline==rt->pipelines.end()) return;
@@ -60,6 +60,7 @@ void observe_depth_copy(CommandState &s) {
     if (!event.finish(rt->frame,image(source->image.imageView,true),image(attachment_view(s,targets,0)))) return;
     ++rt->metrics.ttlDepthCopies;
     if (!event.compatible || !event.litPass || event.litPass>=s.passScope.serial) return;
+    mark_copy(cmd,s,source->image);
     const auto required=ttl::LayerPool::nominalBytes({event.scene.width,event.scene.height},event.requests);
     if (required<=ttl::layer_headroom(rt->budget.limit,rt->budget.usage)) ++rt->metrics.ttlBudgetFits;
     else ++rt->metrics.ttlBudgetLimited;

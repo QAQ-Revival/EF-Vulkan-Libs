@@ -91,6 +91,13 @@ void VKAPI_CALL onCmdBeginRenderPass(VkCommandBuffer cmd,const VkRenderPassBegin
 void onCmdBeginRenderPass2(PFN_vkCmdBeginRenderPass2 next,VkCommandBuffer cmd,
                            const VkRenderPassBeginInfo *i,const VkSubpassBeginInfo *subpass);
 void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const VkRenderingInfo *i);
+void onCmdEndRendering(PFN_vkCmdEndRendering next,VkCommandBuffer cmd);
+void onCmdEndRenderPass(PFN_vkCmdEndRenderPass next,VkCommandBuffer cmd);
+void onCmdEndRenderPass2(PFN_vkCmdEndRenderPass2 next,VkCommandBuffer cmd,const VkSubpassEndInfo *end);
+void onCmdPipelineBarrier(PFN_vkCmdPipelineBarrier next,VkCommandBuffer cmd,VkPipelineStageFlags src,
+    VkPipelineStageFlags dst,VkDependencyFlags flags,u32 memoryCount,const VkMemoryBarrier *memory,
+    u32 bufferCount,const VkBufferMemoryBarrier *buffers,u32 imageCount,const VkImageMemoryBarrier *images);
+void onCmdPipelineBarrier2(PFN_vkCmdPipelineBarrier2 next,VkCommandBuffer cmd,const VkDependencyInfo *info);
 void onCmdSetViewport(PFN_vkCmdSetViewport next,VkCommandBuffer cmd,u32 first,u32 count,const VkViewport *values);
 void onCmdSetViewportWithCount(PFN_vkCmdSetViewportWithCount next,VkCommandBuffer cmd,u32 count,const VkViewport *values);
 void onCmdSetScissor(PFN_vkCmdSetScissor next,VkCommandBuffer cmd,u32 first,u32 count,const VkRect2D *values);

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vulkan/vulkan.h>
 
 namespace ef::ttl {
 // Metadata only. Serial numbers distinguish handles recycled by the game.
@@ -49,6 +50,6 @@ struct CommandState;
 struct GraphicsPipeline;
 struct BatchDraw;
 void observe_translucent(CommandState &s,const GraphicsPipeline &layout,const Packet &packet,const BatchDraw &draw);
-void observe_depth_copy(CommandState &s);
+void observe_depth_copy(VkCommandBuffer cmd,CommandState &s);
 }
 }

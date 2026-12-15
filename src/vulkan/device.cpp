@@ -83,7 +83,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
                <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex<<std::endl;
-        if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
+        if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
+        else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
         rt->log << p.deviceName << std::endl;
     } catch (...) {
@@ -116,6 +117,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
             rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        rt->transparency.reset();
         rt->replaySamplers.close();
         rt->kernels.stop();
         rt->uploads.clear();

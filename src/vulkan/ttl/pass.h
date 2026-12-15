@@ -51,7 +51,9 @@ struct PassScope {
     StoredTargets stored;
     VkRect2D area{};
     std::uint64_t serial{};
+    bool direct{};
     void begin(StoredTargets targets,VkRect2D bounds) {
+        direct=false;
         stored=targets;
         area=bounds;
         ++serial;

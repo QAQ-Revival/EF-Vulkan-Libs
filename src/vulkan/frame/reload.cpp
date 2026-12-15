@@ -35,6 +35,9 @@ void reload_scripts(bool pressed) {
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
     for (auto &[_,commands]:rt->commands) commands.restore.reject();
+    rt->setRestoreTracking(false);
+    for (auto &[_,recording]:rt->recordings) retire_transparency(recording);
+    rt->transparency.reset();
     reload_graphics(build.rulesChanged);
     const auto relinked=Clock::now();
     rt->reloadUI.store(true);
@@ -50,7 +53,8 @@ void reload_scripts(bool pressed) {
         <<" unrecognised="<<stats.uidConflicts<<'\n';
     rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
            <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
-    if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
+    if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
+    else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
     const auto done=Clock::now();
     auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};

@@ -207,6 +207,7 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
         auto it=rt->pipelines.find(p);
         if (it!=rt->pipelines.end()) {
             forget_uv_source(it->second);
+            forget_capture(p);
             it->second.release_variants(d);
             rt->pipelines.erase(it);
         }

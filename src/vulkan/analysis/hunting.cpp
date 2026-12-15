@@ -108,7 +108,7 @@ void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u3
         if (state!=rt->commands.end()) {
             if (hunt && rt->hunting.consider(state->second,{count,instances,first,start})) return;
             if (scripted && vertex_draw(cmd,state->second,count,instances,first,start)) return;
-            if (watch) observe_depth_copy(state->second);
+            if (watch) observe_depth_copy(cmd,state->second);
         }
     }
     next(cmd,count,instances,first,start);

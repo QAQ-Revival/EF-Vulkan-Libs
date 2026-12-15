@@ -8,6 +8,8 @@ void invalidateRestore(VkCommandBuffer cmd) {
     std::unique_lock lock(rt->guard);
     auto state=rt->commands.find(cmd);
     if (state!=rt->commands.end()) state->second.restore.reject();
+    auto record=rt->recordings.find(cmd);
+    if (record!=rt->recordings.end()) retire_transparency(record->second);
 }
 static uint64_t version(VkBuffer b) {
     auto it=rt->buffers.find(b);

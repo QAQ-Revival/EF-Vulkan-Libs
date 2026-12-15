@@ -142,6 +142,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         return result.skip;
     }
     if (!layout.fixed) {++rt->metrics.unavailable;return false;}
+    ReplayScope replay(cmd,s,in,result);
     std::optional<PoseUploads> poses;
     if (result.poses && !result.poses->waits.empty()) {
         if (!result.skip || std::any_of(result.draws.begin(),result.draws.end(),
@@ -202,12 +203,16 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         for (const auto &packet:result.draws)
             if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.discardSlot).data) ++rt->metrics.discardMaps;
     for (size_t i=0;i<batch.size();++i) {
+        if (!batch[i].nonIndexed && result.draws[i].opacity) {
+            observe_translucent(s,layout,result.draws[i],batch[i]);
+            queue_layer(cmd,s,layout,result.draws[i],batch[i]);
+        }
         record_packet(cmd,s,layout,batch[i]);
-        if (!batch[i].nonIndexed && result.draws[i].opacity) observe_translucent(s,layout,result.draws[i],batch[i]);
         if (batch[i].noFade) ++rt->metrics.noFade;
         if (batch[i].keptMesh) ++rt->metrics.customKept;
         else if (result.draws[i].graphics) ++rt->metrics.customDraws;
     }
+    replay.completed=true;
     if (!poses) ++rt->metrics.replaced;
     return result.skip;
 }

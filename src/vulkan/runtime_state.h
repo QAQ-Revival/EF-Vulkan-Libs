@@ -15,6 +15,7 @@
 #include "frame/surface.h"
 #include "recording.h"
 #include "ttl/sampler_cache.h"
+#include "ttl/live.h"
 #include "ui/probe.h"
 #include <atomic>
 #include <chrono>
@@ -53,6 +54,7 @@ struct Runtime {
     std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
     DescriptorState desc;
     ttl::SamplerCache replaySamplers;
+    std::shared_ptr<ttl::LiveDevice> transparency;
     VkDescriptorSetLayout fxLayout{};
     bool independentBlend{};
     GraphicsSources graphicsSources;

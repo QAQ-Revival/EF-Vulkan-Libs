@@ -36,6 +36,7 @@ struct Descriptor {
     VkBufferView texel{};
     uint64_t samplerStamp{};
     uint64_t bufferStamp{};
+    uint64_t imageStamp{};
 };
 struct GameSet {
     VkDescriptorPool pool{};

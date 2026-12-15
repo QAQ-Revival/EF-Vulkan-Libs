@@ -73,5 +73,6 @@ void Compiler::init_translucency(const File &file) {
     if (!call) return;
     *call={Op::CaptureOrOpaque,opaque,resolve("commandlistcapture")};
     program.translucency.composite=resolve("commandlistcomposite");
+    program.stats.nativeTranslucency=true;
 }
 } // namespace ef::script

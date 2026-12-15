@@ -96,15 +96,20 @@ static void track_write(GameSet &set,u32 index,VkDescriptorType type,const void 
     auto &entry=set.values[index];
     entry.samplerStamp=0;
     entry.bufferStamp=0;
+    entry.imageStamp=0;
     if (buffer_type(type)) {
         memcpy(&entry.buffer,data,sizeof(entry.buffer));
-        if (dynamic(type)) {
+        if (dynamic(type) || rt->watchRestore.load(std::memory_order_relaxed)) {
             auto buffer=rt->buffers.find(entry.buffer.buffer);
             if (buffer!=rt->buffers.end()) entry.bufferStamp=buffer->second.serial;
         }
     }
     else if (image_type(type)) {
         memcpy(&entry.image,data,sizeof(entry.image));
+        if (type!=VK_DESCRIPTOR_TYPE_SAMPLER && rt->watchRestore.load(std::memory_order_relaxed)) {
+            auto view=rt->desc.imageViews.find(entry.image.imageView);
+            if (view!=rt->desc.imageViews.end()) entry.imageStamp=view->second.serial;
+        }
         if (type==VK_DESCRIPTOR_TYPE_SAMPLER || type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             entry.samplerStamp=rt->replaySamplers.stamp(entry.image.sampler);
     }

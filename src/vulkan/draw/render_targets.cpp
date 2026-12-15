@@ -92,6 +92,8 @@ static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,boo
         if (original!=rt->desc.passes.end()) stored=original->second->stored;
     }
     state.passScope.begin(stored,info.renderArea);
+    state.passScope.direct=store && original!=rt->desc.passes.end() &&
+        original->second->subpasses.size()==1;
 }
 void VKAPI_CALL onCmdBeginRenderPass(VkCommandBuffer cmd,const VkRenderPassBeginInfo *i,VkSubpassContents contents) {
     begin_pass(cmd,*i,contents==VK_SUBPASS_CONTENTS_INLINE);
@@ -109,6 +111,9 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         s.framebuffer.reset();
         s.poseGates.begin(!i->flags && !i->viewMask);
         s.passScope.begin(ttl::StoredTargets::dynamic(*i),i->renderArea);
+        s.passScope.direct=!i->flags && !i->viewMask && !i->pNext && i->layerCount==1 &&
+            !i->pStencilAttachment && i->colorAttachmentCount==1 && i->pColorAttachments &&
+            !i->pColorAttachments[0].pNext && !i->pColorAttachments[0].resolveMode;
         auto &targets=s.dynamicTargets;
         targets={};targets.known=true;
         s.dynamicExtent=i->renderArea.extent;

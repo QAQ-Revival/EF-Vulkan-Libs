@@ -38,4 +38,8 @@ Run `redirect_tests.exe` for the synthetic scope and rollback cases. Pass the di
 
 A recording owner can supply an `ef::RedirectBatch` for a synchronous transaction. The ordered commands use `beforeDraw` to preserve their position among normal draws. The receiver must reserve the complete batch before accepting it. The post-copy entry additionally checks the frame, dimensions and exact attachment view generations. A rejected transaction restores the previous bindings and keeps the original draw available.
 
-The live renderer keeps the opaque fallback until it can reserve the private attachments and restore the original graphics state. Present handles the back buffer only.
+For the recognised EFM TTL 0.57 passes, the live renderer records an opaque indirect draw for each eligible lit layer. It captures the layer's bindings and watches the next pass on the same primary command buffer for a depth copy. The copy must read the same D32 view and write a matching R32 target. Once that pass ends, the renderer reserves all layers, records the composite into the original R11G11B10 scene and restores the game's graphics state. Only then does it zero the pending opaque instance counts, before submission.
+
+A changed image, a missing copy, a recording reset, an unverified binding or insufficient memory preserves the opaque draws. The first request can warm up state tracking. This path does not accept arbitrary redirected shaders. Present handles the back buffer only.
+
+The `TTL replay` line counts armed draws, completed layers (`composed`) and armed draws retained on retirement (`opaque`). The `ineligible`, `pipeline` and `resources` fields count failures before arming. Retirement can occur in a later reporting interval. Use `ttl_live_tests` for lifetime checks and `ttl_replay_tests --gpu` for matched and mismatched depth views, sample counts, pixel coverage and state restoration.

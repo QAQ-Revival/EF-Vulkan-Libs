@@ -23,6 +23,7 @@ constexpr VkPipelineColorBlendAttachmentState blend{
 
 bool readable(Sample src,bool depth) {
     return src.view && (src.layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+        (depth && (src.layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL || src.layout==VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL)) ||
         src.layout==VK_IMAGE_LAYOUT_GENERAL ||
         (depth && src.layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
 }

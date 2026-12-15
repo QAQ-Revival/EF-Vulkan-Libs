@@ -54,6 +54,7 @@ class FrameReportTests(unittest.TestCase):
         extra = ("compute batches=2 deviceLocal=1 avoidedSubmissions=38\n"
                  "indirect calls=9 known=7 expandedDraws=10 unresolved=2 drawIndex=1\n"
                  "TTL requests=8 lit=4 compatibleTargets=3 matchingDepthCopies=1 storedInputs=2 estimatedFits=0 limited=1\n"
+                 "TTL replay armed=3 composed=2 opaque=1 ineligible=1 pipeline=2 resources=3\n"
                  "setup interval ms HLSL=0 reloadHits=206\n")
         reloads = ("F10 reloaded 7553 scripts nativeEntries=260 fallbackPacks=0\n"
                    "F10 ms background=2300 switch=9.2\n"
@@ -69,6 +70,8 @@ class FrameReportTests(unittest.TestCase):
         self.assertEqual((stats["compute_batches"], stats["device_batches"], stats["avoided_submissions"]), (2, 1, 38))
         self.assertEqual((stats["indirect_calls"], stats["indirect_unknown"]), (9, 2))
         self.assertEqual((stats["ttl_requests"], stats["ttl_copies"], stats["ttl_budget_limited"]), (8, 1, 1))
+        self.assertEqual((stats["ttl_armed"], stats["ttl_composed"], stats["ttl_opaque"]), (3, 2, 1))
+        self.assertEqual((stats["ttl_ineligible"], stats["ttl_pipeline_misses"], stats["ttl_resource_misses"]), (1, 2, 3))
         last = report.summarize(session.windows[-1:])
         self.assertNotIn("reload_switch_ms", last)
         self.assertNotIn("ttl_requests", last)

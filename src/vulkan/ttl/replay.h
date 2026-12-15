@@ -15,6 +15,7 @@ struct ReplayOwners {
     SamplerCache &samplers;
     const vk::DescriptorState &descriptors;
     const vk::Loader &api;
+    Pending *pending{};
 };
 
 // Entries are supplied by the recording's allocator, for immutable versions
@@ -28,6 +29,7 @@ struct ReplayResources {
         Sample image{};
         VkSampler sampler{};
         std::uint64_t samplerStamp{};
+        std::uint64_t resourceStamp{};
     };
     struct Set {
         VkPipelineLayout layout;
@@ -73,6 +75,7 @@ struct ReplayInput {
 // The producer retains its VS code and compiles the capture from the same
 // selected fragment words. Never look up a capture by the IB hash or stride.
 class ReplayPipeline {
+    friend struct LiveDevice;
     friend class Replay;
     friend struct ReserveFixture;
     friend class PreparedBatch;

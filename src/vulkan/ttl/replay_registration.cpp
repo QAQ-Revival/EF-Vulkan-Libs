@@ -54,11 +54,13 @@ bool ReplayResources::describeSet(Set &result,const vk::GameSet &source,
         if (next!=updates.end() && next->binding==decl.binding) {
             if (next->type!=decl.descriptorType ||
                 !describe(dst,next->type,&next->buffer,&next->image)) return false;
+            dst.resourceStamp=next->gameSerial;
             ++next;
         } else {
             auto donor=source.values.find(decl.first);
             if (donor==source.values.end() || !describe(dst,decl.descriptorType,
                 &donor->second.buffer,&donor->second.image)) return false;
+            dst.resourceStamp=vk::buffer_type(dst.type)?donor->second.bufferStamp:donor->second.imageStamp;
         }
         if (dst.sampler) {
             // make_set keeps a combined binding's donor sampler even when

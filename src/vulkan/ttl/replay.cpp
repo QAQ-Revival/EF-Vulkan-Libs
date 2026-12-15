@@ -1,4 +1,5 @@
 #include "replay.h"
+#include "pending.h"
 #include <algorithm>
 #include <cmath>
 
@@ -120,18 +121,26 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
             src->shape!=g.layout->replayShapes[slot] || !src->shape->replayBindings)) return false;
         size_t index=0;
         const auto &bindings=src->bindings;
-        for (const auto &[_,entry]:bindings) {
+        for (const auto &[binding,entry]:bindings) {
             if (vk::buffer_type(entry.type)) {
                 if (vk::dynamic(entry.type) && index>=offsets.size()) return false;
                 const auto offset=vk::dynamic(entry.type)?offsets[index++]:0;
                 const bool storage=entry.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
                                    entry.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-                if (!range(entry.buffer,offset,storage)) return false;
+                if (!range(entry.buffer,offset,storage)) {
+                    if (!copy || !context->pending || storage) return false;
+                    auto &frozen=copies.back().bindings.at(binding).buffer;
+                    if (!context->pending->snapshot(frozen,entry.resourceStamp,offset) || !range(frozen,0)) return false;
+                    if (vk::dynamic(entry.type)) sets[slot].offsets[index-1]=0;
+                }
             } else {
                 const bool combined=entry.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 if (!combined && entry.type!=VK_DESCRIPTOR_TYPE_SAMPLER &&
                     entry.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) return false;
-                if ((combined || entry.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) && !sampled(entry.image)) return false;
+                if ((combined || entry.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) && !sampled(entry.image)) {
+                    if (!copy || !context->pending ||
+                        !context->pending->retain(entry.image,entry.resourceStamp,context->descriptors)) return false;
+                }
                 if (combined || entry.type==VK_DESCRIPTOR_TYPE_SAMPLER) {
                     if (copy) {
                         if (!entry.samplerStamp || context->samplers.stamp(entry.sampler)!=entry.samplerStamp) return false;

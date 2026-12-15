@@ -48,7 +48,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     }
     const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
     auto &last=recording.effects;
-    if (last.set && last.customMask==customMask && last.maskRule==activeMask && last.views==views && (legacy?
+    if (!recording.replay && last.set && last.customMask==customMask && last.maskRule==activeMask && last.views==views && (legacy?
         last.params && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params)):
         !last.params && last.shift==shift)) {
         draw.extra=last.set;
