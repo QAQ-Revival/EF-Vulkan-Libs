@@ -104,6 +104,7 @@ struct Statistics {
     size_t maskRules{},fadeRules{},singleRules{},materialRules{},normalRules{};
     bool opaqueTranslucency{};
     uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
+    uint64_t poseKeeps{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};
     size_t uidLegacy{},uidConflicts{};

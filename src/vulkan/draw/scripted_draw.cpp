@@ -126,7 +126,12 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (!vertices && rt->metrics.sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->metrics.bindCost};
     ++rt->metrics.scripted;
-    if (result.failed) {++rt->metrics.fallback;return false;}
+    if (result.failed) {
+        ++rt->metrics.fallback;
+        if (result.reason.starts_with("skeleton ") && rt->metrics.reasons.size()<512)
+            ++rt->metrics.reasons[result.reason];
+        return false;
+    }
     if (result.draws.empty()) {
         if (result.poses) s.poseGates.publish(*result.poses);
         if (result.skip) ++rt->metrics.skipped;

@@ -7,7 +7,8 @@ VM_TOTALS = {
     "native shape totals ": {"built": "shape_builds", "reused": "shape_reuses"},
     "native identity totals ": {"original": "identity_original", "ambiguous": "identity_ambiguous",
                                 "recycled": "identity_recycled"},
-    "native rig totals ": {"imports": "bone_imports", "reused": "bone_reuses", "rejected": "bone_rejected"},
+    "native rig totals ": {"imports": "bone_imports", "reused": "bone_reuses", "rejected": "bone_rejected",
+                           "retained": "bone_retained"},
 }
 VM_FIELDS = tuple(name for group in VM_TOTALS.values() for name in group.values())
 MATERIAL_COUNTS = {

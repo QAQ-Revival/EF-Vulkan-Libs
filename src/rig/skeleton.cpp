@@ -144,6 +144,10 @@ Selection Skeleton::update(const Input &in) {
     if (last.frame==in.frame) {
         if (last.current<=in.lod) selection.requested&=~1u;
         if (last.history<=in.lod) selection.requested&=~2u;
+        // The slot is cleared on owner changes. Never borrow a previous
+        // frame, a different component, or an incomplete scaled pair.
+        selection.keepPrior=isRolling && last.current!=UINT32_MAX && last.history!=UINT32_MAX &&
+            last.currentScale==in.scale && last.historyScale==in.scale;
     }
     if (!selection.requested) return selected(in.frame,*in.slot,in.component);
 
@@ -163,10 +167,17 @@ Selection Skeleton::update(const Input &in) {
     cs.params[5]=float(base);
     cs.params[6]=float(poseRows);
     std::string_view reason;
-    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason,&selection))
-        return {Status::Fallback,reason.empty()?"bone-import":reason};
+    if (!core_dispatch(isRolling?CoreKernel::ImportRolling:CoreKernel::ImportConstant,cs,nullptr,&reason,&selection)) {
+        Selection failure{Status::Fallback,reason.empty()?"bone-import":reason};
+        failure.shortSource=selection.shortSource;
+        return failure;
+    }
     if (!selection.written) {
-        if (selection.requested!=3) return selected(in.frame,*in.slot,in.component);
+        if (selection.requested!=3) {
+            auto existing=selected(in.frame,*in.slot,in.component);
+            existing.shortSource=selection.shortSource;
+            return existing;
+        }
         return {Status::Fallback,"implicit-poses"};
     }
     if (!part.corrections.empty())
@@ -177,6 +188,7 @@ Selection Skeleton::update(const Input &in) {
     auto result=selected(in.frame,*in.slot,in.component);
     result.status=Status::Imported;
     result.written=selection.written;
+    result.shortSource=selection.shortSource;
     return result;
 }
 

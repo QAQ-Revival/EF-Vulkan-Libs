@@ -94,6 +94,10 @@ The optional argument is a zero-based component index in the selected actor's la
 
 Ordinary draws retain their snapshots. The mask excludes stale rows, cleared slots, implicit rolling offsets and duplicated inline history.
 
+When a finer rolling buffer is short on one side, a complete pair already imported for the same actor, component, frame and scale can supply the missing side. The other side can still improve. The retained side keeps its earlier LOD so a subsequent valid import can upgrade it. A failed remap, two unavailable sides or a missing pair still leaves the original draw in place.
+
+The rig counter `retained` counts imports that used this rule. For rejected source ranges the interval log includes the draw hash, part, LOD, input kind, row capacity, previous pose mask and a `short` bit mask using the same bits as `pose_mask`.
+
 ## Cross-component poses
 
 Declare `skeleton,pose-dependencies` when a replacement uses bones supplied by another component. After selecting the actor and before binding the buffers, request the source component by its zero-based declaration index.

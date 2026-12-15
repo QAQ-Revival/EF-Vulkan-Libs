@@ -32,7 +32,7 @@ def parse(data):
 class FrameReportTests(unittest.TestCase):
     def test_actor_deltas_and_listed_compute_times_do_not_double_count(self):
         def scene(n):
-            return (f"native rig totals imports={n} reused={n} rejected=1\n"
+            return (f"native rig totals imports={n} reused={n} rejected=1 retained={n}\n"
                     f"native identity totals original={n} ambiguous=0 recycled=0\n"
                     f"native shape totals built=1 reused={n}\n"
                     "nativeDraws=5 nativeGlow=3 unavailableGlow=1\n"
@@ -42,6 +42,7 @@ class FrameReportTests(unittest.TestCase):
         raw = raw.replace("interval calls:\n", "interval calls: Fit A.hlsl 0.4ms/5 B.hlsl 0.02ms/4\n")
         session, = parse(raw)
         self.assertEqual([row["bone_imports"] for row in session.windows], [4, 6, 20])
+        self.assertEqual([row["bone_retained"] for row in session.windows], [4, 6, 20])
         stats = report.summarize(session.windows)
         self.assertEqual((stats["bone_rejected"], stats["shape_builds"], stats["native_draws"]), (2, 2, 15))
         self.assertEqual((stats["identity_original"], stats["glow_failures"]), (30, 3))

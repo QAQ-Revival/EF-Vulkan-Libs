@@ -214,6 +214,50 @@ bool split_poses() {
     return true;
 }
 
+bool truncated_upgrade() {
+    for (const u32 side:{1u,2u}) {
+        Skeleton rig;
+        CHECK(rig.reset({2,2,{{0,2,{{},{}}}}}));
+        auto in=rolling_input();
+        in.frame=12;in.lod=1;
+        const auto address=256+(side==1?80:84);
+        const u32 restored=side==1?1536:1552;
+        CHECK(rig.update(in).mask()==3);
+        auto original=rig.record();
+        matrix(in.matrices,1539,101);matrix(in.matrices,1555,141);
+        put(in.config,address,1553u); // one row short for the requested pair
+        in.lod=0;
+        auto other=in;other.slot=1;
+        CHECK(rig.update(other).status==Status::Fallback);
+        other=in;other.scale=2;
+        CHECK(rig.update(other).status==Status::Fallback && rig.record().data==original.data);
+        auto newer=rig.update(in);
+        CHECK(newer.status==Status::Imported && newer.written==(3u^side) && newer.shortSource==side);
+        CHECK(newer.currentLod==(side==1?1u:0u) && newer.historyLod==(side==2?1u:0u));
+        CHECK(matches(rig.record(),1536,side==1?1:101) && matches(rig.record(),1542,side==2?41:141));
+        CHECK(matches(original,1536,1) && matches(original,1542,41));
+        auto pinned=rig.record();
+        CHECK(rig.update(in).status==Status::Reused && rig.record().data==pinned.data);
+        put(in.config,address,restored);
+        auto repaired=rig.update(in);
+        CHECK(repaired.written==side && repaired.currentLod==0 && repaired.historyLod==0);
+        CHECK(matches(rig.record(),1536,101) && matches(rig.record(),1542,141));
+        in.frame++;
+        put(in.config,address,1553u);
+        CHECK(rig.update(in).status==Status::Fallback && !rig.selected(in.frame,0,0).mask());
+        put(in.config,address,restored);
+        in.lod=1;
+        CHECK(rig.update(in).mask()==3);
+        put(in.config,256+80,1553u);put(in.config,256+84,1553u);
+        in.lod=0;
+        CHECK(rig.update(in).status==Status::Fallback);
+        rig.clear_slot(0);
+        put(in.config,address,restored);
+        CHECK(rig.update(in).status==Status::Fallback);
+    }
+    return true;
+}
+
 bool constant_and_history() {
     Skeleton rig;
     CHECK(rig.reset({1,1,{{0,1,{{}}}}}));
@@ -244,5 +288,6 @@ bool constant_and_history() {
 }
 
 int main() {
-    return merging() && sparse_snapshots() && failure_and_retry() && constant_and_history() && split_poses()?0:1;
+    return merging() && sparse_snapshots() && failure_and_retry() && constant_and_history() &&
+        split_poses() && truncated_upgrade()?0:1;
 }

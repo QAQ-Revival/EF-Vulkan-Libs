@@ -41,6 +41,7 @@ struct Selection {
     u32 currentLod=UINT32_MAX,historyLod=UINT32_MAX;
     u32 written{};
     float currentScale=1,historyScale=1;
+    u32 shortSource{};
     bool scaled(u32 lanes,float scale) const {
         return (!(lanes&1) || currentScale==scale) && (!(lanes&2) || historyScale==scale);
     }

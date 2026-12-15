@@ -2,6 +2,7 @@
 #include "efmi/core_kernels.h"
 #include <cmath>
 #include <cstring>
+#include <sstream>
 
 namespace ef::script {
 float Machine::pose_status(SV field,std::optional<u32> component) const {
@@ -91,8 +92,26 @@ void Machine::import_skeleton(Id command) {
     if (pose.status==rig::Status::Fallback) {
         ++program.stats.skeletonFallbacks;
         if (op.observe) return;
+        if (pose.shortSource && out) {
+            // Preserve the aggregate fault code while identifying the
+            // unsampled draw. No transform, account or position data.
+            const auto prior=it->second.selected(frameNo,*poseSlot,event.component);
+            const auto rolling=event.source==rig::Source::Rolling;
+            const auto &part=program.skeletons.at(op.layout).parts.at(event.component);
+            std::ostringstream detail;
+            detail<<"skeleton "<<pose.reason<<" ib="<<std::hex<<input->hash<<std::dec
+                  <<" first="<<input->first<<" count="<<input->count<<" part="<<event.component
+                  <<" lod="<<event.lod<<" record="<<event.drawIndex<<" instances="<<input->instances
+                  <<" source="<<(rolling?"rolling":"inline")<<" configBytes="<<event.config.size()
+                  <<" sourceRows="<<(rolling?event.matrices:event.config).size()/16
+                  <<" bones="<<part.bones<<" mapped="<<bool(part.maps.at(event.lod))
+                  <<" short="<<pose.shortSource<<" prior="<<prior.mask()
+                  <<" sameScale="<<prior.scaled(prior.mask(),event.scale);
+            out->reason=detail.str();
+        }
         throw Fault{"skeleton "+std::string(pose.reason)};
     }
+    if (pose.shortSource) ++program.stats.poseKeeps;
     if (pose.status==rig::Status::Reused) ++program.stats.skeletonReuses;
     else ++program.stats.skeletonImports;
     poseScale=event.scale;

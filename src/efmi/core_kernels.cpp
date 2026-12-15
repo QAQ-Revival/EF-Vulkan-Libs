@@ -111,11 +111,23 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,Bon
     const auto src=rolling?c.inputs[0].read():config.bytes;
     if (src.empty()) return "unreadable-source";
     const bool remapped=param(2)!=0;
-    const auto base=std::max(poses[0].input,poses[count-1].input);
+    auto base=std::max(poses[0].input,poses[count-1].input);
     const auto required=(remapped?1:n)*matrix;
     if (base+required>src.size()) {
-        const bool current=!poses[0].history && poses[0].input+required>src.size();
-        return current?"current-source-range":"history-source-range";
+        u32 shortLanes=0;
+        size_t valid=0;
+        for (size_t i=0;i<count;++i) {
+            if (poses[i].input+required>src.size()) shortLanes|=poses[i].history?2u:1u;
+            else poses[valid++]=poses[i];
+        }
+        if (selection) selection->shortSource=shortLanes;
+        // Never read outside the descriptor or import a partial matrix.
+        // With both lanes requested, a valid dynamic source must remain.
+        if (!rolling || !selection || !selection->keepPrior || (!valid && selection->requested==3))
+            return shortLanes&1?"current-source-range":"history-source-range";
+        if (!valid) return {};
+        count=valid;
+        base=poses[0].input;
     }
 
     // Keep one thread group's worth of runs inline. Only larger fragmented
@@ -152,7 +164,7 @@ std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,Bon
         }
     } else runs[used++]={0,n*matrix};
 
-    const auto written=std::max(dst.data->zeroFrom,dst.offset+end);
+    const auto written=std::max(dst.data->zeroFrom,dst.offset+poses[count-1].output+n*matrix);
     if (selection && selection->spare && !dst.offset && !dst.length)
         recycle_palette(*dst.data,*selection->spare);
     auto output=dst.write();
@@ -196,7 +208,7 @@ CoreKernel core_kernel(const std::filesystem::path &source) {
 // implementation directly without constructing a synthetic shader path.
 bool core_dispatch(CoreKernel kernel,Compute &c,InstanceWindow *window,std::string_view *reason,BoneImport *selection) {
     if (reason) *reason={};
-    if (selection) selection->written=0;
+    if (selection) selection->written=selection->shortSource=0;
     const auto &p = c.params;
     auto x = [&](size_t i){ return positive(p[i]); };
     try {

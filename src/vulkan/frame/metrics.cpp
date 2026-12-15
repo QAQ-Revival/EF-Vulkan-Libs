@@ -47,7 +47,8 @@ void log_frame() {
     if (script.features.identity) rt->log<<"native identity totals original="<<script.identityOriginal
         <<" ambiguous="<<script.identityAmbiguous<<" recycled="<<script.identityRecycled<<'\n';
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
-        <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks<<'\n';
+        <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks
+        <<" retained="<<script.poseKeeps<<'\n';
     if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow)
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)

@@ -95,6 +95,14 @@ drawindexed=3,0,0
     CHECK(vm.execute(in).failed);
     in.hash=0x12340000;in.start=0;
     vm.present();
+    auto full=matrices.length;
+    matrices.length=1555*16;
+    auto shortView=vm.execute(in);
+    CHECK(shortView.failed && !shortView.skip && shortView.draws.empty());
+    CHECK(shortView.reason.find("history-source-range ib=12340000")!=std::string::npos);
+    CHECK(shortView.reason.find("sourceRows=1555")!=std::string::npos);
+    CHECK(shortView.reason.find("short=2 prior=0")!=std::string::npos);
+    matrices.length=full;
     auto next=vm.execute(in);
     CHECK(next.draws.size()==1 && first(next,1536)==10 && first(one,1536)==5);
     auto constant=buffer(24*16);
