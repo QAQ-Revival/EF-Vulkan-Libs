@@ -14,19 +14,32 @@ void main(float3 p:POSITION,float2 uv:TEXCOORD0,float3 n:NORMAL,float4 t:TANGENT
 #endif
     float2 smoothVec:TEXCOORD2,float4 previous:TEXCOORD4,
     out float4 pos:SV_Position,out float2 a:TEXCOORD0,
+#if SPARSE
+    [[vk::location(2)]] out float4 c:TEXCOORD2) {
+#elif ORDERED
+    out float3 b:TEXCOORD1,out float4 c:TEXCOORD2,
+    [[vk::location(4)]] out float2 spare:TEXCOORD4) {
+#else
 #if EXTRA
     out float2 spare:TEXCOORD4,
 #endif
     out float3 b:TEXCOORD1,out float4 c:TEXCOORD2) {
+#endif
     pos=float4(p,1)+translation;
     a=uv+translation.xy;
 #if EXTRA
+#if OFFSET_UV
+    spare=secondary+translation.xy;
+#else
     spare=secondary;
+#endif
 #if LIVE_UV
     pos.x+=secondary.x;
 #endif
 #endif
-#if NO_DOT
+#if SPARSE
+    pos.xyz+=n*dot(smoothVec,smoothVec);
+#elif NO_DOT
     b=n*(smoothVec.x+smoothVec.y);
 #else
     b=n*dot(smoothVec,smoothVec);
@@ -77,6 +90,15 @@ void run(bool invert) {
     CHECK(!project(vertex(invert,"#define EXTRA 1\n#define NO_DOT 1\n")));
     auto other=vertex(invert,"#define EXTRA 0\n#define NO_DOT 1\n");
     CHECK(!project_vertex_uv(large,other.reflection,ps,other.words,input));
+    attrs[4].format=VK_FORMAT_R8G8B8A8_SNORM;
+    CHECK(project(large));
+    auto sparse=vertex(invert,"#define SPARSE 1\n");
+    auto sparsePixel=ps;
+    sparsePixel.inputFormat=sparse.reflection.outputFormat;
+    CHECK(!sparsePixel.inputFormat[1] && sparsePixel.inputFormat[2]);
+    auto reduced=project_vertex_uv(large,sparse.reflection,sparsePixel,sparse.words,input);
+    CHECK(reduced && graphics_varyings(reduced->reflection,sparsePixel));
+    CHECK(reduced->reflection.inputFormat==sparse.reflection.inputFormat);
     attrs[4].format=VK_FORMAT_R16G16_UINT;
     CHECK(!project(large));
     attrs[4].format=VK_FORMAT_R16G16_SFLOAT;
@@ -87,6 +109,30 @@ void run(bool invert) {
     ++input.vertexAttributeDescriptionCount;
     ps.inputFormat[1]=VK_FORMAT_R32G32_SFLOAT;
     CHECK(!project(large));
+    auto ordered=vertex(invert,"#define EXTRA 1\n#define ORDERED 1\n");
+    auto &game=ordered.reflection;
+    CHECK(game.outputFormat[4]==VK_FORMAT_R32G32_SFLOAT && !game.outputFormat[3]);
+    auto pixel=ps;
+    pixel.inputFormat=game.outputFormat;
+    VkVertexInputAttributeDescription extended[]{
+        {0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,1,VK_FORMAT_R32G32_SFLOAT,0},
+        {2,0,VK_FORMAT_R32G32B32_SFLOAT,12},{3,0,VK_FORMAT_R32G32B32A32_SFLOAT,24},
+        {4,1,VK_FORMAT_R16G16_SFLOAT,12},{5,1,VK_FORMAT_R8G8B8A8_SNORM,16},
+        {6,2,VK_FORMAT_R32G32B32A32_SFLOAT,0}};
+    input.pVertexAttributeDescriptions=extended;input.vertexAttributeDescriptionCount=std::size(extended);
+    for (const auto *candidate:{&small,&large}) {
+        auto fixed=project_vertex_uv(*candidate,game,pixel,ordered.words,input);
+        CHECK(fixed && fixed->reflection.inputFormat==game.inputFormat);
+        CHECK(fixed->reflection.outputFormat==game.outputFormat && graphics_varyings(fixed->reflection,pixel));
+        CHECK(link_graphics(*fixed,game,2,linked,extras) && spvtools::SpirvTools(SPV_ENV_VULKAN_1_1).Validate(linked));
+    }
+    auto offset=vertex(invert,"#define EXTRA 1\n#define ORDERED 1\n#define OFFSET_UV 1\n");
+    CHECK(!project_vertex_uv(small,offset.reflection,pixel,offset.words,input));
+    pixel.inputFormat[4]=VK_FORMAT_UNDEFINED;
+    CHECK(!project_vertex_uv(small,game,pixel,ordered.words,input));
+    pixel.inputFormat=game.outputFormat;
+    extended[5].format=VK_FORMAT_R8G8B8A8_UINT;
+    CHECK(!project_vertex_uv(small,game,pixel,ordered.words,input));
     std::cout<<"projection invertY="<<invert<<" exactIO=1 liveUV=refused invalidInputs=refused\n";
 }
 }

@@ -13,6 +13,7 @@ const char *cause(const GraphicsPipeline &g,CutoutError reason) {
     case CutoutError::Pool:return "pool";
     case CutoutError::Upload:return "upload";
     case CutoutError::Set:return "set";
+    case CutoutError::MeshUV:return "missing-mesh-uv";
     case CutoutError::Pipeline:break;
     }
     if (g.recipe && g.recipe->depthFragment) {

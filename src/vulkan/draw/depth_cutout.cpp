@@ -3,6 +3,7 @@
 #include "vulkan/runtime_state.h"
 #include "shader/depth_uv.h"
 #include "shader/graphics.h"
+#include "shader/vertex_uv_edit.h"
 #include <algorithm>
 
 namespace ef::vk {
@@ -78,24 +79,40 @@ static bool verified_uv(const GraphicsPipeline &layout) {
     return false;
 }
 
-void prepare_depth_cutout(GraphicsPipeline &layout) {
+void prepare_depth_cutout(GraphicsPipeline &layout,bool forward) {
     if (!layout.recipe || layout.recipe->depthTried || !layout.layout || !layout.layout->extended ||
         !layout.fixed || !layout.perVertex[0] || !layout.perVertex[2] || layout.ps.outputs ||
-        layout.ps.inputFormat[0] || layout.vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT) return;
+        layout.ps.inputFormat[0]) return;
     auto &recipe=*layout.recipe;
-    if (!verified_uv(layout)) return;
+    if (!forward && (layout.vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT || !verified_uv(layout))) return;
     recipe.depthTried=true;
     const auto stages=recipe.snapshot.info.stageCount;
     if (stages!=1 && (stages!=2 || !layout.pixelSource || layout.pixelSource->original.empty())) return;
+    std::shared_ptr<GraphicsShader> revised;
+    Interface extended;
+    if (forward) {
+        auto vs=vertex(recipe);
+        if (!vs || layout.vs.outputFormat[0] || layout.vs.inputFormat[1]!=VK_FORMAT_R32G32_SFLOAT) return;
+        auto program=shader::expose_uv(vs->original,1,0);
+        if (program.empty()) return;
+        extended=reflect(program);
+        auto expected=layout.vs.outputFormat;
+        expected[0]=VK_FORMAT_R32G32_SFLOAT;
+        if (!extended.position || extended.inputFormat!=layout.vs.inputFormat || extended.outputFormat!=expected) return;
+        revised=std::make_shared<GraphicsShader>();
+        revised->device=rt->device;
+        revised->original=std::move(program);
+    }
     std::span<const u32> source;
     if (stages==2) source=layout.pixelSource->original;
-    auto words=depth_fragment_input(layout.vs,source,layout.layout->extras);
+    auto words=depth_fragment_input(revised?extended:layout.vs,source,layout.layout->extras);
     if (words.empty()) return;
     auto depth=std::make_shared<GraphicsShader>();
     depth->device=rt->device;
     depth->effects=true;
     depth->original=std::move(words);
     recipe.depthFragment=std::move(depth);
+    recipe.depthVertex=std::move(revised);
     layout.masked.mode=FragmentMode::Cutout;
     layout.masked.enabled[0]=true;
 }

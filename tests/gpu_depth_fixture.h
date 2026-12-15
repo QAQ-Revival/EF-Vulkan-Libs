@@ -1,6 +1,7 @@
 #pragma once
 #include "vulkan/hooks.h"
 #include "vulkan/runtime_state.h"
+#include "gpu_mesh_uv.h"
 
 struct DepthFixture {
     VkImage image{};
@@ -9,6 +10,7 @@ struct DepthFixture {
     VkRenderPass pass{};
     VkFramebuffer frame{};
     VkPipeline pure{},clipped{},faded{};
+    MeshMaskFixture mesh;
 
     bool create(VkDevice d,const VkPhysicalDeviceMemoryProperties &mem,VkGraphicsPipelineCreateInfo info,
                 VkShaderModule clip,VkShaderModule fade) {
@@ -55,7 +57,7 @@ struct DepthFixture {
         return onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&faded)==VK_SUCCESS;
     }
 
-    void record(VkCommandBuffer cmd,VkQueryPool qp,ef::u32 query) {
+    void record(VkCommandBuffer cmd,VkQueryPool qp,ef::u32 query,ef::u32 meshQuery) {
         using namespace ef::vk;
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         begin.renderPass=pass;begin.framebuffer=frame;begin.renderArea.extent={32,32};
@@ -72,6 +74,7 @@ struct DepthFixture {
             onCmdDrawIndexed(cmd,3,1,30,0,36+i);
             vkCmdEndQuery(cmd,qp,query++);
         }
+        mesh.draw(cmd,qp,meshQuery,true);
         vkCmdEndRenderPass(cmd);
         for (auto pipe:{pure,clipped}) {
             const auto &g=rt->pipelines.at(pipe);
@@ -82,6 +85,7 @@ struct DepthFixture {
 
     void release(VkDevice d) {
         using namespace ef::vk;
+        mesh.release(d);
         onDestroyPipeline(d,pure,nullptr);
         onDestroyPipeline(d,clipped,nullptr);
         onDestroyPipeline(d,faded,nullptr);

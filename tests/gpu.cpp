@@ -232,6 +232,7 @@ ${end} = OpLabel\n
 )";
     GlowFixture glow;
     glow.write(ef::crc32c(indices+9,6),retain);
+    MeshMaskFixture::write(ef::crc32c(indices+30,6));
     custom_graphics_fixture(ef::crc32c(indices+30,6));
     mask_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     fade_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
@@ -519,6 +520,9 @@ ${end} = OpLabel\n
         VK_SHADER_STAGE_FRAGMENT_BIT,clipError,false));
     auto fadeShader=shader(d,camera_fixture::depth_only());
     CHECK(clip && fadeShader && depth.create(d,mem,pi,clip,fadeShader));
+    auto colourPS=shader(d,"triangle.frag.spv");
+    CHECK(colourPS && depth.mesh.create(d,pi,colourPS,depth.pass));
+    DestroyShaderModule(d,colourPS,nullptr);
     DestroyShaderModule(d,fadeShader,nullptr);
     DestroyShaderModule(d,clip,nullptr);
     // Only the original pipeline survives. A later Mod draw must use
@@ -534,7 +538,8 @@ ${end} = OpLabel\n
     VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
-    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3,totalQueries=visibleQuery+2;
+    constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3;
+    constexpr u32 meshUVQuery=visibleQuery+2,totalQueries=meshUVQuery+4;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -638,6 +643,10 @@ ${end} = OpLabel\n
         vkCmdEndQuery(cmd,qp,i);
     }
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
+    // Keep the UV stream distinct from the position aliases in slots 0 and 2.
+    const VkDeviceSize coordsOffset=offset+sizeof(vertices);
+    CmdBindVertexBuffers(cmd,1,1,&b,&coordsOffset);
+    depth.mesh.draw(cmd,qp,meshUVQuery,false);
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,camera);
     for (u32 i=0;i<4;++i) {
         vkCmdBeginQuery(cmd,qp,fadeQuery+i,0);
@@ -696,7 +705,7 @@ ${end} = OpLabel\n
     vkCmdEndQuery(cmd,qp,queries);
     CmdDrawIndexed(cmd,3,1,9,0,3);
     vkCmdEndRenderPass(cmd);
-    depth.record(cmd,qp,depthQuery);
+    depth.record(cmd,qp,depthQuery,meshUVQuery+1);
     CHECK(glow.record(d,mem,cmd,targets[0]));
     BlendFixture blendReadback;
     BlendFixture::draw(cmd,rbi,pipeline);
@@ -746,6 +755,8 @@ ${end} = OpLabel\n
     CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);
     CHECK(!samples[depthQuery+2] && samples[depthQuery+3]==samples[0] && !samples[depthQuery+4]);
     CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
+    CHECK(samples[meshUVQuery]*2==samples[0] && samples[meshUVQuery+1]==samples[meshUVQuery]);
+    CHECK(samples[meshUVQuery+2]==samples[0] && samples[meshUVQuery+3]==samples[meshUVQuery]);
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);

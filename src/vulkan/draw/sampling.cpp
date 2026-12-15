@@ -46,7 +46,7 @@ void sample_draw(CommandState &s,const GraphicsPipeline &layout,const ef::Input 
         }
         const bool rain=bool(packet.rainSample.data);
         row<<" fx="<<bool(packet.params || packet.glow || packet.cutout.data || rain)<<"/"
-           <<bool(layout.effect(bool(packet.glow),bool(packet.cutout.data),rain).get(slots.wideBlend && layout.blendOffset!=UINT32_MAX,rain));
+           <<(!batch.empty() && batch.front().extra!=nullptr);
         if (in.rainSlot>=0) row<<" rain="<<in.rainSlot<<(rain?"*":"");
         if (packet.glow) row<<" nativeGlow=1";
         if (packet.cutout.data) row<<" cutout=1";

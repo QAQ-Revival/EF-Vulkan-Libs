@@ -65,8 +65,9 @@ std::shared_ptr<CustomPipeline> custom_pipeline(GraphicsPipeline &layout,const s
         const auto &compiled=graphics_source(rt->graphicsSources,file,stage,invertY);
         std::vector<u32> words;
         auto result=link_graphics(compiled,*io,set,words,edits.extra);
-        if (!result && stage==VK_SHADER_STAGE_VERTEX_BIT && pass->vertex_only() &&
-            std::string_view(result.failure)=="vertex-input") {
+        if (stage==VK_SHADER_STAGE_VERTEX_BIT && pass->vertex_only() &&
+            ((!result && std::string_view(result.failure)=="vertex-input") ||
+             (result && !graphics_varyings(compiled.reflection,layout.ps)))) {
             const auto &recipe=*layout.recipe;
             const auto &src=recipe.snapshot.info;
             if (src.stageCount!=2 || !src.pStages || !src.pVertexInputState) return result;

@@ -7,7 +7,7 @@ namespace ef {
 struct Input;
 namespace vk {
 struct GraphicsPipeline;
-enum class CutoutError { Pipeline,Texture,View,Pool,Upload,Set };
+enum class CutoutError { Pipeline,Texture,View,Pool,Upload,Set,MeshUV };
 
 // One short breakdown per existing metrics window. Only failures enter
 // this table. Neither per-draw strings nor resource handles are retained.

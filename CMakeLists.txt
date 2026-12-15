@@ -126,6 +126,7 @@ add_library(efruntime STATIC
   src/shader/discard.cpp src/shader/discard.h
   src/shader/depth_uv.cpp src/shader/depth_uv.h
   src/shader/vertex_passthrough.cpp src/shader/vertex_passthrough.h
+  src/shader/vertex_uv_edit.cpp src/shader/vertex_uv_edit.h
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/graphics.cpp src/shader/graphics.h
   src/shader/glow.cpp
@@ -224,6 +225,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
   src/vulkan/frame/cutout_misses.h src/vulkan/frame/cutout_misses.cpp
   src/vulkan/draw/depth_cutout.cpp src/vulkan/draw/depth_cutout.h
+  src/vulkan/draw/mask_input.cpp
   src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
   src/vulkan/draw/constant_blend.h src/vulkan/draw/constant_blend.cpp
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
@@ -413,7 +415,7 @@ if(EF_GPU_TEST)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
   add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
-    tests/gpu_blend_fixture.h tests/mask_fixture.h tests/fade_fixture.h)
+    tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)
     add_custom_command(TARGET gpu_tests POST_BUILD

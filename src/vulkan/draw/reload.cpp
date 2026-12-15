@@ -29,6 +29,7 @@ void reload_graphics(bool rulesChanged) {
     rt->watchViewport.store(rt->scripts.stats().graphicsPasses!=0,std::memory_order_relaxed);
     rt->watchVertices.store(rt->scripts.stats().vertexSelectors!=0,std::memory_order_relaxed);
     rt->graphicsSources.clear();
+    rt->desc.maskInputs.clear();
     if (rulesChanged) for (auto &[_,shader]:rt->desc.graphicsShaders)
         if (shader) clear_script_modules(*shader);
     const bool enabled=!rt->scripts.shader_rules().empty();

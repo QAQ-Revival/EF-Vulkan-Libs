@@ -88,6 +88,14 @@ struct DescriptorState {
     std::unordered_map<VkShaderModule,std::shared_ptr<GraphicsShader>> graphicsShaders;
     struct UVReference {std::weak_ptr<PipelineRecipe> recipe;std::weak_ptr<GraphicsShader> pixel;};
     std::unordered_multimap<u32,UVReference> uvSources;
+    struct MaskProof {
+        std::weak_ptr<Data> indices,vertices,mask;
+        VkFormat format{};
+        u32 stride{};
+        bool expired() const {return indices.expired() || vertices.expired() || mask.expired();}
+    };
+    using MaskKey=std::tuple<u32,u32,u32,int,uintptr_t,size_t,uintptr_t,size_t,uintptr_t,uint16_t>;
+    std::map<MaskKey,MaskProof> maskInputs;
     struct ImageInfo {
         u32 width,height,mips,format,hash{};
         uint64_t serial{};

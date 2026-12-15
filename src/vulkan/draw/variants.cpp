@@ -79,6 +79,7 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
     auto info=original;
     std::vector<VkPipelineShaderStageCreateInfo> stages(original.pStages,original.pStages+original.stageCount);
     auto depth=effect==&layout.masked && layout.recipe?layout.recipe->depthFragment.get():nullptr;
+    if (depth && layout.recipe->depthVertex && custom && custom->vs) return nullptr;
     if (depth && stages.size()==1) {
         auto &fragment=stages.emplace_back();
         fragment.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -99,7 +100,8 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
             if (!shader) return nullptr;
             stage.module=fragment_module(*shader,layout,effect?effect->mode:FragmentMode::NoFade,rain,noFade);
         } else if (layout.recipe) {
-            auto &shader=*layout.recipe->sources[i];
+            auto &shader=depth && layout.recipe->depthVertex && stage.stage==VK_SHADER_STAGE_VERTEX_BIT?
+                *layout.recipe->depthVertex:*layout.recipe->sources[i];
             if (!shader.replica) shader.replica=variant_module(shader.original);
             stage.module=shader.replica;
         }
@@ -177,7 +179,8 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
         (layout.ps.outputs==3 || layout.ps.outputs==31);
     const bool legacyFade=scripts.fadeRules && layout.perVertex[2] && layout.ps.outputs<=1 && layout.pixelSource;
     const bool depthMask=scripts.features.cutout && layout.perVertex[2] && !layout.ps.outputs &&
-        !layout.ps.inputFormat[0] && layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT;
+        !layout.ps.inputFormat[0] && (layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT ||
+            (!layout.vs.outputFormat[0] && layout.vs.inputFormat[1]==VK_FORMAT_R32G32_SFLOAT));
     if (!candidates && !((scripts.graphicsPasses || scripts.normalRules || canFade || depthMask || legacyFade) &&
                          layout.perVertex[0])) return;
     rt->metrics.possibleVariants+=candidates;

@@ -33,6 +33,12 @@ When a file also declares a compatible Vulkan material route, that route owns th
 
 Single-target shadow draws need one texture sample at UV0 and a verified comparison controlling a discard. A red channel tested against a material threshold selects the discard map. Alpha multiplied by a uniform and tested against a second uniform selects the diffuse texture. Extra samples, unrelated branches and a binding shared with the vertex stage prevent the substitution.
 
+## Vertex and depth UVs
+
+Some vertex-only overrides declare an extra float2 that feeds a secondary texture coordinate. When the original input layout and the normal calculation prove the adjacent attributes' roles, the runtime can remove an unused direct copy, reproduce a missing copy from the game shader or move the copy to the expected output location. Optimised shaders may leave unused locations empty. Every active game output and fragment input must still match. The original pipeline and the Mod's shader source remain unchanged.
+
+If both depth stages omit UV0, the renderer can forward an existing float2 vertex input to the mask shader. A successful colour pass must have used a direct copy of that coordinate with the same mesh, UV view, draw range, format, stride and mask. The evidence is checked for every draw and cleared on reload. Missing evidence leaves the original depth behaviour in place and is reported as `missing-mesh-uv`.
+
 ## Vertex normal selection
 
 For the conditional smooth normal pattern the compiler keeps the original declaration checks and the parameter comparison. The draw must also have a matching vertex shader. A material flag in the last row of CB3 must select a three-component vector derived from the two-channel colour and the square root of one minus its clamped squared length. The comparison must control just that selection.

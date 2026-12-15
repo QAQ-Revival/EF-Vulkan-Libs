@@ -118,7 +118,16 @@ bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const e
 
 void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &input,const ef::Packet &packet,BatchDraw &draw) {
     const bool rain=bool(packet.rainSample.data);
-    if (packet.cutout.data && input.depth && !input.outputs && !layout.masked.enabled[0])
+    if (packet.cutout.data && !layout.ps.outputs && !layout.ps.uv0 && !layout.vs.outputFormat[0]) {
+        // A private vertex variant can only be reused for a draw with
+        // its own evidence, even after the pipeline was built successfully.
+        if (!input.depth || input.outputs || !has_mask_uv(layout,input,packet,draw)) {
+            ++rt->metrics.unavailableCutouts;
+            rt->metrics.cutoutMisses.note(input,layout,draw.wide,CutoutError::MeshUV);
+            return;
+        }
+        if (!layout.masked.enabled[0]) prepare_depth_cutout(layout,true);
+    } else if (packet.cutout.data && input.depth && !input.outputs && !layout.masked.enabled[0])
         prepare_depth_cutout(layout);
     auto &effect=layout.effect(bool(packet.glow),bool(packet.cutout.data),rain);
     CutoutError failure{};
@@ -131,7 +140,10 @@ void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &in
         }
     }
     if (packet.cutout.data) {
-        if (bound) ++rt->metrics.cutouts;
+        if (bound) {
+            ++rt->metrics.cutouts;
+            if (input.outputs && layout.ps.uv0) note_mask_uv(layout,input,packet,draw);
+        }
         else {
             ++rt->metrics.unavailableCutouts;
             rt->metrics.cutoutMisses.note(input,layout,draw.wide,failure);
