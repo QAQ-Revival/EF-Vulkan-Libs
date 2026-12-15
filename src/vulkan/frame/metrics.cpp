@@ -119,7 +119,10 @@ void log_frame() {
     // during the longest game frame, not a partition of its wall time.
     const auto slow=std::exchange(m.slowestPipelines,{});
     if (slow.interval) rt->log<<"slowest frame="<<slow.frame<<" intervalMs="<<slow.interval/1e6
-        <<" gamePipelineMs="<<slow.original/1e6<<" setupMs="<<slow.setup/1e6<<" firstDrawMs="<<slow.firstUse/1e6<<'\n';
+        <<" gamePipelineMs="<<slow.original/1e6<<" setupMs="<<slow.setup/1e6<<" firstDrawMs="<<slow.firstUse/1e6
+        <<" gameCalls="<<slow.calls<<" gamePipelines="<<slow.pipelines<<" longestGameMs="<<slow.longest/1e6
+        <<" gameCache="<<slow.gameCache<<" privateCache="<<slow.privateCache<<" editedPipelines="<<slow.edited
+        <<" editedOnlyMs="<<slow.editedOnly/1e6<<" mixedMs="<<slow.mixed/1e6<<'\n';
     rt->log<<"draw lock waits="<<std::exchange(rt->metrics.lockStalls,0ull)<<" ms/frame="<<rt->metrics.lockWait.per(frames)
            <<" longestMs="<<std::exchange(rt->metrics.longestLockNs,0ull)/1e6<<std::endl;
     if (compute.samples) rt->log<<"compute samples="<<compute.samples

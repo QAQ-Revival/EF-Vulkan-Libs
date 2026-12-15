@@ -152,6 +152,7 @@ add_library(efruntime STATIC
   src/compute/file_textures.h
   src/compute/dispatch.cpp
   src/compute/dispatch_cache.h
+  src/compute/parameter_reads.cpp src/compute/parameter_reads.h
   src/compute/image_upload.cpp
   src/compute/input_buffers.cpp
   src/compute/kernels.cpp src/compute/kernels.h
@@ -184,6 +185,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/custom_state.cpp src/vulkan/draw/custom_state.h
   src/vulkan/draw/depth_probe.h
   src/vulkan/draw/effects.cpp
+  src/vulkan/draw/graphics_cache.h
   src/vulkan/draw/indexed_draw.cpp
   src/vulkan/draw/scripted_draw.cpp src/vulkan/draw/vertex_draw.cpp
   src/vulkan/draw/pose_gate.cpp src/vulkan/draw/pose_gate.h

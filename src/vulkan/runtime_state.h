@@ -4,6 +4,7 @@
 #include "script/reload.h"
 #include "analysis/hunting.h"
 #include "compute/kernels.h"
+#include "draw/graphics_cache.h"
 #include "draw/mesh_cache.h"
 #include "draw/state.h"
 #include "frame/activity.h"
@@ -54,6 +55,7 @@ struct Runtime {
     VkDescriptorSetLayout fxLayout{};
     bool independentBlend{};
     GraphicsSources graphicsSources;
+    GraphicsCache graphicsCache;
     u32 maxSets{};
     VkDeviceSize uniformRefAlignment{},storageRefAlignment{};
     ef::View transparent,opaque;

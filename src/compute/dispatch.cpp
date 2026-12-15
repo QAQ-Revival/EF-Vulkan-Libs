@@ -178,7 +178,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     if (remember) {
         const auto output=std::find_if(bindings.begin(),bindings.end(),[](const auto &b){return b.binding>=192;});
         ++stats.comparisons;
-        reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,output-bindings.begin());
+        reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,output-bindings.begin(),k.parameters);
     }
     if (reused) ++stats.replays;
     else {

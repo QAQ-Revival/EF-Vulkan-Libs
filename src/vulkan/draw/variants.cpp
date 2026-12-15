@@ -123,7 +123,8 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
     VkPipeline out{};
     auto &m=rt->metrics;
     const auto start=std::chrono::steady_clock::now();
-    auto result=api.CreateGraphicsPipelines(rt->device,cache,1,&info,nullptr,&out);
+    auto selected=rt->graphicsCache.select(cache,{&info,1});
+    auto result=api.CreateGraphicsPipelines(rt->device,selected,1,&info,nullptr,&out);
     const auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
     m.variantCost.ns+=ns;
     m.longestVariantNs=std::max(m.longestVariantNs,ns);

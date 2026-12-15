@@ -52,6 +52,19 @@ struct Metrics {
     Timing variantCost,variantFirstUse,variantPatch;
     struct PipelineFrame {
         uint64_t frame{},interval{},original{},setup{},firstUse{};
+        uint64_t longest{},editedOnly{},mixed{};
+        u32 calls{},pipelines{},edited{},gameCache{},privateCache{};
+        void record_driver(uint64_t ns,u32 count,u32 changes,bool supplied,bool local) {
+            original+=ns;
+            longest=std::max(longest,ns);
+            ++calls;
+            pipelines+=count;
+            edited+=changes;
+            if (supplied) gameCache+=count;
+            if (local) privateCache+=count;
+            if (changes && changes==count) editedOnly+=ns;
+            else if (changes) mixed+=ns;
+        }
     } currentPipelines,slowestPipelines;
     void finish_pipelines(u32 frame,uint64_t interval) {
         if (interval>slowestPipelines.interval) {

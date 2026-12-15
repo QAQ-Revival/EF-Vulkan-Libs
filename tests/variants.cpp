@@ -32,6 +32,23 @@ VkResult VKAPI_CALL make_pipeline(VkDevice,VkPipelineCache cache,u32 count,const
 int main() {
     auto runtime=std::make_unique<Runtime>();
     rt=runtime.get();
+    auto &cache=rt->graphicsCache;
+    const auto local=handle<VkPipelineCache>(8),game=handle<VkPipelineCache>(9);
+    VkGraphicsPipelineCreateInfo requests[2]{{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO},
+                                            {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}};
+    CHECK(!cache.select(nullptr,requests));
+    cache.handle=local;
+    CHECK(cache.select(nullptr,requests)==local && cache.select(game,requests)==game);
+    VkPipelineRenderingCreateInfo dynamicPass{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    requests[0].pNext=&dynamicPass;
+    CHECK(cache.select(nullptr,requests)==local);
+    requests[1].flags=VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    CHECK(!cache.select(nullptr,requests));
+    requests[1].flags=0;
+    VkBaseInStructure extension{VK_STRUCTURE_TYPE_MAX_ENUM};
+    dynamicPass.pNext=&extension;
+    CHECK(!cache.select(nullptr,requests) && cache.select(game,requests)==game);
+    cache.handle=nullptr;
     api.CreateGraphicsPipelines=make_pipeline;
     api.CreateShaderModule=[](VkDevice,const VkShaderModuleCreateInfo *ci,const VkAllocationCallbacks *,VkShaderModule *m) {
         if (ci->codeSize!=4 || ci->pCode[0]!=17) invalid=true;
@@ -103,10 +120,16 @@ int main() {
     CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
     CHECK(wide_pipeline(layout)==handle<VkPipeline>(14));
     CHECK(!invalid && created==1 && modules==1 && rt->metrics.builtVariants==1);
-    rt->metrics.currentPipelines.original=450;
+    auto &time=rt->metrics.currentPipelines;
+    time.record_driver(300,2,2,true,false);
+    time.record_driver(100,2,1,false,true);
+    time.record_driver(50,1,0,false,false);
     rt->metrics.finish_pipelines(2,640);
     rt->metrics.finish_pipelines(3,90);
     CHECK(rt->metrics.slowestPipelines.frame==2 && rt->metrics.slowestPipelines.original==450);
+    const auto &slow=rt->metrics.slowestPipelines;
+    CHECK(slow.calls==3 && slow.pipelines==5 && slow.longest==300 && slow.edited==3);
+    CHECK(slow.editedOnly==300 && slow.mixed==100 && slow.gameCache==2 && slow.privateCache==2);
     rt->metrics.finish_pipelines(4,670);
     CHECK(rt->metrics.slowestPipelines.frame==4 && !rt->metrics.slowestPipelines.original);
     layout.release_variants(nullptr);

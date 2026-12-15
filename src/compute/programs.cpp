@@ -16,6 +16,7 @@ bool Kernels::Impl::create(Kernel &k,const std::string &source,bool background) 
         return false;
     }
     k.slots=reflect(words);
+    k.parameters=parameter_reads(words,k.slots);
     std::vector<VkDescriptorSetLayoutBinding> entries;
     std::map<VkDescriptorType,u32> counts;
     for (auto &r:k.slots.bindings) {

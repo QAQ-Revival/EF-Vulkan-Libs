@@ -13,6 +13,7 @@
 #include "camera_fixture.h"
 #include "reload_fixture.h"
 #include "iteration_fixture.h"
+#include "dispatch_fixture.h"
 #include "inline_fixture.h"
 #include "pose_gate_fixture.h"
 #include "gpu_depth_fixture.h"
@@ -274,6 +275,7 @@ ${end} = OpLabel\n
     VkDevice d;
     const auto create = reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(instance,"vkCreateDevice"));
     VK(create(physical,&di,nullptr,&d));
+    CHECK(ef::vk::rt->graphicsCache.handle);
     const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
 #define API(name) const auto name = reinterpret_cast<PFN_vk##name>(get(d,"vk" #name)); CHECK(name)
     API(CreateImage); API(CreateImageView); API(DestroyImage); API(DestroyImageView);
@@ -771,6 +773,7 @@ ${end} = OpLabel\n
         CHECK(k.image(two) && two.data->width==2 && two.data->height==1);
         CHECK(reload_fixture::verify(k));
         CHECK(iteration_fixture::verify(k));
+        CHECK(dispatch_fixture::verify(k));
     }
     depth.release(d);
     DestroyPipeline(d,camera,nullptr);
@@ -797,5 +800,6 @@ ${end} = OpLabel\n
     DestroyBuffer(d,b,nullptr);
     vkFreeMemory(d,memory,nullptr);
     DestroyDevice(d,nullptr);
+    CHECK(!ef::vk::rt->graphicsCache.handle);
     vkDestroyInstance(instance,nullptr);
 }

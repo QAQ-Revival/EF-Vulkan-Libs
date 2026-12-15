@@ -41,6 +41,7 @@ struct Kernels::Impl {
         VkDescriptorPool reversePool{};
         VkDescriptorSet reverse{};
         Interface slots;
+        ParameterReads parameters;
         u32 dispatches{};
         bool current=true;
     };

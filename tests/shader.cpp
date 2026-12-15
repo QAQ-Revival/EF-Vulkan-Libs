@@ -115,6 +115,51 @@ int wmain(int argc,wchar_t **argv) {
     mapped[36]=9;reuse.complete(pipeline,mapped);
     mapped[36]=0;reuse.reset();
     if (query()) return 18;
+    // Several different meshes share a single program. Retain the working
+    // set even when their dispatch groups and byte lengths are identical.
+    for (unsigned pass=0;pass<2;++pass) for (unsigned i=0;i<13;++i) {
+        mapped[0]=static_cast<unsigned char>(i);
+        mapped[36]=0;
+        if (query()!=bool(pass)) return 60;
+        if (!pass) {
+            mapped[36]=static_cast<unsigned char>(91+i);
+            reuse.complete(pipeline,mapped);
+        } else if (mapped[36]!=91+i) return 61;
+    }
+    // Each of these in-place dispatches costs exactly 2 MiB. The fifth
+    // must evict only the least recently used entry, even after a hit.
+    reuse.reset();
+    ef::Bytes large(1u<<20);
+    std::vector<VkDescriptorBufferInfo> one{{scratch,0,large.size()}};
+    auto big=[&](unsigned x){
+        return reuse.prepare(pipeline,{x,1,1},one,scratch,large.data(),large.size(),0);
+    };
+    for (unsigned i=1;i<=4;++i) {
+        if (big(i)) return 62;
+        reuse.complete(pipeline,large.data());
+    }
+    if (!big(1) || big(5)) return 63;
+    reuse.complete(pipeline,large.data());
+    if (!big(1) || !big(3) || !big(4) || !big(5) || big(2)) return 64;
+    auto fixed=ef::compile_hlsl(R"(
+        Texture1D<float4> IniParams : register(t120);
+        RWStructuredBuffer<float> values : register(u2);
+        [numthreads(1,1,1)] void main() { values[0]+=IniParams[245].z+IniParams[1].w; }
+    )",VK_SHADER_STAGE_COMPUTE_BIT,error);
+    auto reads=ef::parameter_reads(fixed,ef::reflect(fixed));
+    if (reads.offsets!=std::vector<ef::u32>{28,3928}) return 65;
+    ef::Bytes initial(4096),changed(4096);
+    changed[27]=17;
+    if (!reads.equal(reads.input,initial.data(),changed.data(),4096) ||
+        reads.equal(reads.input+1,initial.data(),changed.data(),4096)) return 66;
+    changed[3929]=9;
+    if (reads.equal(reads.input,initial.data(),changed.data(),4096)) return 67;
+    auto dynamic=ef::compile_hlsl(R"(
+        Texture1D<float4> IniParams : register(t120);
+        RWStructuredBuffer<float> values : register(u2);
+        [numthreads(1,1,1)] void main(uint tid:SV_DispatchThreadID) { values[tid]+=IniParams[tid].x; }
+    )",VK_SHADER_STAGE_COMPUTE_BIT,error);
+    if (dynamic.empty() || !ef::parameter_reads(dynamic,ef::reflect(dynamic)).offsets.empty()) return 68;
     std::set<unsigned> slots;
     for (auto &b:info.bindings) slots.insert(b.binding);
     if(slots!=std::set<unsigned>{0,15,32,192}) {test(shader);return 1;}

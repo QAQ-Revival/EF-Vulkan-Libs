@@ -58,6 +58,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                 if (visible.words.empty()) source->original.assign(ci->pCode,ci->pCode+ci->codeSize/4);
                 else {
                     source->original=std::move(visible.words);
+                    source->visibilityEdit=true;
                     source->fadeOperand=0; // Already visible. Do not build duplicate pipelines.
                 }
                 source->rain=rain;
@@ -108,13 +109,15 @@ void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const
 
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
+    const auto selected=!cache && !a && d==active.load()?rt->graphicsCache.select(cache,{info,count}):cache;
     const auto start=std::chrono::steady_clock::now();
-    auto r = api.CreateGraphicsPipelines(d, cache, count, info, a, out);
+    auto r = api.CreateGraphicsPipelines(d, selected, count, info, a, out);
     if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;
     const auto driver=std::chrono::steady_clock::now()-start;
     std::unique_lock lock(rt->guard);
     auto &frame=rt->metrics.currentPipelines;
-    frame.original+=std::chrono::duration_cast<std::chrono::nanoseconds>(driver).count();
+    const auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(driver).count());
+    u32 edited=0;
     Timing::Measure setup{rt->metrics.graphicsSetup,&frame.setup};
     for (u32 i = 0; i < count; ++i) {
         if (!out[i] || !info[i].pVertexInputState) continue;
@@ -165,6 +168,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         };
         if (!layout.ps.singleRainSample && sharedSlot(layout.ps.rainSlot)) layout.ps.rainSlot=-1;
         if (sharedSlot(layout.ps.discardSlot)) layout.ps.discardSlot=-1;
+        if (layout.pixelSource && layout.pixelSource->visibilityEdit) ++edited;
         if (auto *dynamic = info[i].pDynamicState) {
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
@@ -188,6 +192,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         rt->pipelines[out[i]] = std::move(layout);
     }
+    frame.record_driver(ns,count,edited,cache!=nullptr,selected!=cache);
     return r;
 }
 void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) {
