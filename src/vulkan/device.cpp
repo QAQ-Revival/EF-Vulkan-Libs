@@ -99,6 +99,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
     if (d && d == active.load()) {
         std::unique_lock lock(rt->guard);
         active.store(nullptr);
+        rt->setRestoreTracking(false);
         uid::report(rt->log);
         uid::suspend();
         track_meshes.store(false);

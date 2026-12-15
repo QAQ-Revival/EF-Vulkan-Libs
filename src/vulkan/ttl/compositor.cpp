@@ -60,6 +60,8 @@ struct Compositor::State {
     VkDescriptorSetLayout descriptors{};
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
+    VkRenderPass compatiblePass{};
+    std::uint32_t compatibleSubpass{};
     ~State() {
         if (pipeline) api.DestroyPipeline(d,pipeline,nullptr);
         if (layout) api.DestroyPipelineLayout(d,layout,nullptr);
@@ -130,7 +132,7 @@ VkResult Compositor::create(std::unique_ptr<Compositor> &output,VkDevice device,
         return VK_ERROR_INITIALIZATION_FAILED;
     std::unique_ptr<Compositor> compositor(new Compositor);
     auto &s=*compositor->state;
-    s.d=device;
+    s.d=device;s.compatiblePass=pass;s.compatibleSubpass=subpass;
     if (!s.api.load(device,get)) return VK_ERROR_INITIALIZATION_FAILED;
     auto result=s.build(pass,subpass,shaders,cache);
     if (result==VK_SUCCESS) output=std::move(compositor);
@@ -144,8 +146,24 @@ VkResult Compositor::record(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D
 
 VkResult Compositor::compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D extent,
     std::span<const Pair> layers,Sample sceneDepth,const Tile *tile) const {
-    if (!cmd || !pool || !extent.width || !extent.height || !readable(sceneDepth,true) ||
-        layers.empty() || layers.size()>maxPairs) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!cmd || !extent.width || !extent.height) return VK_ERROR_INITIALIZATION_FAILED;
+    VkDescriptorSet set{};
+    auto result=prepareSet(pool,layers,sceneDepth,set);
+    if (result!=VK_SUCCESS) return result;
+    emit(cmd,set,extent,std::uint32_t(layers.size()),tile);
+    return VK_SUCCESS;
+}
+
+bool Compositor::ready(VkDevice device,VkRenderPass pass,std::uint32_t subpass,Sample depth) const noexcept {
+    return state && state->d==device && pass && pass==state->compatiblePass &&
+        subpass==state->compatibleSubpass && state->layout && state->descriptors && state->pipeline &&
+        state->api.CmdSetViewport && state->api.CmdSetScissor && readable(depth,true);
+}
+
+VkResult Compositor::prepareSet(VkDescriptorPool pool,std::span<const Pair> layers,
+                                Sample sceneDepth,VkDescriptorSet &set) const {
+    if (!pool || !readable(sceneDepth,true) || layers.empty() || layers.size()>maxPairs)
+        return VK_ERROR_INITIALIZATION_FAILED;
     std::array<VkDescriptorImageInfo,descriptorsPerDraw> images{};
     const auto pairs=std::uint32_t(layers.size());
     for (std::uint32_t i=0;i<faces;++i) {
@@ -161,9 +179,9 @@ VkResult Compositor::compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2
     const auto &s=*state;
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool=pool;alloc.descriptorSetCount=1;alloc.pSetLayouts=&s.descriptors;
-    VkDescriptorSet set{};
     auto result=s.api.AllocateDescriptorSets(s.d,&alloc,&set);
     if (result!=VK_SUCCESS) return result;
+    if (!set) return VK_ERROR_INITIALIZATION_FAILED;
     VkWriteDescriptorSet writes[3]{};
     for (std::uint32_t i=0;i<std::size(bindings);++i) {
         auto &w=writes[i];
@@ -173,6 +191,12 @@ VkResult Compositor::compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2
         w.pImageInfo=&images[i*faces];
     }
     s.api.UpdateDescriptorSets(s.d,std::size(writes),writes,0,nullptr);
+    return VK_SUCCESS;
+}
+
+void Compositor::emit(VkCommandBuffer cmd,VkDescriptorSet set,VkExtent2D extent,
+                      std::uint32_t pairs,const Tile *tile) const noexcept {
+    const auto &s=*state;
     const VkViewport view{0,0,float(extent.width),float(extent.height),0,1};
     const auto rect=tile?tile->bounds():VkRect2D{{0,0},extent};
     const auto origin=tile?tile->storage().offset:VkOffset2D{};
@@ -183,6 +207,5 @@ VkResult Compositor::compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2
     s.api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.layout,0,1,&set,0,nullptr);
     s.api.CmdPushConstants(cmd,s.layout,push.stageFlags,0,push.size,&params);
     s.api.CmdDraw(cmd,3,1,0,0);
-    return VK_SUCCESS;
 }
 } // namespace ef::ttl

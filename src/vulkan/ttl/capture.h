@@ -40,9 +40,12 @@ struct CaptureDraw {
 class Layer {
     friend class Capture;
     friend class LayerFrame;
+    friend class PreparedBatch;
     struct State;
     std::unique_ptr<State> state;
     VkResult prepareLoad();
+    void releaseLoad() noexcept;
+    bool complete(VkDevice device,VkExtent2D extent,bool archive,bool load) const noexcept;
     VkResult storage(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceMemoryProperties &memory,
                      VkExtent2D extent,VkDeviceSize maxBytes,VkImageUsageFlags transfer);
     void archive(VkCommandBuffer cmd,const Layer &destination,VkRect2D area) const;
@@ -58,10 +61,15 @@ public:
 
 class Capture {
     friend class LayerFrame;
+    friend class PreparedBatch;
     struct State;
     std::unique_ptr<State> state;
     bool acceptsTile(const Tile &tile,const CaptureDraw &draw) const;
     bool validDraw(VkCommandBuffer cmd,VkDescriptorPool pool,const CaptureDraw &draw) const;
+    bool ready(VkDevice device,const CaptureDraw &draw,const Tile *tile) const noexcept;
+    VkResult prepareMask(VkDescriptorPool pool,const CaptureDraw &draw,VkDescriptorSet &set) const;
+    void emit(VkCommandBuffer cmd,VkDescriptorSet opacity,const Layer &output,const CaptureDraw &draw,
+              bool load,const Tile *tile,const Layer *archive) const noexcept;
     VkResult recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const Layer &output,
                          const CaptureDraw &draw,bool load,const Tile *tile=nullptr,const Layer *archive=nullptr) const;
 public:

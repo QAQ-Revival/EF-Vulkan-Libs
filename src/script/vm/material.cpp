@@ -107,7 +107,8 @@ void Machine::set_material(const Instruction &i) {
 }
 
 bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
-    bool changed=noFade.value_or(false) || (controls[EffectsEnabled] && (cutout.data || (emission.data && input.outputs==3)));
+    const bool canEmit=emission.data && input.outputs==3 && input.allowImplicitGlow;
+    bool changed=noFade.value_or(false) || (controls[EffectsEnabled] && (cutout.data || canEmit));
     if (!controls[TexturesEnabled]) return changed;
     if (discard.data && input.discardSlot>=0 && u32(input.discardSlot)<input.pixelViews && input.discardSlot<128) {
         if (slots) slots->bind(DrawSlots::PixelViews,input.discardSlot,discard);

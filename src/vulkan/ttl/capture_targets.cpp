@@ -148,6 +148,21 @@ VkResult Layer::prepareLoad() {
     return state->keep?VK_SUCCESS:state->renderPass(true);
 }
 
+void Layer::releaseLoad() noexcept {
+    if (state->keep) state->api->DestroyRenderPass(state->api->d,state->keep,nullptr);
+    state->keep={};
+}
+
+bool Layer::complete(VkDevice device,VkExtent2D extent,bool archive,bool load) const noexcept {
+    if (!state || !state->api || state->api->d!=device ||
+        state->extent.width!=extent.width || state->extent.height!=extent.height) return false;
+    for (auto image:{&state->color,&state->depth})
+        if (!image->memory || !image->image || !image->view[0] || !image->view[1] ||
+            image->view[0]==image->view[1]) return false;
+    if (archive) return state->transfer==VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    return state->pass && state->targets[0] && state->targets[1] && (!load || state->keep);
+}
+
 Pair Layer::samples() const {
     if (!state) return {};
     auto face=[&](unsigned i) -> Face {

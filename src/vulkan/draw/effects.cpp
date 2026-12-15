@@ -139,6 +139,7 @@ void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &in
             if (packet.glow || packet.cutout.data) bound=bind_effect(cmd,layout,effect,packet,draw,false,0,&failure);
         }
     }
+    const bool maskOnly=bound && effect.mode==FragmentMode::Cutout;
     if (packet.cutout.data) {
         if (bound) {
             ++rt->metrics.cutouts;
@@ -147,12 +148,15 @@ void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &in
         else {
             ++rt->metrics.unavailableCutouts;
             rt->metrics.cutoutMisses.note(input,layout,draw.wide,failure);
-            if (packet.glow) bound=bind_effect(cmd,layout,layout.glow,packet,draw,false);
+            if (packet.glow) bound=bind_effect(cmd,layout,layout.glow,packet,draw,false,0,&failure);
         }
     }
     if (packet.glow) {
-        if (bound && effect.mode!=FragmentMode::Cutout) ++rt->metrics.emissions;
-        else ++rt->metrics.unavailableGlow;
+        if (bound && !maskOnly) ++rt->metrics.emissions;
+        else {
+            ++rt->metrics.unavailableGlow;
+            rt->metrics.glowMisses.note(input,layout,draw.wide,maskOnly,failure);
+        }
     }
 }
 } // namespace ef::vk

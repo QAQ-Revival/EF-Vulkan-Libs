@@ -206,6 +206,9 @@ add_library(efruntime STATIC
   src/vulkan/ttl/replay_registration.cpp
   src/vulkan/ttl/sampler_cache.h src/vulkan/ttl/sampler_cache.cpp
   src/vulkan/ttl/replay_sets.cpp
+  src/vulkan/draw/restore_trace.cpp src/vulkan/draw/restore_trace.h src/vulkan/draw/restore_gate.h
+  src/vulkan/ttl/restore.h src/vulkan/ttl/restore.cpp src/vulkan/ttl/restore_bindings.cpp
+  src/vulkan/ttl/reserve.h src/vulkan/ttl/reserve.cpp src/vulkan/ttl/reserve_sets.cpp
   src/vulkan/ttl/capture.cpp src/vulkan/ttl/capture.h src/vulkan/ttl/capture_internal.h
   src/vulkan/ttl/capture_mask.cpp src/vulkan/ttl/capture_targets.cpp
   src/vulkan/ttl/layers.cpp src/vulkan/ttl/layers.h
@@ -224,6 +227,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/memory_budget.cpp src/vulkan/frame/memory_budget.h
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
   src/vulkan/frame/cutout_misses.h src/vulkan/frame/cutout_misses.cpp
+  src/vulkan/frame/glow_misses.h src/vulkan/frame/glow_misses.cpp
   src/vulkan/draw/depth_cutout.cpp src/vulkan/draw/depth_cutout.h
   src/vulkan/draw/mask_input.cpp
   src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
@@ -284,7 +288,7 @@ add_executable(constant_graphics_tests tests/constant_graphics.cpp tests/blend_c
 target_compile_definitions(constant_graphics_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(constant_graphics_tests PRIVATE efruntime user32)
 add_test(NAME constant_graphics COMMAND constant_graphics_tests)
-foreach(test IN ITEMS vertex_uv depth_cutout cutout_report mask_rule fade_rule single_shadow material_rule normal_gate)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report glow_report mask_rule fade_rule single_shadow material_rule normal_gate)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
   target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)
@@ -300,6 +304,10 @@ add_executable(indirect_tests tests/indirect.cpp)
 target_compile_definitions(indirect_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(indirect_tests PRIVATE efruntime user32)
 add_test(NAME indirect COMMAND indirect_tests)
+add_executable(ttl_reserve_tests tests/ttl_reserve.cpp tests/reserve_dispatch.h tests/restore_fixture.h)
+target_compile_definitions(ttl_reserve_tests PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(ttl_reserve_tests PRIVATE efruntime user32)
+add_test(NAME ttl_reserve COMMAND ttl_reserve_tests)
 add_executable(hunting_tests tests/hunting.cpp)
 target_compile_definitions(hunting_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(hunting_tests PRIVATE efruntime user32)
@@ -436,7 +444,7 @@ if(EF_GPU_TEST)
   add_test(NAME ttl_capture COMMAND ttl_capture_tests --gpu)
   add_executable(ttl_replay_tests tests/ttl_replay.cpp tests/replay_game.h
     tests/replay_data.h tests/replay_resources.h tests/replay_guards.h tests/replay_sets.h tests/replay_weather.h
-    tests/replay_sampler.h)
+    tests/replay_sampler.h tests/replay_batch.h tests/replay_batch_pixels.h)
   target_include_directories(ttl_replay_tests PRIVATE vendor/SPIRV-Headers/include)
   target_link_libraries(ttl_replay_tests PRIVATE efruntime SPIRV-Tools-static Vulkan::Vulkan user32)
   add_test(NAME ttl_replay_input COMMAND ttl_replay_tests --cpu)

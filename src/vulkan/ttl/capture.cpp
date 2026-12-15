@@ -6,6 +6,10 @@ bool valid(Sample image) {
     return image.view && (image.layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
                           image.layout==VK_IMAGE_LAYOUT_GENERAL);
 }
+bool valid(const CaptureDraw &draw) {
+    return draw.count && draw.instances && draw.params.buffer && draw.params.range>=sizeof(MaskParams) &&
+           valid(draw.mask) && valid(draw.cutout);
+}
 bool valid(const VkPipelineShaderStageCreateInfo &s,VkShaderStageFlagBits stage) {
     return s.sType==VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO && s.stage==stage &&
            s.module && s.pName;
@@ -70,6 +74,7 @@ struct Capture::State {
         alloc.descriptorPool=pool;alloc.descriptorSetCount=1;alloc.pSetLayouts=&extras;
         auto result=api->AllocateDescriptorSets(api->d,&alloc,&set);
         if (result!=VK_SUCCESS) return result;
+        if (!set) return VK_ERROR_INITIALIZATION_FAILED;
         const VkDescriptorImageInfo images[]{
             {VK_NULL_HANDLE,draw.mask.view,draw.mask.layout},
             {VK_NULL_HANDLE,draw.cutout.view,draw.cutout.layout}
@@ -138,8 +143,20 @@ bool Capture::acceptsTile(const Tile &tile,const CaptureDraw &draw) const {
 }
 
 bool Capture::validDraw(VkCommandBuffer cmd,VkDescriptorPool pool,const CaptureDraw &draw) const {
-    return state && cmd && pool && draw.count && draw.instances && draw.params.buffer &&
-           draw.params.range>=sizeof(MaskParams) && valid(draw.mask) && valid(draw.cutout);
+    return state && cmd && pool && valid(draw);
+}
+
+bool Capture::ready(VkDevice device,const CaptureDraw &draw,const Tile *tile) const noexcept {
+    if (!state || !state->api || state->api->d!=device || !state->layout || !state->extras ||
+        !state->api->CmdSetViewport || !state->api->CmdSetScissor ||
+        (tile && !acceptsTile(*tile,draw)) || !valid(draw))
+        return false;
+    for (const auto &face:state->variants) for (auto pipeline:face) if (!pipeline) return false;
+    return true;
+}
+
+VkResult Capture::prepareMask(VkDescriptorPool pool,const CaptureDraw &draw,VkDescriptorSet &set) const {
+    return state->parameters(pool,draw,set);
 }
 
 VkResult Capture::recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const Layer &output,
@@ -147,8 +164,14 @@ VkResult Capture::recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const La
     if (!validDraw(cmd,pool,draw) || !output.state || state->api->d!=output.state->api->d ||
         (load && !output.state->keep)) return VK_ERROR_INITIALIZATION_FAILED;
     VkDescriptorSet opacity{};
-    auto result=state->parameters(pool,draw,opacity);
+    auto result=prepareMask(pool,draw,opacity);
     if (result!=VK_SUCCESS) return result;
+    emit(cmd,opacity,output,draw,load,tile,archive);
+    return VK_SUCCESS;
+}
+
+void Capture::emit(VkCommandBuffer cmd,VkDescriptorSet opacity,const Layer &output,
+                   const CaptureDraw &draw,bool load,const Tile *tile,const Layer *archive) const noexcept {
     if (archive) output.archive(cmd,*archive,tile->storage());
     const auto &api=*state->api;
     const auto &target=*output.state;
@@ -173,6 +196,5 @@ VkResult Capture::recordLayer(VkCommandBuffer cmd,VkDescriptorPool pool,const La
         }
         api.CmdEndRenderPass(cmd);
     }
-    return VK_SUCCESS;
 }
 }

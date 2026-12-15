@@ -122,6 +122,10 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
         return v;
     };
+    // Keep any legacy material and fade callbacks. A dual attachment pass
+    // alone does not establish that its fragment shader can emit light.
+    if (in.outputs==3 && !in.fade && in.pixelFilter==-1 && layout.ps.stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+        in.allowImplicitGlow=layout.ps.outputs==3 && layout.ps.uv0 && layout.ps.color0;
     auto result=[&]{ Timing::Measure timer{rt->metrics.scriptCost};return rt->scripts.execute(in); }();
     if (!vertices && rt->metrics.sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->metrics.bindCost};

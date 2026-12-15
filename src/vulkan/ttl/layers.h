@@ -9,15 +9,20 @@ struct LayerBudget;
 // until it can no longer be submitted or executed. Record on one graphics queue.
 class LayerFrame {
     friend class LayerPool;
+    friend class PreparedBatch;
+    struct Step {const Layer *live,*archive; bool load;};
     std::shared_ptr<LayerBudget> budget;
     std::array<std::unique_ptr<Layer>,maxPairs> slots;
     std::array<Pair,maxPairs> views{};
     std::uint64_t frame{};
+    std::uint64_t revision{};
     VkExtent2D size{};
     std::optional<Tile> tile;
     VkDeviceSize bytes{};
     std::uint32_t count{},used{};
     bool retired{};
+    Step step(std::uint32_t index) const noexcept;
+    void rollback(std::uint32_t previousCount) noexcept;
     LayerFrame(std::shared_ptr<LayerBudget> owner,std::uint64_t id,VkExtent2D extent);
 public:
     ~LayerFrame();
@@ -33,7 +38,7 @@ public:
     std::span<const Pair> samples() const {return {views.data(),used};}
     std::uint32_t allocated() const {return count;}
     VkDeviceSize allocatedBytes() const {return bytes;}
-    void consumed() {used=0;} // Only after successful composition or explicit abandonment.
+    void consumed() noexcept {used=0;++revision;} // Successful composition or explicit abandonment.
 };
 
 class LayerPool {

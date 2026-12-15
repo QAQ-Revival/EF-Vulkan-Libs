@@ -4,6 +4,7 @@
 #include "depth_probe.h"
 #include "raster.h"
 #include "pose_gate.h"
+#include "restore_trace.h"
 #include "vulkan/ttl/sequence.h"
 #include "shader/predicates.h"
 
@@ -22,6 +23,7 @@ struct CommandState {
     ef::SampledDepth depth;
     RecordedRaster raster;
     std::optional<std::array<float,4>> blendConstants;
+    RestoreTrace restore;
     ef::ttl::Sequence transparency;
     ef::ttl::PassScope passScope;
     PoseGates poseGates;
@@ -45,6 +47,7 @@ struct CommandState {
 };
 struct PipelineRecipe;
 struct GraphicsPipeline {
+    RestorePipeline restore;
     PassTargets targets;
     RasterRequirements raster;
     bool depthTest{},depthWrite{},stencil{};

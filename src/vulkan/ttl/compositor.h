@@ -28,9 +28,14 @@ struct Shaders {
 // Destroy only after the last use completes, before destroying its device.
 class Compositor {
     friend class LayerFrame;
+    friend class PreparedBatch;
     struct State;
     std::unique_ptr<State> state;
     Compositor();
+    bool ready(VkDevice device,VkRenderPass pass,std::uint32_t subpass,Sample depth) const noexcept;
+    VkResult prepareSet(VkDescriptorPool pool,std::span<const Pair> layers,Sample sceneDepth,VkDescriptorSet &set) const;
+    void emit(VkCommandBuffer cmd,VkDescriptorSet set,VkExtent2D extent,std::uint32_t pairs,
+              const Tile *tile) const noexcept;
     VkResult compose(VkCommandBuffer cmd,VkDescriptorPool pool,VkExtent2D screen,
                      std::span<const Pair> layers,Sample sceneDepth,const Tile *tile) const;
 public:

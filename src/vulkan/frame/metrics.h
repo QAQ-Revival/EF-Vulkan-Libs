@@ -1,6 +1,7 @@
 #pragma once
 #include "efmi/rules.h"
 #include "cutout_misses.h"
+#include "glow_misses.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -82,5 +83,6 @@ struct Metrics {
     uint64_t lockStalls{},longestLockNs{};
     std::atomic_uint64_t draws{}, tested{}, skipped{}, replaced{}, unavailable{}, presents{};
     std::atomic_uint64_t unmapped{};
+    GlowMisses glowMisses;
 };
 } // namespace ef::vk

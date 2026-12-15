@@ -3,11 +3,22 @@
 #include <algorithm>
 
 namespace ef::vk {
+void invalidateRestore(VkCommandBuffer cmd) {
+    if (!track_meshes.load(std::memory_order_relaxed) || !rt->watchRestore.load(std::memory_order_relaxed)) return;
+    std::unique_lock lock(rt->guard);
+    auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end()) state->second.restore.reject();
+}
+static uint64_t version(VkBuffer b) {
+    auto it=rt->buffers.find(b);
+    return it==rt->buffers.end()?0:it->second.serial;
+}
 VkResult VKAPI_CALL onAllocateCommandBuffers(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *commands) {
     auto r = api.AllocateCommandBuffers(d, i, commands);
     if (r == VK_SUCCESS && d == active.load()) {
         std::unique_lock lock(rt->guard);
-        for (u32 n = 0; n < i->commandBufferCount; ++n) rt->pools[commands[n]] = i->commandPool;
+        for (u32 n=0;n<i->commandBufferCount;++n)
+            rt->pools[commands[n]]={i->commandPool,i->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY};
     }
     return r;
 }
@@ -26,7 +37,7 @@ void VKAPI_CALL onDestroyCommandPool(VkDevice d, VkCommandPool pool, const VkAll
     if (d == active.load()) {
         std::unique_lock lock(rt->guard);
         std::erase_if(rt->pools, [pool](const auto &entry) {
-            if (entry.second != pool) return false;
+            if (entry.second.pool != pool) return false;
             reset_recording(entry.first,true);
             rt->commands.erase(entry.first);
             return true;
@@ -38,7 +49,7 @@ VkResult VKAPI_CALL onResetCommandPool(VkDevice d,VkCommandPool pool,VkCommandPo
     auto r=api.ResetCommandPool(d,pool,flags);
     if (d==active.load() && r==VK_SUCCESS) {
         std::unique_lock lock(rt->guard);
-        for (auto &[cmd,bound]:rt->pools) if (bound==pool) {
+        for (auto &[cmd,bound]:rt->pools) if (bound.pool==pool) {
             reset_recording(cmd,(flags&VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT)!=0);
             rt->commands.erase(cmd);
         }
@@ -60,6 +71,12 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
         std::unique_lock lock(rt->guard);
         reset_recording(cmd,false);
         rt->commands[cmd] = {};
+        if (rt->watchRestore.load(std::memory_order_relaxed) && rt->watchRaster.load(std::memory_order_relaxed) && !i->pNext &&
+            !(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) {
+            auto owner=rt->pools.find(cmd);
+            if (owner!=rt->pools.end() && owner->second.primary)
+                rt->commands[cmd].restore.epoch=++rt->nextResource;
+        }
         if ((i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT) && i->pInheritanceInfo)
             bind_framebuffer(rt->commands[cmd],i->pInheritanceInfo->framebuffer,nullptr);
     }
@@ -70,10 +87,12 @@ void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
         state.pipeline=p;
-        if (state.raster.any() || state.blendConstants) {
+        if (state.raster.any() || state.blendConstants || state.restore.epoch) {
             const auto it=rt->pipelines.find(p);
             state.raster.bind(it==rt->pipelines.end()?RasterRequirements{}:it->second.raster);
             if (it==rt->pipelines.end() || !it->second.dynamicBlend) state.blendConstants.reset();
+            if (state.restore.epoch)
+                state.restore.bind(it==rt->pipelines.end()?RestorePipeline{}:it->second.restore);
         }
     }
     api.CmdBindPipeline(cmd, point, p);
@@ -82,7 +101,10 @@ void VKAPI_CALL onCmdSetBlendConstants(VkCommandBuffer cmd,const float values[4]
     if (track_meshes.load(std::memory_order_relaxed)) {
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);
-        if (state!=rt->commands.end()) std::copy_n(values,4,state->second.blendConstants.emplace().begin());
+        if (state!=rt->commands.end()) {
+            std::copy_n(values,4,state->second.blendConstants.emplace().begin());
+            if (state->second.restore.epoch) ++state->second.restore.revision;
+        }
     }
     api.CmdSetBlendConstants(cmd,values);
 }
@@ -93,6 +115,10 @@ void VKAPI_CALL onCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer b, VkDeviceSi
         s.ib = {b, off};
         s.type = type;
         s.indexSize=0;
+        if (s.restore.epoch) {
+            s.restore.index=version(b);s.restore.index2=false;
+            ++s.restore.revision;
+        }
     }
     api.CmdBindIndexBuffer(cmd, b, off, type);
 }
@@ -102,6 +128,10 @@ void onCmdBindIndexBuffer2(PFN_vkCmdBindIndexBuffer2 next,VkCommandBuffer cmd, V
         auto &s=rt->commands[cmd];
         s.ib={b,off}; s.type=type; s.indexSize=size;
         s.bindIndex2=next;
+        if (s.restore.epoch) {
+            s.restore.index=version(b);s.restore.index2=true;
+            ++s.restore.revision;
+        }
     }
     next(cmd, b, off, size, type);
 }
@@ -109,8 +139,10 @@ void VKAPI_CALL onCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 n, co
     if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         auto &s = rt->commands[cmd];
+        if (s.restore.epoch && (first>=s.vb.size() || n>s.vb.size()-first)) s.restore.reject();
         for (u32 i = 0; i < n && i + first < s.vb.size(); ++i) {
             s.vb[first+i] = {b[i], o[i]};s.sized[first+i]=false;
+            if (s.restore.epoch) {s.restore.vertices[first+i]=version(b[i]);++s.restore.revision;}
         }
     }
     api.CmdBindVertexBuffers(cmd, first, n, b, o);
@@ -120,11 +152,17 @@ void onCmdBindVertexBuffers2(PFN_vkCmdBindVertexBuffers2 next,VkCommandBuffer cm
     if (track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         auto &s=rt->commands[cmd];
+        if (s.restore.epoch && (first>=s.vb.size() || n>s.vb.size()-first)) s.restore.reject();
         for (u32 i=0;i<n && first+i<s.vb.size();++i) {
             s.vb[first+i]={b[i],off[i]};
             s.sized[first+i]=sizes!=nullptr;
             if (sizes) s.sizes[first+i]=sizes[i];
             if (strides) {s.strides[first+i]=strides[i];s.dynamicStride[first+i]=true;}
+            if (s.restore.epoch) {
+                s.restore.vertices[first+i]=version(b[i]);
+                if (strides) s.restore.strides|=1u<<(first+i);
+                ++s.restore.revision;
+            }
         }
         s.bindVertices2=next;
         s.dynamicBindings=std::any_of(s.sized.begin(),s.sized.end(),[](bool v){return v;});
@@ -137,6 +175,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
         auto &parent=rt->commands[cmd];
         parent.raster={};
         parent.blendConstants.reset();
+        parent.restore.reject();
         for (u32 i=0;i<count;++i) {
             auto found=rt->commands.find(children[i]);
             if (found==rt->commands.end() || children[i]==cmd) continue;

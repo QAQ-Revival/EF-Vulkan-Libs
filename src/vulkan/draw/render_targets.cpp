@@ -133,8 +133,10 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
     next(cmd,i);
 }
 static void track_depth(VkCommandBuffer cmd,ef::SampledDepth::Field field,int value) {
-    if (!active.load() || !rt->metrics.sampleStart.load(std::memory_order_relaxed)) return;
+    if (!active.load() || (!rt->metrics.sampleStart.load(std::memory_order_relaxed) &&
+                           !rt->watchRestore.load(std::memory_order_relaxed))) return;
     std::unique_lock lock(rt->guard);
+    if (auto it=rt->commands.find(cmd);it!=rt->commands.end()) it->second.restore.reject();
     if (const auto start=rt->metrics.sampleStart.load()) rt->commands[cmd].depth.update(start,field,value);
 }
 void onCmdSetDepthTestEnable(PFN_vkCmdSetDepthTestEnable next,VkCommandBuffer cmd,VkBool32 v) {

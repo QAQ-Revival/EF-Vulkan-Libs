@@ -2,6 +2,7 @@
 #include "replay_sets.h"
 #include "replay_guards.h"
 #include "replay_sampler.h"
+#include "replay_batch.h"
 #include <utility>
 
 #ifdef EF_ISOLATED_REPLAY
@@ -21,8 +22,11 @@ VkResult VKAPI_CALL refuseSets(VkDevice,const VkDescriptorSetAllocateInfo *,VkDe
 
 Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared_ptr<Resources> &r,
                const ttl::ReplayResources &ledger,const std::shared_ptr<ttl::LayerFrame> &frame,U i,
-               const ttl::ReplayOwners &context) {
+               const ttl::ReplayOwners &context,bool testRejections=true) {
     Game game(code,i!=0);
+    game.viewport.width=float(ledger.screen.width);
+    game.viewport.height=float(ledger.screen.height);
+    game.scissor.extent=ledger.screen;
     game.build(*r);
     auto vertex=std::make_shared<vk::GraphicsShader>();
     vertex->original=code.vertex;vertex->replayable=true;vertex->device=r->d;
@@ -36,7 +40,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
         return ttl::ReplayPipeline::build(game.graphics,game.state,game.batch,
             *frame->compatible(),code.mask,r->shapes[2],r,vk::api);
     };
-    if (i) {
+    if (testRejections && i) {
         ++game.graphics.pixelSource->rain->loadWord;
         CHECK(!build());
         game.graphics.pixelSource->rain=code.tap;
@@ -57,6 +61,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
         return ttl::Replay::freeze(recording,game.graphics,game.state,game.batch,
                                    prepared,sources,frame,opacity,&context);
     };
+    if (!testRejections) return freeze(ledger);
     const auto pins=recording.pins.size();
     checkDescriptors(game,*r,ledger,i,freeze);
     auto bad=ledger;
@@ -110,7 +115,7 @@ Ticket enqueue(vk::Recording &recording,const ReplayCode &code,const std::shared
     return result;
 }
 
-void run(Device &dev,const ReplayCode &code) {
+void installDispatch() {
     vk::api.DestroyPipelineLayout=vkDestroyPipelineLayout;
     vk::api.DestroyDescriptorSetLayout=vkDestroyDescriptorSetLayout;
     vk::api.CreateDescriptorPool=vkCreateDescriptorPool;
@@ -119,9 +124,13 @@ void run(Device &dev,const ReplayCode &code) {
     vk::api.UpdateDescriptorSets=vkUpdateDescriptorSets;
     vk::api.CreateShaderModule=vkCreateShaderModule;
     vk::api.DestroyShaderModule=vkDestroyShaderModule;
+    vk::api.CmdBindPipeline=vkCmdBindPipeline;
     vk::api.CmdBindIndexBuffer=vkCmdBindIndexBuffer;
     vk::api.CmdBindVertexBuffers=vkCmdBindVertexBuffers;
     vk::api.CmdBindDescriptorSets=vkCmdBindDescriptorSets;
+}
+
+void run(Device &dev,const ReplayCode &code) {
     const auto cmd=dev.cmd;
     vk::Recording recording;
     std::weak_ptr<Resources> witness;
@@ -208,6 +217,7 @@ int main(int argc,char **argv) {
         code.compile();
         inputChecks(code);
         samplerChecks();
+        batch::checkOracle();
         std::cout<<"Original, native lit and input policy checks passed\n";
         if (argc==2 && std::string_view(argv[1])=="--cpu") return 0;
         if (argc!=2 || std::string_view(argv[1])!="--gpu") return 77;
@@ -215,7 +225,9 @@ int main(int argc,char **argv) {
         {
             Device dev;
             dev.open(diagnostics);
+            installDispatch();
             run(dev,code);
+            batch::runPrepared(dev,code,enqueue);
         }
         std::cout<<"validationErrors="<<diagnostics.errors.load()<<" warnings="<<diagnostics.warnings.load()<<'\n';
         return diagnostics.errors || diagnostics.warnings?1:0;

@@ -12,9 +12,9 @@ std::weak_ptr<const Replay> Replay::freeze(vk::Recording &recording,const vk::Gr
     const vk::CommandState &s,const vk::BatchDraw &b,
     std::shared_ptr<const ReplayPipeline> verified,const ReplayResources &resources,
     std::shared_ptr<LayerFrame> frame,CaptureDraw opacity,const ReplayOwners *context) {
-    if (!verified || !verified->matches(g,s,b) || !resources.cmd || !resources.pool ||
-        (!resources.poolOwner && !ownedPool(recording,resources,resources.pool)) ||
-        !resources.uniformAlignment || !frame || !frame->compatible() ||
+    if (!verified || !verified->matches(g,s,b) || !resources.cmd ||
+        (resources.pool && !resources.poolOwner && !ownedPool(recording,resources,resources.pool)) ||
+        !resources.uniformAlignment || !frame ||
         frame->reserve(0)!=VK_SUCCESS ||
         !b.instances || !b.draw.count || b.maxVertex<0 || b.start>UINT32_MAX-(b.instances-1)) return {};
     auto input=ReplayInput::from(g.recipe->snapshot,g,s,b);
@@ -161,11 +161,11 @@ bool Replay::collect(const vk::GraphicsPipeline &g,const vk::CommandState &s,con
     return !context || rewrite(recording,*context,copies);
 }
 
-VkResult Replay::record(VkCommandBuffer command,const vk::Recording &recording,const vk::Loader &api) const {
-    if (cmd!=command || pinIndex>=recording.pins.size() || recording.pins[pinIndex].get()!=this ||
-        frame->reserve(0)!=VK_SUCCESS ||
-        !api.CmdBindDescriptorSets || !api.CmdBindVertexBuffers || !api.CmdBindIndexBuffer)
-        return VK_ERROR_INITIALIZATION_FAILED;
+bool Replay::current(VkCommandBuffer same,const vk::Recording &recording) const noexcept {
+    return cmd && same==cmd && pinIndex<recording.pins.size() && recording.pins[pinIndex].get()==this;
+}
+
+void Replay::bind(const vk::Loader &api) const noexcept {
     for (u32 i=0;i<sets.size();++i) {
         const auto &s=sets[i];
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline->layout->extended,
@@ -173,6 +173,13 @@ VkResult Replay::record(VkCommandBuffer command,const vk::Recording &recording,c
     }
     for (const auto &v:streams) api.CmdBindVertexBuffers(cmd,v.slot,1,&v.data.buffer,&v.data.offset);
     api.CmdBindIndexBuffer(cmd,ib.buffer,ib.offset,indexType);
+}
+
+VkResult Replay::record(VkCommandBuffer command,const vk::Recording &recording,const vk::Loader &api) const {
+    if (!current(command,recording) || !pool || frame->reserve(0)!=VK_SUCCESS ||
+        !api.CmdBindDescriptorSets || !api.CmdBindVertexBuffers || !api.CmdBindIndexBuffer)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    bind(api);
     return frame->record(*pipeline->capture,cmd,pool,draw);
 }
 }

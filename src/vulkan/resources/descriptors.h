@@ -35,6 +35,7 @@ struct Descriptor {
     VkDescriptorImageInfo image{};
     VkBufferView texel{};
     uint64_t samplerStamp{};
+    uint64_t bufferStamp{};
 };
 struct GameSet {
     VkDescriptorPool pool{};
@@ -138,6 +139,8 @@ struct PipelineLayout {
     VkPipelineLayout extended{};
     u32 extras{};
     std::array<std::shared_ptr<SetShape>,8> replayShapes{};
+    uint64_t restoreId{};
+    u32 restoreSets{};
     ~PipelineLayout() {
         if (extended) api.DestroyPipelineLayout(d,extended,nullptr);
         if (layout) api.DestroyPipelineLayout(d,layout,nullptr);

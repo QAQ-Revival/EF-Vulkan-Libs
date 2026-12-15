@@ -92,11 +92,16 @@ VkResult VKAPI_CALL onCreatePipelineLayout(VkDevice d,const VkPipelineLayoutCrea
                 if (api.CreatePipelineLayout(d,&more,nullptr,&clone->extended)!=VK_SUCCESS) clone->extended=nullptr;
             }
             std::unique_lock lock(rt->guard);
-            if (clone->extended && !ci->pNext && clone->extras<=clone->replayShapes.size())
-                for (u32 i=0;i<clone->extras;++i) {
+            if (!ci->flags && !ci->pNext && ci->setLayoutCount<=clone->replayShapes.size()) {
+                for (u32 i=0;i<ci->setLayoutCount;++i) {
                     auto shape=rt->desc.shapes.find(ci->pSetLayouts[i]);
                     if (shape!=rt->desc.shapes.end()) clone->replayShapes[i]=shape->second;
                 }
+                if (!ci->pushConstantRangeCount && ci->setLayoutCount) {
+                    clone->restoreId=++rt->nextResource;
+                    clone->restoreSets=ci->setLayoutCount;
+                }
+            }
             rt->layouts[*out]=clone;
         }
     }
@@ -123,6 +128,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         if (!out[i] || !info[i].pVertexInputState) continue;
         auto &input = *info[i].pVertexInputState;
         GraphicsPipeline layout{};
+        layout.restore=RestorePipeline::inspect(info[i],++rt->nextResource);
         std::shared_ptr<RenderPass> pass;
         auto found=rt->desc.passes.find(info[i].renderPass);
         if (found!=rt->desc.passes.end() && info[i].subpass<found->second->subpasses.size()) {

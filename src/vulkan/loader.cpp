@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "runtime.h"
 #include "hooks.h"
+#include "draw/restore_gate.h"
 #include <MinHook.h>
 #include <cstring>
 #include <type_traits>
@@ -75,6 +76,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ROUTE(CmdFillBuffer,"",false)
     PROMOTED(QueueSubmit2,KHR)
     ROUTE(CmdExecuteCommands,"",false)
+    ROUTE(EndCommandBuffer,"",false)
     ROUTE(SetLatencyMarkerNV,"",false)
 #undef PROMOTED
 #undef ROUTE
@@ -132,7 +134,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(GetDeviceQueue)
     ENTRY(GetDeviceQueue2)
 #undef ENTRY
-    return real;
+    return guardRestore<deviceLookup>(name,real);
 }
 
 PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice d, const char *name) {

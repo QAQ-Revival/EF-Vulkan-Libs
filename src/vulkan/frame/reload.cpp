@@ -34,6 +34,7 @@ void reload_scripts(bool pressed) {
     const auto activated=Clock::now();
     rt->kernels.prewarm(std::move(build.shaders));
     rt->replaySamplers.reload();
+    for (auto &[_,commands]:rt->commands) commands.restore.reject();
     reload_graphics(build.rulesChanged);
     const auto relinked=Clock::now();
     rt->reloadUI.store(true);

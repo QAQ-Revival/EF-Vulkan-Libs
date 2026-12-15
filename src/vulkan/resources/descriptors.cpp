@@ -95,7 +95,14 @@ static void track_write(GameSet &set,u32 index,VkDescriptorType type,const void 
     if (!data) return;
     auto &entry=set.values[index];
     entry.samplerStamp=0;
-    if (buffer_type(type)) memcpy(&entry.buffer,data,sizeof(entry.buffer));
+    entry.bufferStamp=0;
+    if (buffer_type(type)) {
+        memcpy(&entry.buffer,data,sizeof(entry.buffer));
+        if (dynamic(type)) {
+            auto buffer=rt->buffers.find(entry.buffer.buffer);
+            if (buffer!=rt->buffers.end()) entry.bufferStamp=buffer->second.serial;
+        }
+    }
     else if (image_type(type)) {
         memcpy(&entry.image,data,sizeof(entry.image));
         if (type==VK_DESCRIPTOR_TYPE_SAMPLER || type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
@@ -184,32 +191,52 @@ void onUpdateDescriptorSetWithTemplate(PFN_vkUpdateDescriptorSetWithTemplate nex
     }
     next(d,set,t,data);
 }
-static void track_sets(VkCommandBuffer cmd,u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
+static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32 n,const VkDescriptorSet *sets,
+                       u32 m,const u32 *offsets,bool complete=true) {
     if (active.load()) {
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
+        auto &trace=state.restore;
+        if (trace.epoch) {
+            const auto found=rt->layouts.find(layout);
+            if (!complete || found==rt->layouts.end() || !found->second->restoreId ||
+                first>=state.sets.size() || n>state.sets.size()-first) trace.reject();
+            else {
+                if (trace.layout!=found->second->restoreId) trace.versions={};
+                trace.layout=found->second->restoreId;
+                ++trace.revision;
+            }
+        }
         u32 pos=0;
         for(u32 i=0;i<n && first+i<state.sets.size();++i) {
             auto &binding=state.sets[first+i];
             binding={sets[i]};
             auto it=rt->desc.sets.find(sets[i]);
+            if (trace.epoch) {
+                if (it==rt->desc.sets.end()) trace.reject();
+                else trace.versions[first+i]=it->second.version;
+            }
             if (it==rt->desc.sets.end()) {if(m) pos=m; continue;}
             auto count=it->second.shape->dynamicCount;
             if (count && count<=m-pos) {
                 binding.offsets.assign(offsets+pos,offsets+pos+count);
                 pos+=count;
-            }
+            } else if (count) trace.reject();
         }
+        if (pos!=m) trace.reject();
     }
 }
 void VKAPI_CALL onCmdBindDescriptorSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,
         u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
-    if (point==VK_PIPELINE_BIND_POINT_GRAPHICS) track_sets(cmd,first,n,sets,m,offsets);
+    if (point==VK_PIPELINE_BIND_POINT_GRAPHICS) track_sets(cmd,layout,first,n,sets,m,offsets);
     api.CmdBindDescriptorSets(cmd,point,layout,first,n,sets,m,offsets);
 }
 void onCmdBindDescriptorSets2(PFN_vkCmdBindDescriptorSets2 next,VkCommandBuffer cmd,const VkBindDescriptorSetsInfo *i) {
     if (i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)
-        track_sets(cmd,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,i->pDynamicOffsets);
+        track_sets(cmd,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,
+                   i->pDynamicOffsets,!i->pNext && (i->stageFlags&VK_SHADER_STAGE_VERTEX_BIT) &&
+                   (i->stageFlags&VK_SHADER_STAGE_FRAGMENT_BIT));
+    else if (i->stageFlags&(VK_SHADER_STAGE_TASK_BIT_EXT|VK_SHADER_STAGE_MESH_BIT_EXT)) invalidateRestore(cmd);
     next(cmd,i);
 }
 

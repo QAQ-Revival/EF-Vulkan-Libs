@@ -49,10 +49,13 @@ void log_frame() {
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
         <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks
         <<" retained="<<script.poseKeeps<<'\n';
-    if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow)
+    if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow) {
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)
-               <<" unavailableGlow="<<std::exchange(rt->metrics.unavailableGlow,0ull)<<'\n';
+               <<" unavailableGlow="<<std::exchange(rt->metrics.unavailableGlow,0ull);
+        rt->metrics.glowMisses.append(rt->log);
+        rt->log<<'\n';
+    }
     if (rt->metrics.noFade) rt->log<<"nativeNoFade="<<std::exchange(rt->metrics.noFade,0ull)<<'\n';
     if (rt->metrics.screenFade || rt->metrics.screenOpacity || rt->metrics.screenCoverage)
         rt->log<<"visible modules distance="<<std::exchange(rt->metrics.screenFade,0u)

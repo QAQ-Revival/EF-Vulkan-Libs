@@ -116,22 +116,41 @@ VkResult LayerFrame::reserve(std::uint32_t calls) {
     return VK_SUCCESS;
 }
 
+void LayerFrame::rollback(std::uint32_t previousCount) noexcept {
+    if (previousCount>=count) return;
+    if (previousCount && count==maxPairs && tile && tile->offset()) slots[0]->releaseLoad();
+    VkDeviceSize giveBack=0;
+    while (count>previousCount) {
+        auto &slot=slots[--count];
+        giveBack+=slot->bytes();
+        slot.reset();
+    }
+    bytes-=giveBack;
+    budget->live.fetch_sub(giveBack);
+    if (budget->headroom!=VK_WHOLE_SIZE) budget->headroom+=giveBack;
+}
+
+LayerFrame::Step LayerFrame::step(std::uint32_t index) const noexcept {
+    const bool cropped=tile && tile->offset();
+    const bool load=index>=maxPairs;
+    const auto live=cropped?0:std::min(index,maxPairs-1);
+    return {slots[live].get(),cropped && index && !load?slots[index].get():nullptr,load};
+}
+
 VkResult LayerFrame::record(const Capture &capture,VkCommandBuffer cmd,VkDescriptorPool pool,
                             const CaptureDraw &draw) {
     if (!capture.validDraw(cmd,pool,draw)) return VK_ERROR_INITIALIZATION_FAILED;
     if (tile && !capture.acceptsTile(*tile,draw)) return VK_ERROR_FEATURE_NOT_PRESENT;
     auto rc=reserve(used+1);
     if (rc!=VK_SUCCESS) return rc;
-    const bool load=used==maxPairs;
-    const auto index=load?maxPairs-1:used;
-    const bool cropped=tile && tile->offset();
-    auto &live=*slots[cropped?0:index];
-    const Layer *previous=cropped && used && !load?slots[index].get():nullptr;
-    rc=capture.recordLayer(cmd,pool,live,draw,load,tile?&*tile:nullptr,previous);
-    if (rc==VK_SUCCESS && !load) {
-        if (previous) views[index-1]=previous->samples();
-        views[index]=live.samples();
-        ++used;
+    const auto [live,previous,load]=step(used);
+    rc=capture.recordLayer(cmd,pool,*live,draw,load,tile?&*tile:nullptr,previous);
+    if (rc==VK_SUCCESS) {
+        ++revision;
+        if (!load) {
+            if (previous) views[used-1]=previous->samples();
+            views[used++]=live->samples();
+        }
     }
     return rc;
 }

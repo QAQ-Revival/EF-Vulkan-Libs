@@ -74,6 +74,8 @@ struct ReplayInput {
 // selected fragment words. Never look up a capture by the IB hash or stride.
 class ReplayPipeline {
     friend class Replay;
+    friend struct ReserveFixture;
+    friend class PreparedBatch;
     VkPipeline original{},effective{};
     std::shared_ptr<vk::PipelineLayout> layout;
     std::shared_ptr<vk::PipelineRecipe> source;
@@ -92,6 +94,8 @@ public:
 };
 
 class Replay {
+    friend class PreparedBatch;
+    friend struct ReserveFixture;
     struct Stream {u32 slot;vk::Bound data;};
     VkCommandBuffer cmd{};
     VkDescriptorPool pool{};
@@ -104,6 +108,8 @@ class Replay {
     std::vector<vk::UseSet> sets;
     CaptureDraw draw;
     std::vector<Pin> owners;
+    bool current(VkCommandBuffer same,const vk::Recording &recording) const noexcept;
+    void bind(const vk::Loader &api) const noexcept;
     bool collect(const vk::GraphicsPipeline &,const vk::CommandState &,const vk::BatchDraw &,const ReplayResources &,
                  vk::Recording &,const ReplayOwners *);
     bool rewrite(vk::Recording &recording,const ReplayOwners &context,std::span<ReplayResources::Set> base);

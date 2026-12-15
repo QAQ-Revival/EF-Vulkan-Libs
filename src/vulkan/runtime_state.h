@@ -48,7 +48,8 @@ struct Runtime {
     size_t mirrorBytes{};
     std::chrono::steady_clock::time_point saved;
     u32 windowW=1,windowH=1;
-    std::unordered_map<VkCommandBuffer, VkCommandPool> pools;
+    struct CommandOwner {VkCommandPool pool{};bool primary{};};
+    std::unordered_map<VkCommandBuffer,CommandOwner> pools;
     std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
     DescriptorState desc;
     ttl::SamplerCache replaySamplers;
@@ -67,6 +68,12 @@ struct Runtime {
     std::atomic_bool watchRaster{};
     std::atomic_bool watchViewport{};
     std::atomic_bool watchVertices{};
+    std::atomic_bool watchRestore{};
+    // Caller holds guard. Only a subsequent successful primary begin may opt in.
+    void setRestoreTracking(bool enabled) {
+        if (watchRestore.exchange(enabled,std::memory_order_relaxed)!=enabled)
+            for (auto &[_,state]:commands) state.restore.reject();
+    }
     uint64_t nextResource{};
     uint64_t nextPosePass{};
     u32 frame=1,lastFrame=1;

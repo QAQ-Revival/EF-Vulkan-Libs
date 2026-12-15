@@ -42,6 +42,9 @@ struct Input {
     RedirectBatch *redirect{};
     // Set by an explicit, verified depth-copy completion, never by Present.
     bool redirectAfterCopy{};
+    // Unknown interfaces keep the offline VM behaviour. A known mismatch
+    // cannot alone justify replaying an otherwise untouched game draw.
+    bool allowImplicitGlow=true;
 };
 struct Glow {
     View texture;
