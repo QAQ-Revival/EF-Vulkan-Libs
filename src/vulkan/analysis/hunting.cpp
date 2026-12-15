@@ -11,8 +11,8 @@ std::string_view trim(std::string_view s) {
     auto first=s.find_first_not_of(" \t\r");
     return first==s.npos?std::string_view{}:s.substr(first,s.find_last_not_of(" \t\r")-first+1);
 }
-bool number(std::string_view text,u32 &value,int base) {
-    if (base==16 && text.starts_with("0x")) text.remove_prefix(2);
+template<class T> bool number(std::string_view text,T &value,int base) {
+    if (base==16 && (text.starts_with("0x") || text.starts_with("0X"))) text.remove_prefix(2);
     if (text.empty()) return false;
     const auto end=text.data()+text.size();
     auto result=std::from_chars(text.data(),end,value,base);
@@ -40,19 +40,30 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         } else if (name=="frames" && !frames) {
             if (!number(value,result.frames,10) || !result.frames || result.frames>4) return invalid;
             frames=true;
+        } else if (name=="kind" && !result.indexed && (value=="indexed" || value=="direct")) {
+            result.indexed=value=="indexed";
+        } else if (name=="base" && !result.base) {
+            int base{};
+            if (!number(value,base,10)) return invalid;
+            result.base=base;
         } else {
             auto dst=name=="ib"?&result.ib:name=="vs"?&result.vs:name=="ps"?&result.ps:
+                     name=="instances"?&result.instances:name=="outputs"?&result.outputs:
+                     name=="width"?&result.width:name=="height"?&result.height:
                      name=="count"?&result.count:name=="first"?&result.first:name=="start"?&result.start:nullptr;
             u32 n{};
             if (!dst || *dst || !number(value,n,name=="ib" || name=="vs" || name=="ps"?16:10)) return invalid;
             *dst=n;
         }
     }
+    if (result.indexed==false && (result.ib || result.base)) return invalid;
+    if (result.instances==0 || result.width==0 || result.height==0 || result.outputs>255u) return invalid;
     return enabled?result:invalid;
 }
 
 void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
-    filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;rows.clear();plain.store(false);
+    filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
+    inspected=unresolved=0;uninspected=0;
     std::ifstream file(base/"ef-vulkan-hunting.ini",std::ios::binary);
     if (!file) return;
     char bytes[4097];
@@ -65,39 +76,69 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
 
 void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide) {
     if (!filter.enabled) return;
+    pending=0;
     if (remaining) {
         if (focused) {
-            log<<"hunt begin frame="<<frame<<" matches="<<seen<<" records="<<recorded<<" dropped="<<dropped<<'\n'
+            log<<"hunt begin frame="<<frame<<" matches="<<seen<<" records="<<recorded<<" dropped="<<dropped
+               <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<'\n'
                <<rows<<"hunt end frame="<<frame<<std::endl;
             --remaining;
         } else remaining=0;
         rows.clear();seen=recorded=dropped=0;
+        inspected=unresolved=0;uninspected=0;
     }
     if (focused && capture && !previous) remaining=filter.frames;
     previous=focused && capture;
     suppress=focused && hide && filter.specific();
-    plain.store(active() && !filter.ib,std::memory_order_relaxed);
+    plain.store(active() && !filter.ib && !filter.base && filter.indexed!=true,std::memory_order_relaxed);
 }
 
-bool Hunting::consider(const CommandState &s,const DrawEvent &e) {
+u32 Hunting::indirect_limit(u32 count) {
+    if (!remaining) return 0;
+    const auto n=std::min(count,8192u-inspected);
+    inspected+=n;
+    uninspected+=count-n;
+    return n;
+}
+
+bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receipt) {
+    if (receipt) *receipt=0;
     if (!candidate(e.count,e.first,e.start) || (filter.ib && filter.ib!=e.hash)) return false;
+    if ((filter.instances && *filter.instances!=e.instances) || (filter.indexed && *filter.indexed!=e.indexed) ||
+        (filter.base && (!e.indexed || *filter.base!=e.base))) return false;
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
     const auto &p=found->second;
     if ((filter.vs && (!p.vs.stage || *filter.vs!=p.vs.fingerprint)) ||
         (filter.ps && (!p.ps.stage || *filter.ps!=p.ps.fingerprint))) return false;
+    const auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
+    if (filter.outputs && (!targets.known || targets.colors!=*filter.outputs)) return false;
+    if (filter.width || filter.height) {
+        const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
+        if ((filter.width && *filter.width!=extent.width) || (filter.height && *filter.height!=extent.height)) return false;
+    }
+    const bool skip=suppress && !e.preserved;
     if (remaining) {
+        pending=0;
         ++seen;
-        if (recorded>=4096 || rows.size()>=4u*1024*1024) ++dropped;
+        if (recorded>=4096 || rows.size()>=limit) ++dropped;
         else {
-            try {append(s,p,e,suppress);++recorded;}
+            try {
+                if (!append(s,p,e,skip)) {++dropped;return skip;}
+                ++recorded;
+                if (receipt && !skip) *receipt=pending=++sequence;
+            }
             catch (...) {++dropped;}
         }
     }
-    return suppress;
+    return skip;
 }
 
 void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start) {
+    dispatch_vertices(next,cmd,count,instances,first,start,0);
+}
+
+void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start,u32 indirect) {
     if (active.load() && count && instances) {
         const bool watch=count==3 && instances==1 && !first && !start && rt->watchDepthCopy.load(std::memory_order_relaxed);
         const bool hunt=rt->hunting.nonindexed();
@@ -106,8 +147,10 @@ void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u3
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);
         if (state!=rt->commands.end()) {
-            if (hunt && rt->hunting.consider(state->second,{count,instances,first,start})) return;
-            if (scripted && vertex_draw(cmd,state->second,count,instances,first,start)) return;
+            uint64_t receipt{};
+            if (hunt && rt->hunting.consider(state->second,{count,instances,first,start,0,false,{},indirect},&receipt)) return;
+            if (scripted && vertex_draw(cmd,state->second,count,instances,first,start,receipt)) return;
+            if (receipt) rt->hunting.resolve(receipt,{"original"});
             if (watch) observe_depth_copy(cmd,state->second);
         }
     }

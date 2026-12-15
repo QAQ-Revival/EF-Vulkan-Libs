@@ -432,7 +432,7 @@ ${end} = OpLabel\n
     imageInfo.extent={32,32,1};
     imageInfo.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     for (u32 i=0;i<2;++i) {
-        VK(vkCreateImage(d,&imageInfo,nullptr,&targets[i]));
+        VK(CreateImage(d,&imageInfo,nullptr,&targets[i]));
         vkGetImageMemoryRequirements(d,targets[i],&requirements);
         ma.allocationSize=requirements.size;
         for(ma.memoryTypeIndex=0;ma.memoryTypeIndex<mem.memoryTypeCount;++ma.memoryTypeIndex)
@@ -440,7 +440,7 @@ ${end} = OpLabel\n
         VK(vkAllocateMemory(d,&ma,nullptr,&storage[i]));
         VK(vkBindImageMemory(d,targets[i],storage[i],0));
         viewInfo.image=targets[i];
-        VK(vkCreateImageView(d,&viewInfo,nullptr,&views[i]));
+        VK(CreateImageView(d,&viewInfo,nullptr,&views[i]));
         refs[i]={i,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         attachments[i].format=imageInfo.format;
         attachments[i].samples=VK_SAMPLE_COUNT_1_BIT;
@@ -623,6 +623,11 @@ ${end} = OpLabel\n
     VK(vkEndCommandBuffer(discarded));
     // Record both passes of a second frame before the first presentation.
     // They must both see the incremented frame number exactly once.
+    std::filesystem::create_directories("gpu-case/hunting");
+    std::ofstream("gpu-case/hunting/ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\n";
+    std::ofstream diagnostics("gpu-case/hunting/frame.log");
+    auto &hunt=ef::vk::rt->hunting;
+    hunt.configure("gpu-case/hunting",diagnostics);
     VK(AllocateCommandBuffers(d,&ca,&cmd));
     VK(BeginCommandBuffer(cmd,&begin));
     VkDrawIndirectCommand viaBuffer{3,1,0,32};
@@ -642,6 +647,9 @@ ${end} = OpLabel\n
         CmdDrawIndexed(cmd,3,1,0,0,i-(queries-2)+1);
         vkCmdEndQuery(cmd,qp,i);
     }
+    // The preceding script advances the frame and samples window focus.
+    // Start the isolated capture after that boundary.
+    hunt.advance(1,diagnostics,true,true,false);
     CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
     // Keep the UV stream distinct from the position aliases in slots 0 and 2.
     const VkDeviceSize coordsOffset=offset+sizeof(vertices);
@@ -704,6 +712,18 @@ ${end} = OpLabel\n
     CmdDrawIndexed(cmd,3,1,9,0,4);
     vkCmdEndQuery(cmd,qp,queries);
     CmdDrawIndexed(cmd,3,1,9,0,3);
+    hunt.advance(2,diagnostics,true,false,false);
+    diagnostics.close();
+    std::ifstream recorded("gpu-case/hunting/frame.log");
+    const std::string rows(std::istreambuf_iterator<char>{recorded},{});
+    CHECK(rows.find("action=replace game=1 variant=0 custom=0 retained=1")!=rows.npos);
+    CHECK(rows.find("action=fallback failure=vertex packet=1")!=rows.npos);
+    CHECK(rows.find("action=fallback failure=custom packet=0")!=rows.npos);
+    CHECK(rows.find("custom=1 retained=0")!=rows.npos && rows.find("dropped=0")!=rows.npos);
+    CHECK(rows.find("target0=i")!=rows.npos && rows.find("target1=i")!=rows.npos);
+    const auto indirectRow=rows.find("indirect=0 recording=");
+    CHECK(indirectRow!=rows.npos);
+    CHECK(rows.find("action=replace game=2",indirectRow)<rows.find('\n',indirectRow));
     vkCmdEndRenderPass(cmd);
     depth.record(cmd,qp,depthQuery,meshUVQuery+1);
     CHECK(glow.record(d,mem,cmd,targets[0]));
@@ -796,8 +816,8 @@ ${end} = OpLabel\n
     DestroyDescriptorSetLayout(d,sl,nullptr);
     DestroyFramebuffer(d,fb,nullptr);
     for (u32 i=0;i<2;++i) {
-        vkDestroyImageView(d,views[i],nullptr);
-        vkDestroyImage(d,targets[i],nullptr);
+        DestroyImageView(d,views[i],nullptr);
+        DestroyImage(d,targets[i],nullptr);
         vkFreeMemory(d,storage[i],nullptr);
     }
     DestroyRenderPass(d,pass,nullptr);

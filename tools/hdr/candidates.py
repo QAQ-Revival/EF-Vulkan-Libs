@@ -100,6 +100,8 @@ class Graph:
         self.gaps = []
         self.swaps = {}
         for index, slots in enumerate(self.slots):
+            if self.rows[index].get("action") == "skip":
+                continue
             for slot, view in slots.items():
                 if not slot.startswith("target") or slot == "target8":
                     continue
@@ -133,6 +135,8 @@ class Graph:
             if gap >= 0 and self.gaps[gap] > index:
                 return finish("unresolved-intervening-target")
             row, slots = self.rows[index], self.slots[index]
+            if row.get("action") in ("replace", "append", "conditional"):
+                return finish("modified-draw-bindings")
             seq = index + 1
             note = notes.get(row["seq"], {})
             role, write = note.get("role"), note.get("write", "unknown")
@@ -233,6 +237,8 @@ def analyse(frame, notes=None, swap=None):
         return dict(report, blocked="sequence-gap")
     if any(row.get("suppressed", "0") != "0" for row in rows):
         return dict(report, blocked="contains-suppressed-draws")
+    if any(header.get(key, "0") != "0" for key in ("unresolvedIndirect", "uninspected")):
+        return dict(report, blocked="incomplete-indirect-draws")
     report["signature"] = signature(frame)
     review = (notes or {}).get(number)
     if review is not None and (not isinstance(review, dict) or review.get("signature") != report["signature"]):

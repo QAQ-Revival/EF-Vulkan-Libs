@@ -14,6 +14,11 @@ int main() {
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nib=x").valid);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\ncount=8\ncount=7").valid);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\ncount=8").specific());
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nkind=direct\nbase=0").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nkind=direct\nkind=indexed").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nbase=-2147483649").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\ninstances=0").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\noutputs=256").valid);
 
     const auto root=fs::path("hunting-case");
     fs::create_directories(root);
@@ -67,5 +72,36 @@ int main() {
     CHECK(!h.consider(s,{3,1,0,0}));
     h.advance(8,log,false,false,false);
     CHECK(!h.active() && log.str().find("hunt end frame=8")==text.npos);
+    std::ofstream(file)<<"[hunting]\nenabled=1\nkind=indexed\nib=0X100ABC\nbase=-3\ncount=9\nfirst=0\n"
+                       <<"instances=2\nwidth=64\nheight=32\noutputs=3\n";
+    h.configure(root,log);
+    h.advance(9,log,true,true,false);
+    CHECK(h.active() && !h.nonindexed());
+    s.huntRecording=111;
+    s.passScope.serial=3;
+    s.dynamicTargets.colors=3;
+    s.dynamicExtent={64,32};
+    uint64_t id{},next{};
+    CHECK(!h.consider(s,draw,&id) && id);
+    h.resolve(id,{"replace",nullptr,0,1,2,3,4,0});
+    h.resolve(id,{"duplicate"});
+    CHECK(!h.consider(s,{9,1,0,1,-3,true,0x100abc},&next) && !next);
+    CHECK(!h.consider(s,{9,2,0,1,0,true,0x100abc},&next) && !next);
+    s.dynamicExtent={32,64};
+    CHECK(!h.consider(s,draw,&next) && !next);
+    s.dynamicExtent={64,32};
+    s.dynamicTargets.colors=1;
+    CHECK(!h.consider(s,draw,&next) && !next);
+    s.dynamicTargets.colors=3;
+    CHECK(!h.consider(s,draw,&next) && next && next!=id);
+    h.resolve(id,{"stale"});
+    h.resolve(next,{"fallback","bindings",2});
+    h.advance(10,log,true,false,false);
+    text=log.str();
+    CHECK(text.find("frame=10 matches=2 records=2 dropped=0")!=text.npos);
+    CHECK(text.find("recording=111 pass=3")!=text.npos);
+    CHECK(text.find("action=replace game=4 variant=3 custom=1 retained=2")!=text.npos);
+    CHECK(text.find("action=fallback failure=bindings packet=2")!=text.npos);
+    CHECK(text.find("action=stale")==text.npos && text.find("action=duplicate")==text.npos);
     return 0;
 }

@@ -5,7 +5,22 @@
 #include <algorithm>
 
 namespace ef::vk {
-static bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
+std::optional<u32> index_hash(const CommandState &s,u32 first,u32 count,bool wanted) {
+    const u32 width=s.type==VK_INDEX_TYPE_UINT16?2:s.type==VK_INDEX_TYPE_UINT32?4:0;
+    auto ib=rt->buffers.find(s.ib.buffer);
+    if (!width || !count || ib==rt->buffers.end()) return {};
+    const auto end=(uint64_t(first)+count)*width;
+    if ((s.indexSize && end>s.indexSize) || s.ib.offset>ib->second.size || end>ib->second.size-s.ib.offset) return {};
+    const auto offset=s.ib.offset+uint64_t(first)*width,bytes=uint64_t(count)*width;
+    const auto local=local_indices(s);
+    const auto data=local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes);
+    if (data.size()!=bytes) {if (wanted) ++rt->metrics.unmapped;return {};}
+    if (wanted) ++rt->metrics.tested;
+    // Unsubmitted contents must never populate the shared per-frame memo.
+    return (local || !wanted)?ef::crc32c(data.data(),data.size()):region_crc(ib->second,offset,data);
+}
+
+static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int base,u32 start,u32 indirect) {
     std::unique_lock lock(rt->guard,std::try_to_lock);
     if (!lock) {
         const auto waiting=std::chrono::steady_clock::now();
@@ -26,32 +41,31 @@ static bool replace(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, in
     const bool wanted=rt->scripts.wants_draw(args);
     if (!wanted && !rt->hunting.candidate(count,first,start)) return false;
     auto &s = found->second;
-    auto inspect=[&](std::optional<u32> hash={}) {
-        return rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash});
-    };
-    const u32 width = s.type == VK_INDEX_TYPE_UINT16 ? 2 : s.type == VK_INDEX_TYPE_UINT32 ? 4 : 0;
-    auto ib = rt->buffers.find(s.ib.buffer);
-    if (!width || ib == rt->buffers.end()) return inspect();
-    const auto offset=s.ib.offset+uint64_t(first)*width, bytes=uint64_t(count)*width;
-    if (s.indexSize && (uint64_t(first)+count)*width>s.indexSize) return inspect();
-    const auto local=local_indices(s);
-    const auto data=local?local->read(offset,bytes):mapped_bytes({s.ib.buffer,offset},bytes);
-    if (data.size()!=bytes) {if (wanted) ++rt->metrics.unmapped;return inspect();}
-    if (wanted) ++rt->metrics.tested;
-    // Unsubmitted contents must never populate the shared per-frame memo.
-    const auto hash=(local || !wanted)?ef::crc32c(data.data(),data.size()):region_crc(ib->second,offset,data);
-    if (inspect(hash)) return true;
-    if (wanted && rt->scripts.interested(hash,args)) {
+    uint64_t hunt{};
+    const auto hash=index_hash(s,first,count,wanted);
+    if (rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash,indirect},&hunt)) return true;
+    if (!hash) {
+        if (hunt) rt->hunting.resolve(hunt,{"original","indices"});
+        return false;
+    }
+    if (wanted && rt->scripts.interested(*hash,args)) {
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
-        try { return scripted_draw(cmd,s,hash,args); }
-        catch (...) { ++rt->metrics.fallback;return false; }
+        try { return scripted_draw(cmd,s,*hash,args,hunt); }
+        catch (...) {
+            if (hunt) rt->hunting.resolve(hunt,{"fallback","exception"});
+            ++rt->metrics.fallback;return false;
+        }
     }
+    if (hunt) rt->hunting.resolve(hunt,{"original"});
     return false;
 }
 void VKAPI_CALL onCmdDrawIndexed(VkCommandBuffer cmd, u32 count, u32 instances, u32 first, int base, u32 start) {
+    dispatch_indexed(cmd,count,instances,first,base,start,0);
+}
+void dispatch_indexed(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int base,u32 start,u32 indirect) {
     ++rt->metrics.draws;
-    if (!count || !instances || !active.load() || !replace(cmd, count, instances, first, base, start))
+    if (!count || !instances || !active.load() || !replace(cmd,count,instances,first,base,start,indirect))
         api.CmdDrawIndexed(cmd, count, instances, first, base, start);
 }
 } // namespace ef::vk

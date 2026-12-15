@@ -20,6 +20,7 @@ struct CommandState {
     u32 indexed{};
     std::unique_ptr<IndexCommands> indices;
     uint64_t lastScript{};
+    uint64_t huntRecording{};
     ef::SampledDepth depth;
     RecordedRaster raster;
     std::optional<std::array<float,4>> blendConstants;

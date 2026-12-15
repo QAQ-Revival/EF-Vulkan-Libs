@@ -41,6 +41,18 @@ def reviewed(present="result=0"):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_observed_overrides_only_block_their_colour_path(self):
+        frame, notes = reviewed()
+        frame[2][1]["action"] = "replace"
+        notes["8"]["signature"] = candidates.signature(frame)
+        self.assertEqual(candidates.analyse(frame, notes)["paths"][0]["reason"], "modified-draw-bindings")
+        frame[2][1]["action"] = "fallback"
+        frame[2][3]["action"] = "skip"
+        notes["8"]["signature"] = candidates.signature(frame)
+        self.assertEqual(candidates.analyse(frame, notes)["paths"][0]["status"], "probe")
+        frame[1]["unresolvedIndirect"] = "1"
+        self.assertEqual(candidates.analyse(frame)["blocked"], "incomplete-indirect-draws")
+
     def test_float_to_float_boundary_under_reviewed_overlay(self):
         frame, notes = reviewed()
         raw, = candidates.analyse(frame)["paths"]

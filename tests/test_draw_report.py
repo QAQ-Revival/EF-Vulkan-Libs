@@ -46,6 +46,55 @@ hunt draw seq=1 target0=i7"""
         self.assertEqual(report.fingerprint("0x00A1BC"), "a1bc")
         self.assertFalse(report.parse(["hunt begin frame=4 records=20\n", "hunt end frame=4\n"]))
 
+    def test_sample_preserves_multiple_vertex_decisions_and_requested_work(self):
+        line = ("passes 85 1/1 a1bc[2+120] i=4+3 outputs=3 skip+10 "
+                "customVS=a1/0/game customVS=a1/1/invertY customVS=a1/7/keepY extent=2560x1440\n")
+        row = report.parse([line])[0][2][0]
+        self.assertEqual(row["customVS"], "a1/0/game,a1/1/invertY,a1/7/keepY")
+        self.assertEqual((row["custom"], row["retained"]), ("2", "1"))
+        self.assertEqual((row["requested"], row["planned"]), ("skip", "10"))
+        self.assertEqual((row["start"], row["instances"], row["width"]), ("4", "3", "2560"))
+        self.assertNotIn("action", row)
+
+    def test_trace_follows_mip_and_layer_and_ignores_non_writers(self):
+        rows = [{"seq": str(seq), "target0": target} for seq, target in enumerate((
+            "i1/8x8/10/0/2/0", "i1/4x4/10/1/2/0", "i1/8x8/10/0/0/0",
+            "i1/8x8/10/0/2/0", "i1/8x8/10/0/2/0", "swap9/8x8/28"))]
+        rows[3]["suppressed"] = "1"
+        rows[4]["action"] = "skip"
+        rows[5]["pst0.7"] = "i1/8x8/10/0/2/0"
+        self.assertEqual(report.trace(rows, "swap9"), [rows[0], rows[5]])
+        self.assertEqual(report.trace(rows, "i1", 1, 2), [rows[1]])
+        self.assertEqual(report.trace(rows, "i1", 1, 1), [])
+        item = report.resources(rows)[0]
+        self.assertEqual((item["reads"], item["writes"], item["omitted"]), (1, 3, 2))
+
+    def test_buffer_windows_do_not_guess_indexed_vertex_ranges(self):
+        row = dict(seq="1", kind="indexed", index="b1/8/30", first="5", count="3", indexBytes="2",
+                   vb0="b2/100/96/12", psb0="b9/0/7", **{"psb0.2": "b2/256/512"})
+        ib, vb, cb = report.buffers(row)
+        self.assertEqual((ib["drawOffset"], ib["drawBytes"]), (18, 6))
+        self.assertNotIn("drawOffset", vb)
+        self.assertEqual((cb["offset"], cb["size"]), (256, 512))
+        row.pop("index")
+        row["kind"] = "direct"
+        self.assertEqual(next(report.buffers(row))["drawOffset"], 160)
+        row["first"] = "6"
+        self.assertEqual(next(report.buffers(row))["range"], "outside-binding")
+
+    def test_interleaved_recordings_and_draw_failures(self):
+        base = {"recording": "8", "pass": "1", "target0": "i8/8x8/10/0/0/0"}
+        rows = [dict(base, action="replace", game="4", retained="1"), dict(base, recording="9", custom="2"),
+                dict(base, action="fallback", failure="vertex")]
+        first, second = report.passes(rows)
+        self.assertEqual(first["actions"], {"replace": 1, "fallback": 1})
+        self.assertEqual(first["failures"], {"vertex": 1})
+        self.assertEqual(first["packets"], {"game": 4, "custom": 0, "retained": 1, "variant": 0})
+        self.assertEqual(second["packets"]["custom"], 2)
+        self.assertEqual(second["targets"], ["i8"])
+        with self.assertRaises(ValueError):
+            report.passes([{"seq": "5"}])
+
 
 if __name__ == "__main__":
     unittest.main()

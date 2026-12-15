@@ -9,7 +9,7 @@
 #include <algorithm>
 
 namespace ef::vk {
-bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw) {
+bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt) {
     const auto [count,first,base,instances,start,vertices]=draw;
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
@@ -131,26 +131,35 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     Timing::Measure bindTimer{rt->metrics.bindCost};
     ++rt->metrics.scripted;
     if (result.failed) {
+        if (hunt) rt->hunting.resolve(hunt,{"fallback","script"});
         ++rt->metrics.fallback;
         if (result.reason.starts_with("skeleton ") && rt->metrics.reasons.size()<512)
             ++rt->metrics.reasons[result.reason];
         return false;
     }
     if (result.draws.empty()) {
+        if (hunt) rt->hunting.resolve(hunt,{result.skip?"skip":"original"});
         if (result.poses) s.poseGates.publish(*result.poses);
         if (result.skip) ++rt->metrics.skipped;
         return result.skip;
     }
-    if (!layout.fixed) {++rt->metrics.unavailable;return false;}
+    if (!layout.fixed) {
+        if (hunt) rt->hunting.resolve(hunt,{"fallback","pipeline"});
+        ++rt->metrics.unavailable;return false;
+    }
     ReplayScope replay(cmd,s,in,result);
     std::optional<PoseUploads> poses;
     if (result.poses && !result.poses->waits.empty()) {
         if (!result.skip || std::any_of(result.draws.begin(),result.draws.end(),
-                [](const auto &p){return bool(p.opacity);})) {++rt->metrics.fallback;return false;}
+                [](const auto &p){return bool(p.opacity);})) {
+            if (hunt) rt->hunting.resolve(hunt,{"fallback","pose-policy"});
+            ++rt->metrics.fallback;return false;
+        }
         poses.emplace(result.poses->waits);
     }
     std::vector<BatchDraw> batch(result.draws.size());
     for (size_t i=0;i<batch.size();++i) if (!prepare_packet(cmd,s,layout,in,result.draws[i],batch[i],poses?&*poses:nullptr)) {
+        if (hunt) rt->hunting.resolve(hunt,{"fallback",batch[i].step,i});
         if (rt->metrics.reasons.size()<512) {
             std::ostringstream msg;
             msg<<"ib="<<std::hex<<hash<<std::dec<<" count="<<count<<" draw="<<i<<" strides(game/mod)";
@@ -191,7 +200,10 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (!vertices && rt->metrics.sampleStart) sample_draw(s,layout,in,result,batch);
     if (poses) {
         auto original=poses->arm(cmd,s.poseGates,draw,batch);
-        if (!original) {++rt->metrics.fallback;return false;}
+        if (!original) {
+            if (hunt) rt->hunting.resolve(hunt,{"fallback","pose-guard"});
+            ++rt->metrics.fallback;return false;
+        }
         api.CmdDrawIndexedIndirect(cmd,original->buffer,original->offset,1,sizeof(VkDrawIndexedIndirectCommand));
     }
     if (result.poses) s.poseGates.publish(*result.poses);
@@ -213,6 +225,18 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         else if (result.draws[i].graphics) ++rt->metrics.customDraws;
     }
     replay.completed=true;
+    if (hunt) {
+        HuntResult report{poses?"conditional":result.skip?"replace":"append"};
+        for (size_t i=0;i<batch.size();++i) {
+            const auto &part=result.draws[i];
+            if (batch[i].keptMesh) ++report.retained;
+            else if (part.graphics && !part.blendConstants) ++report.custom;
+            else if (batch[i].pipeline) ++report.variant;
+            else ++report.game;
+            if (part.opacity && batch[i].indirect.buffer) ++report.layers;
+        }
+        rt->hunting.resolve(hunt,report);
+    }
     if (!poses) ++rt->metrics.replaced;
     return result.skip;
 }

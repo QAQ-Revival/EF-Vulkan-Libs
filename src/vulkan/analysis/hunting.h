@@ -10,7 +10,9 @@ namespace ef::vk {
 struct CommandState;
 struct GraphicsPipeline;
 struct DrawSelector {
-    std::optional<u32> ib,vs,ps,count,first,start;
+    std::optional<u32> ib,vs,ps,count,first,start,instances,width,height,outputs;
+    std::optional<int> base;
+    std::optional<bool> indexed;
     bool enabled{};
     unsigned frames=1;
     bool valid=true;
@@ -23,6 +25,15 @@ struct DrawEvent {
     int base{};
     bool indexed{};
     std::optional<u32> hash;
+    u32 indirect{}; // One-based position, zero for direct commands.
+    const char *preserved{};
+};
+
+struct HuntResult {
+    const char *action;
+    const char *failure{};
+    size_t packet{};
+    u32 custom{},retained{},variant{},game{},layers{};
 };
 
 // Opt-in, bounded recording. Only the cheap flag for non-indexed draws
@@ -32,8 +43,12 @@ class Hunting {
     bool previous{},suppress{};
     unsigned remaining{},seen{},recorded{},dropped{};
     std::string rows;
+    uint64_t sequence{},pending{};
+    u32 inspected{},unresolved{};
+    uint64_t uninspected{};
     std::atomic_bool plain{};
-    void append(const CommandState &,const GraphicsPipeline &,const DrawEvent &,bool skip);
+    static constexpr size_t limit=4u*1024*1024;
+    bool append(const CommandState &,const GraphicsPipeline &,const DrawEvent &,bool skip);
 public:
     void configure(const std::filesystem::path &base,std::ostream &log);
     void advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide);
@@ -44,6 +59,9 @@ public:
                (!filter.start || *filter.start==start);
     }
     bool nonindexed() const {return plain.load(std::memory_order_relaxed);}
-    bool consider(const CommandState &s,const DrawEvent &event);
+    void unknown_indirect() {if (remaining) ++unresolved;}
+    u32 indirect_limit(u32 count);
+    bool consider(const CommandState &s,const DrawEvent &event,uint64_t *receipt=nullptr);
+    void resolve(uint64_t receipt,const HuntResult &result) noexcept;
 };
 } // namespace ef::vk

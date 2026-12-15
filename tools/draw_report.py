@@ -13,9 +13,9 @@ import json
 import re
 from pathlib import Path
 
+from draw_views import IMAGE, ROUTES, buffers, images, passes, resources, trace
+
 PASS = re.compile(r"^passes (\d+) (\d+)/(\d+) ([0-9a-fA-F]+)\[(\d+)\+(\d+)\] (.*)$")
-IMAGE = re.compile(r"^(target\d+|[vp]st\d+\.\d+)$")
-IDENTITY = re.compile(r"^(?:i|v|swap)\d+$")
 
 
 def fields(text):
@@ -53,6 +53,19 @@ def parse(lines):
             if not samples or samples[-1][0] != frame:
                 samples.append((frame, {"sample": True}, []))
             row = fields(details)
+            # A repeated customVS field describes another packet of the same
+            # draw. A dict of the tokens alone keeps only the final packet.
+            custom = re.findall(r"(?:^|\s)customVS=(\S+)", details)
+            if custom:
+                row["customVS"] = ",".join(custom)
+                row["custom"] = str(sum(v.endswith(("/invertY", "/keepY")) for v in custom))
+                row["retained"] = str(sum(v.endswith("/game") for v in custom))
+            if decision := re.search(r"(?:^|\s)(skip|game|error)\+(\d+)(?:\s|$)", details):
+                row["requested"], row["planned"] = decision.groups()
+            if instances := re.fullmatch(r"(\d+)\+(\d+)", row.get("i", "")):
+                row["start"], row["instances"] = instances.groups()
+            if extent := re.fullmatch(r"(\d+)x(\d+)", row.get("extent", "")):
+                row["width"], row["height"] = extent.groups()
             row.update(ib=ib, first=first, count=count, repeats=a + "/" + b, kind="sample")
             samples[-1][2].append(row)
     # A submission may end the frame before or after the driver returns.
@@ -60,45 +73,6 @@ def parse(lines):
         if number in presents:
             header["presents"] = presents[number]
     return draws or samples
-
-
-def images(row):
-    for key, value in row.items():
-        if not IMAGE.fullmatch(key):
-            continue
-        name, *info = value.split("/")
-        if IDENTITY.fullmatch(name):
-            yield key, name, info
-
-
-def trace(rows, target):
-    """Trace the last preceding writer per resource in recording order.
-
-    A load/blend, an unobserved queue or a dropped record can hide other
-    dependencies. This is candidate evidence, never proof of HDR contents.
-    """
-    wanted = {target}
-    selected = []
-    for row in reversed(rows):
-        slots = list(images(row))
-        written = {name for key, name, _ in slots if key.startswith("target")}
-        if not wanted.intersection(written):
-            continue
-        selected.append(row)
-        wanted.difference_update(written)
-        wanted.update(name for key, name, _ in slots if not key.startswith("target"))
-    return list(reversed(selected))
-
-
-def resources(rows):
-    result = {}
-    for row in rows:
-        for key, name, info in images(row):
-            item = result.setdefault(name, {"image": name, "views": set(), "reads": 0, "writes": 0})
-            if info:
-                item["views"].add("/".join(info))
-            item["writes" if key.startswith("target") else "reads"] += 1
-    return [dict(item, views=",".join(sorted(item["views"]))) for item in result.values()]
 
 
 def fingerprint(value):
@@ -118,15 +92,34 @@ def main():
     p.add_argument("--all", action="store_true", help="include all captured frames")
     for key in ("ib", "vs", "ps"):
         p.add_argument("--" + key, type=fingerprint)
-    for key in ("first", "count", "start"):
+    numbers = ("first", "count", "start", "base", "instances", "width", "height", "outputs",
+               "recording", "pass", "seq", "indirect")
+    for key in numbers:
         p.add_argument("--" + key, type=int)
+    p.add_argument("--kind", choices=("indexed", "direct", "sample"))
+    p.add_argument("--action", choices=("replace", "append", "conditional", "fallback", "original", "skip", "suppress"))
+    p.add_argument("--failure")
+    p.add_argument("--route", choices=ROUTES, help="require at least one packet on this shader path")
+    p.add_argument("--custom-vs", action="store_true", help="keep ordinary samples with an explicit vertex decision")
     p.add_argument("--image")
+    p.add_argument("--mip", type=int)
+    p.add_argument("--layer", type=int)
+    p.add_argument("--buffer", help="buffer serial, e.g. b15")
     p.add_argument("--trace", action="store_true", help="show candidate image producers in recording order")
-    p.add_argument("--resources", action="store_true")
-    p.add_argument("--json", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--resources", action="store_true")
+    mode.add_argument("--buffers", action="store_true", help="list bound byte ranges and resolved draw windows")
+    mode.add_argument("--passes", action="store_true", help="summarise recorded render passes")
+    output = p.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--html", type=Path, help="save a standalone interactive draw and binding viewer")
     args = p.parse_args()
-    if args.trace and not args.image:
-        p.error("--trace requires --image")
+    if args.html and (args.buffers or args.passes or args.resources):
+        p.error("--html needs individual draws, omit summary options")
+    if args.html and (args.html.suffix.lower() != ".html" or args.html.resolve() == args.log.resolve()):
+        p.error("--html requires a separate .html output file")
+    if not args.image and (args.trace or args.mip is not None or args.layer is not None):
+        p.error("--trace, --mip and --layer require --image")
     with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
         frames = parse(stream)
     if not frames:
@@ -137,21 +130,47 @@ def main():
             p.error("frame not recorded")
     elif not args.all:
         frames = frames[-1:]
-    conditions = {k: str(getattr(args, k)) for k in ("ib", "vs", "ps", "count", "first", "start")
+    keys = ("ib", "vs", "ps", "kind", "action", "failure") + numbers
+    conditions = {k: str(getattr(args, k)) for k in keys
                   if getattr(args, k) is not None}
     result = []
     for frame, header, rows in frames:
-        if header.get("sample") and (args.resources or args.image):
-            p.error("image inspection requires a hunting capture")
+        if header.get("sample") and (args.resources or args.image or args.buffer or args.buffers or args.passes
+                                     or args.action or args.failure or args.route in ("game", "variant")):
+            p.error("requested detail requires a hunting capture")
         if args.trace:
-            rows = trace(rows, args.image)
+            rows = trace(rows, args.image, args.mip, args.layer)
         elif args.image:
-            rows = [row for row in rows if any(name == args.image for _, name, _ in images(row))]
+            rows = [row for row in rows if any(
+                name == args.image and (args.mip is None or len(info) > 2 and info[2] == str(args.mip))
+                and (args.layer is None or len(info) > 3 and info[3] == str(args.layer))
+                for _, name, info in images(row))]
         rows = [r for r in rows if all(r.get(k) == v for k, v in conditions.items())]
+        if args.custom_vs:
+            rows = [r for r in rows if "customVS" in r]
+        if args.route:
+            rows = [r for r in rows if r.get(args.route, "").isdecimal() and int(r[args.route]) > 0]
+        if args.buffer and not args.buffers:
+            rows = [r for r in rows if any(b["buffer"] == args.buffer for b in buffers(r))]
         if args.resources:
             rows = resources(rows)
+        elif args.buffers:
+            rows = [b for row in rows for b in buffers(row) if not args.buffer or b["buffer"] == args.buffer]
+        elif args.passes:
+            try:
+                rows = passes(rows)
+            except ValueError as exc:
+                p.error(str(exc))
         result.append({"frame": int(frame), "capture": header, "rows": rows})
-    if args.json:
+    if args.html:
+        for section in result:
+            for row in section["rows"]:
+                if views := list(buffers(row)):
+                    row["bindings"] = views
+        template = Path(__file__).with_name("draw_viewer.html").read_text(encoding="utf-8")
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        args.html.write_text(template.replace("__CAPTURE__", payload), encoding="utf-8")
+    elif args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         for section in result:

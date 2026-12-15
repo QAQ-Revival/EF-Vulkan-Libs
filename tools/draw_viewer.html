@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-SG">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>EFMI · Vulkan 绘制分析</title>
+<style>
+:root {color-scheme: dark; --line:#303946; --dim:#a7b4c6; --teal:#6de3ce; --panel:#171e28}
+* {box-sizing:border-box}
+body {max-width:1640px;margin:auto;padding:26px 4vw;background:#10151d;color:#edf3fc;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header,nav,footer {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1 {font-size:23px;letter-spacing:.5px;margin:0 12px 0 0}
+small {color:var(--teal);letter-spacing:1px}
+nav {margin:20px 0 12px}
+input,select,button {padding:8px 11px;background:#202936;color:inherit;border:1px solid #39475a;border-radius:6px;font:inherit}
+input {min-width:130px;flex:1}
+button,select {cursor:pointer}
+button:disabled {opacity:.4;cursor:default}
+button:hover:enabled,select:hover,:focus-visible {border-color:var(--teal);outline:none}
+#overview {color:var(--dim);padding:2px 0 14px}
+main {display:grid;grid-template-columns: minmax(0,1.5fr) minmax(320px,1fr);gap:16px}
+article,aside {background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:calc(100vh - 260px);min-height:310px}
+aside {padding:16px 20px;overflow-wrap:anywhere}
+table {width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+td,th {padding:10px 12px;border-bottom:1px solid var(--line);font-weight:400}
+th {position:sticky;top:0;color:var(--dim);background:#202936}
+tr[data-row] {cursor:pointer}
+tr[data-row]:hover {background:#212e3c}
+tr[aria-selected=true] {background:#18363a;box-shadow:inset 3px 0 var(--teal)}
+td,dd {font:13px/1.6 Consolas,"Microsoft YaHei",monospace}
+.warn {color:#ffc07f}
+.good {color:var(--teal)}
+h2 {font-size:16px;margin:0 0 10px}
+h3 {font-size:13px;color:var(--teal);margin:20px 0 8px;border-bottom:1px solid var(--line);padding-bottom:5px}
+dl {display:grid;grid-template-columns:minmax(82px,29%) 1fr;gap:6px 10px;margin:0}
+dt,footer,p {color:var(--dim)}
+dd {margin:0}
+dd button {padding:1px 5px;margin-right:6px;font:inherit}
+p {font-size:13px;margin:8px 0}
+footer {margin-top:12px}
+#page {margin-right:auto}
+@media(max-width:970px){main {grid-template-columns:1fr} article {max-height:44vh} aside {max-height:none}}
+</style>
+<header><h1>绘制分析</h1><small>EFMI · VULKAN</small></header>
+<nav>
+<select id="frame" aria-label="选择帧"><option value="">全部帧</option></select>
+<select id="act" aria-label="绘制决策"><option value="">全部决策</option></select>
+<select id="route" aria-label="着色器路径"><option value="">全部着色器路径</option></select>
+<input id="search" type="search" aria-label="筛选记录" placeholder="搜索 IB、着色器、资源编号或失败原因">
+<button id="clear">重置</button>
+</nav>
+<div id="overview" role="status"></div>
+<main>
+<article id="list"><table>
+<thead><tr><th>帧 / 序号</th><th>IB</th><th>起点 + 数量</th><th>绘制决策</th><th>着色器路径</th></tr></thead>
+<tbody id="body"></tbody>
+</table></article>
+<aside id="info"></aside>
+</main>
+<footer><span id="page"></span><button id="prev">上一页</button><button id="next">下一页</button></footer>
+<p id="note"></p>
+<script id="data" type="application/json">__CAPTURE__</script>
+<script>
+'use strict'
+const byId=id=>document.getElementById(id)
+const source=JSON.parse(byId('data').textContent)
+const names={original:"原绘制",replace:"替换",skip:"脚本跳过",append:"追加",conditional:"等待姿态",fallback:"整笔回退",suppress:"手动隐藏"}
+const paths={custom:"自定义",retained:"保留网格",game:"游戏管线",variant:"衍生管线"}
+const frame=byId('frame'),act=byId('act'),route=byId('route'),search=byId('search')
+const all=source.flatMap(f=>f.rows.map((r,i)=>({f,r,i})))
+const node=(parent,tag,text,style)=>{
+  const el=document.createElement(tag)
+  if(text!=null) el.textContent=text
+  if(style) el.className=style
+  return parent.appendChild(el)
+}
+const action=r=>r.kind==="sample"?"抽样":Object.hasOwn(names,r.action)?names[r.action]:"未记录"
+const labels=r=>Object.keys(paths).filter(k=>Number(r[k])>0).map(k=>paths[k]+" "+r[k]).join(" · ")||"—"
+for(const f of source) if(f.rows.length) frame.add(new Option("帧 "+f.frame+" · "+f.rows.length,f.frame))
+for(const [k,v] of Object.entries(names)) if(all.some(o=>o.r.action===k)) act.add(new Option(v,k))
+for(const [k,v] of Object.entries(paths)) if(all.some(o=>Number(o.r[k])>0)) route.add(new Option(v,k))
+if(source[0]?.capture.sample) act.hidden=true
+const size=100
+let page=0,rows=[],resource=""
+function detail(o){
+  const info=byId("info")
+  info.replaceChildren()
+  if(!o){node(info,"p","没有匹配的记录。");return}
+  const {f,r,i}=o
+  const title="帧 "+f.frame+" / "+(r.seq??i+1)+" · "+action(r)
+  node(info,"h2",title)
+  if(r.failure) {
+    const badPacket=["index","vertex","custom","effect","wide","constant-blend","bindings"].includes(r.failure)
+    const prefix=badPacket?"第 "+(Number(r.packet)+1)+" 个包 · ":""
+    node(info,"p",prefix+r.failure,"warn")
+  }
+  if(+r.retained) node(info,"p","自定义顶点程序未接管，保留了 Mod 网格和游戏顶点程序。","warn")
+  if(r.kind==="sample") node(info,"p","相邻帧命中 "+r.repeats+" 次。抽样只记录脚本请求和已识别的顶点路径。")
+  const group=title=>{node(info,"h3",title);return node(info,"dl")}
+  function pair(dl,k,v){
+    if(v==null)return
+    node(dl,"dt",k)
+    return node(dl,"dd",v)
+  }
+  const main=group("绘制参数")
+  if(r.recording) pair(main,"录制 / 通道",r.recording+" / "+r.pass)
+  pair(main,"来源",r.indirect!=null?"间接绘制 #"+r.indirect:r.kind==="indexed"?"索引绘制":r.kind==="direct"?"顶点绘制":"普通抽样")
+  if(r.preserved) pair(main,"保留原因",r.preserved)
+  if(r.width) pair(main,"尺寸",r.width+" × "+r.height)
+  pair(main,"IB",r.ib)
+  pair(main,"起点 / 数量",r.first+" / "+r.count)
+  pair(main,"基顶点",r.base)
+  if(r.instances) pair(main,"实例起点 / 数量",r.start+" / "+r.instances)
+  pair(main,"VS",r.vs)
+  pair(main,"PS",r.ps)
+  pair(main,"路径",labels(r))
+  if(r.layers>0) pair(main,"半透明候选",r.layers)
+  if(r.customVS) {
+    const dl=group("顶点程序")
+    for(const item of r.customVS.split(",")){
+      const [shader,slot,mode]=item.split("/")
+      pair(dl,"包 #"+slot,shader+" · "+(mode==="game"?"保留网格":mode))
+    }
+  }
+  function link(dl,k,id,text){
+    const dd=pair(dl,k,"")
+    const button=node(dd,"button",id)
+    button.title="筛选使用此资源的绘制"
+    button.onclick=()=>{resource=id;search.value=id;refresh()}
+    dd.append(document.createTextNode(text))
+  }
+  const images=Object.entries(r).filter(([k])=>/^(target\d+|[vp]st\d+\.\d+)$/.test(k))
+  if(images.length){
+    const dl=group("图像绑定")
+    for(const [slot,item] of images){
+      const [id,extent,fmt,mip,layer,hash]=item.split("/")
+      if(id==="-") pair(dl,slot,"未识别")
+      else link(dl,slot,id,[extent,fmt&&"DXGI "+fmt,mip&&"Mip "+mip,layer&&"层 "+layer,hash!=="0"&&hash].filter(Boolean).join(" · "))
+    }
+  }
+  if(r.bindings){
+    const dl=group("缓冲区范围（字节）")
+    for(const b of r.bindings) {
+      const text=b.offset+" + "+b.size+(b.stride?" · 步长 "+b.stride:"")
+      link(dl,b.slot,b.buffer,text)
+      if(b.drawOffset!=null) pair(dl,"本次引用",b.drawOffset+" + "+b.drawBytes)
+      if(b.range) pair(dl,"范围","超出绑定")
+    }
+  }
+  const extra=group("原始字段")
+  for(const [k,v] of Object.entries(r)) if(k!=="bindings") pair(extra,k,v)
+}
+function render(){
+  const body=byId("body")
+  body.replaceChildren()
+  byId("list").scrollTop=0
+  byId("prev").disabled=page===0
+  byId("next").disabled=(page+1)*size>=rows.length
+  byId("page").textContent=rows.length?"第 "+(page+1)+" / "+Math.ceil(rows.length/size)+" 页":"没有匹配的记录"
+  const shown=rows.slice(page*size,(page+1)*size)
+  for(const o of shown) {
+    const {r,f,i}=o
+    const tr=node(body,"tr")
+    tr.tabIndex=0
+    tr.dataset.row=i
+    tr.setAttribute("aria-selected","false")
+    node(tr,"td",f.frame+" / "+(r.seq??i+1))
+    node(tr,"td",r.ib||"—")
+    node(tr,"td",r.first+" + "+r.count)
+    node(tr,"td",action(r),r.action==="fallback"?"warn":r.action==="replace"?"good":"")
+    node(tr,"td",labels(r),+r.retained?"warn":"")
+    tr.onclick=()=>{
+      body.querySelector('[aria-selected=true]')?.setAttribute("aria-selected","false")
+      tr.setAttribute("aria-selected","true")
+      detail(o)
+      byId("info").scrollTop=0
+    }
+    tr.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();tr.click()}}
+  }
+  if(shown.length) body.firstChild.click()
+  else detail()
+}
+function refresh(){
+  const query=search.value.trim().toLowerCase()
+  page=0
+  rows=all.filter(({f,r})=>{
+    if(frame.value&&String(f.frame)!==frame.value)return false
+    if(act.value&&r.action!==act.value)return false
+    if(route.value&&!(Number(r[route.value])>0))return false
+    if(resource)return Object.entries(r).some(([k,v])=>
+      /^(index|vb\d+|target\d+|[vp]s[tb]\d+\.\d+)$/.test(k)&&v.split("/")[0]===resource)
+    return !query||Object.entries(r).some(([k,v])=>k!=="bindings"&&(k+"="+v).toLowerCase().includes(query))
+  })
+  const count=key=>rows.reduce((n,o)=>n+(Number(o.r[key])||0),0)
+  const fallback=rows.filter(o=>o.r.action==="fallback").length
+  byId("overview").textContent=[rows.length+" / "+all.length+" 条记录","自定义 "+count("custom")+" 包",
+    "保留网格 "+count("retained")+" 包",!source[0]?.capture.sample&&"整笔回退 "+fallback+" 次",
+    resource&&"资源 "+resource].filter(Boolean).join("　·　")
+  const gaps=source.filter(f=>!frame.value||String(f.frame)===frame.value).some(f=>
+    +f.capture.dropped||+f.capture.unresolvedIndirect||+f.capture.uninspected)
+  byId("note").textContent=source[0]?.capture.sample?"普通日志抽样按相邻两帧聚合。这里的数量只统计记录中明确标注的自定义顶点路径。":
+    (gaps?"采集存在漏记或未知间接参数。":"")+"资源是游戏传入的绑定，按录制顺序列出。点击资源编号可筛选关联绘制。"
+  render()
+}
+for(const select of [frame,act,route]) select.onchange=refresh
+search.oninput=()=>{resource="";refresh()}
+byId("clear").onclick=()=>{resource=frame.value=route.value=act.value=search.value="";refresh()}
+byId("prev").onclick=()=>{page--;render()}
+byId("next").onclick=()=>{page++;render()}
+refresh()
+</script>
+</html>

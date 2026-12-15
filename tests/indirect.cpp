@@ -114,8 +114,28 @@ int main() {
     writes.back().pattern=8;
     onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
     CHECK(forwarded==4 && rt->metrics.indirectDraws==1);
+    std::ofstream(dir/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\nvs=11\nps=22\ncount=18\n";
+    vs.fingerprint=0x11;
+    auto &ps=rt->pipelines[pipeline].ps;
+    ps.stage=VK_SHADER_STAGE_FRAGMENT_BIT;ps.fingerprint=0x22;
+    std::ostringstream log;
+    auto &hunt=rt->hunting;
+    hunt.configure(dir,log);
+    hunt.advance(5,log,true,true,true);
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    vs.drawIndex=true;
+    writes.pop_back();
+    writes.pop_back();
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    CHECK(forwarded==6 && rt->metrics.indirectDraws==1);
     // Later recordings cannot borrow arguments from an earlier submission.
     writes.clear();
     CHECK(!draws.load(writes,r,base,1,0));
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
+    hunt.advance(6,log,true,false,false);
+    const auto text=log.str();
+    CHECK(forwarded==7 && text.find("frame=6 matches=2 records=2 dropped=0 unresolvedIndirect=1")!=text.npos);
+    CHECK(text.find("suppressed=0 indirect=0 action=original preserved=draw-index")!=text.npos);
+    CHECK(text.find("preserved=unmatched")!=text.npos && text.find("suppressed=1")==text.npos);
     return 0;
 }

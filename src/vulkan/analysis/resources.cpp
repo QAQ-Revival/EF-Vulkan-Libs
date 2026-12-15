@@ -50,7 +50,7 @@ void stage(std::ostream &out,const CommandState &s,const Interface &shader,const
 }
 }
 
-void Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawEvent &e,bool skip) {
+bool Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawEvent &e,bool skip) {
     // Only append() implies a manual capture. active() also includes
     // suppression by itself, which must never start image enumeration.
     for (auto &[chain,surface]:rt->surfaces)
@@ -59,8 +59,14 @@ void Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawE
     out<<"hunt draw seq="<<seen<<" kind="<<(e.indexed?"indexed":"direct")
        <<" count="<<e.count<<" first="<<e.first<<" base="<<e.base<<" instances="<<e.instances
        <<" start="<<e.start<<" suppressed="<<skip;
+    if (skip) out<<" action=suppress";
+    if (e.indirect) out<<" indirect="<<(e.indirect-1);
+    if (e.preserved) out<<" action=original preserved="<<e.preserved;
+    if (s.huntRecording) out<<" recording="<<s.huntRecording<<" pass="<<s.passScope.serial;
     if (e.indexed) {
         if (e.hash) out<<" ib="<<std::hex<<*e.hash<<std::dec;
+        const u32 width=s.type==VK_INDEX_TYPE_UINT16?2:s.type==VK_INDEX_TYPE_UINT32?4:0;
+        if (width) out<<" indexBytes="<<width;
         out<<" index=";
         buffer(out,s.ib.buffer,s.ib.offset,s.indexSize?s.indexSize:VK_WHOLE_SIZE);
     }
@@ -70,6 +76,9 @@ void Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawE
         out<<'/'<<(p.dynamicStride?s.strides[i]:p.stride[i]);
     }
     auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
+    const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
+    if (extent.width && extent.height) out<<" width="<<extent.width<<" height="<<extent.height;
+    if (targets.known) out<<" outputs="<<targets.colors<<" depth="<<targets.depth;
     for (u32 i=0;i<targets.slots.size();++i) {
         auto view=attachment_view(s,targets,i);
         if (!view) continue;
@@ -79,6 +88,26 @@ void Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawE
     stage(out,s,p.vs,"vs");
     stage(out,s,p.ps,"ps");
     out<<'\n';
-    rows+=out.str();
+    auto row=out.str();
+    if (row.size()>limit-rows.size()) return false;
+    rows+=row;
+    return true;
+}
+
+// Both hooks hold the command-state lock. A script may end a frame or
+// reload before returning, so never attach a decision to a different row.
+void Hunting::resolve(uint64_t receipt,const HuntResult &r) noexcept {
+    if (!receipt || pending!=receipt || rows.empty()) return;
+    pending=0;
+    try {
+        std::ostringstream out;
+        out<<" action="<<r.action;
+        if (r.failure) out<<" failure="<<r.failure<<" packet="<<r.packet;
+        if (r.game || r.variant || r.custom || r.retained)
+            out<<" game="<<r.game<<" variant="<<r.variant<<" custom="<<r.custom
+               <<" retained="<<r.retained<<" layers="<<r.layers;
+        auto tail=out.str();
+        if (tail.size()<=limit-rows.size()) rows.insert(rows.size()-1,tail);
+    } catch (...) { /* The input record remains valid. */ }
 }
 } // namespace ef::vk

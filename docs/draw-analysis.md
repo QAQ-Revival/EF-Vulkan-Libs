@@ -18,19 +18,41 @@ To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC3
 
 ## Resource bindings
 
+Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.
+
 An indirect indexed draw can be resolved from inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Stride padding between indirect commands can be absent. A gap in a required field, an unknown GPU write or a shader that depends on the multi-draw index keeps the original indirect command. The runtime never waits for GPU readback to infer these arguments.
 
 ```powershell
 python tools/draw_report.py ef-vulkan.log --resources
 python tools/draw_report.py ef-vulkan.log --frame 102 --image i55
 python tools/draw_report.py ef-vulkan.log --image swap9 --trace --json
+python tools/draw_report.py ef-vulkan.log --buffer b1 --buffers
+python tools/draw_report.py ef-vulkan.log --recording 17 --pass 1 --passes
+python tools/draw_report.py ef-vulkan.log --action fallback --failure vertex
+python tools/draw_report.py ef-vulkan.log --html frame.html
 ```
 
 * `target0` through `target7` identify colour attachments. `target8` identifies depth or stencil.
 * `pst1.5` identifies a fragment image at descriptor set 1, binding 5. `vsb0.2` identifies a vertex buffer descriptor at set 0, binding 2. The first descriptor in each binding is shown.
 * Image entries use the order `image/extent/DXGI-format/mip/array-layer/hash`. A missing format or hash is shown as zero. Unresolved image views use a capture-local view number. Buffers use `buffer/offset/length`, followed by stride for vertex inputs.
 * The frame header in JSON can include `presents`. Each entry identifies the swapchain generation, image, index, extent, Vulkan format, colour space and driver result. A `groupResult` applies to the whole present call and cannot confirm success for an individual chain. A missing entry leaves the final image unconfirmed.
-* `--trace` walks back to the latest observed writer for each input in recording order. This helps locate candidate passes. It cannot establish submission order, load and blend dependencies, unseen writes, or the brightness of pixel values. An FP16 attachment alone cannot establish native HDR support.
+* `--trace` walks back to the latest observed writer for each input in recording order, matching the reported base mip and array layer. Specify `--mip` and `--layer` to select a view. Skipped draws cannot supply an image. This cannot establish submission order, load and blend dependencies, unseen writes, or the brightness of pixel values. An FP16 attachment alone cannot establish native HDR support.
+* `--buffers` shows the bound range and, when known, the byte window for index or direct vertex reads. Indexed vertex ranges require the index data and remain unspecified. The interactive HTML report can filter on a binding by clicking its serial number. It is self-contained and includes only the selected records.
+* `indirect` is the zero-based command index. Known arguments from unsplit indirect calls are recorded as `preserved` and cannot be suppressed. The runtime inspects up to 8,192 such arguments per frame. The frame header counts additional arguments in `uninspected` and unreadable calls in `unresolvedIndirect` before filtering. Neither contributes invented draws.
+
+## Reading decisions
+
+The `action` field distinguishes an original draw, an explicit skip, a manual suppression, a replacement, an appended batch, a conditional pose and a whole-draw fallback. Check `failure` and the zero-based `packet` on a failed batch. A missing decision can occur at a frame boundary. Counts describe recorded packets. Pose and translucency can still be decided later in the recording.
+
+| Filter | Meaning |
+| --- | --- |
+| `--route game` | A Mod packet uses the existing game pipeline. |
+| `--route variant` | A Mod packet uses a derived pipeline for material, state or layout changes. |
+| `--route custom` | The authored graphics pass was accepted. |
+| `--route retained` | A vertex override was rejected, but the verified Mod mesh remains with the game's vertex program. |
+| `--action fallback` | The batch was abandoned and the original draw was left in place. |
+
+For ordinary two-frame samples, use `--all --custom-vs --html outlines.html` to inspect every explicit vertex decision. These samples preserve repeated `customVS` entries, script requests and planned packet counts. They cannot establish whole-draw outcomes or resource dependencies.
 
 ## Redirected render targets
 
