@@ -23,6 +23,7 @@ SmallKernel recognize_kernel(std::string_view s) {
         h=(h^static_cast<unsigned char>(s[i]))*1099511628211ull;
     }
     switch(h) {
+    case 0x8ae08df12b30ba48ull: return SmallKernel::TextLayout;
     case 0xd08f0d46ea461137ull: return SmallKernel::WeightedBones;
     case 0x841ce14b52c275d0ull: return SmallKernel::PositionDelta;
     // Equivalent structured and typed variants with an unsigned t52 index.
@@ -90,7 +91,7 @@ static bool select_owner(Compute &cs) {
 }
 
 bool run_small(SmallKernel kernel,Compute &cs) {
-    if (kernel==SmallKernel::None) return false;
+    if (kernel==SmallKernel::None || kernel==SmallKernel::TextLayout) return false;
     if (!cs.groups[0] || !cs.groups[1] || !cs.groups[2]) return true;
     if (kernel==SmallKernel::WeightedBones) return weighted_bones(cs);
     if (kernel==SmallKernel::PositionDelta || kernel==SmallKernel::SparsePositionDelta)

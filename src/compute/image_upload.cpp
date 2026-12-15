@@ -98,6 +98,14 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if (fromFile || fromGame) {
+        // Keep only the advance table from the exact file generation
+        // uploaded here. Writes and game images never inherit this table.
+        if (fromFile && !write && t->width==256 && t->height==96 &&
+            (t->format==VK_FORMAT_B8G8R8A8_UNORM || t->format==VK_FORMAT_R8G8B8A8_UNORM) &&
+            t->components.r==VK_COMPONENT_SWIZZLE_IDENTITY) {
+            const auto red=t->format==VK_FORMAT_B8G8R8A8_UNORM?2u:0u;
+            t->glyphs=std::make_shared<GlyphWidths>(glyph_widths(mapped+pixels.levels[0].bufferOffset,red));
+        }
         CmdCopyBufferToImage(cmd,scratch,t->image,barrier.newLayout,t->mips,pixels.levels.data());
     } else if (old) {
         std::vector<VkImageCopy> copies(t->mips);

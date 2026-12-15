@@ -56,6 +56,7 @@ add_library(efrules STATIC
   src/efmi/rules.cpp src/efmi/rules.h
   src/efmi/shader_rule.h
   src/efmi/small_kernels.cpp src/efmi/small_kernels.h
+  src/efmi/text_layout.cpp src/efmi/text_layout.h
   src/efmi/file_version.cpp src/efmi/file_version.h
   src/efmi/weighted_bones.cpp src/efmi/weighted_bones.h
   src/efmi/views.cpp
@@ -271,7 +272,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup pose_status bind_correction shape_key sparse_shape proportions menu)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup pose_status bind_correction shape_key sparse_shape proportions menu text_layout)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)
@@ -396,7 +397,8 @@ add_test(NAME material_state COMMAND material_state_tests)
 add_executable(redirect_tests tests/redirect.cpp tests/redirect_probe.cpp tests/redirect_pixel.h)
 target_link_libraries(redirect_tests PRIVATE efrules)
 add_test(NAME redirect COMMAND redirect_tests)
-add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp tools/material_report.h tools/shader_report.h)
+add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp tools/material_report.h tools/shader_report.h
+  tools/reload_report.h tools/scene_inputs.h tools/scene_report.h tools/text_report.h)
 target_link_libraries(ef_audit PRIVATE efruntime)
 add_executable(host_graphics_tests tests/host_graphics.cpp)
 add_dependencies(host_graphics_tests efvulkan)

@@ -1,5 +1,6 @@
 #pragma once
 #include "efmi/image_file.h"
+#include "efmi/text_layout.h"
 #include <vulkan/vulkan.h>
 
 namespace ef {
@@ -18,6 +19,7 @@ struct Texture {
     VkImageView base{};
     VkDeviceMemory memory{};
     uint64_t allocation{},lastSampleMs{},fileGeneration{};
+    std::shared_ptr<const GlyphWidths> glyphs;
     VkFormat format{};
     VkComponentMapping components{};
     u32 width{},height{},mips=1;

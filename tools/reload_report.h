@@ -6,6 +6,15 @@
 #include <thread>
 
 namespace ef::audit {
+inline bool ready(ScriptReload &reload,const std::filesystem::path &mods) {
+    auto status=reload.poll(mods,true);
+    while (status==ScriptReload::Status::Working) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        status=reload.poll(mods,false);
+    }
+    return status==ScriptReload::Status::Ready;
+}
+
 // Read-only. Do not execute draws, save variables or load the game.
 inline int reload_report(const std::filesystem::path &mods,Kernels &kernels) {
     using Clock=std::chrono::steady_clock;
@@ -18,12 +27,7 @@ inline int reload_report(const std::filesystem::path &mods,Kernels &kernels) {
             scripts.load(mods);
             build.shaders=scripts.compute_files();
         } else {
-            auto status=reload.poll(mods,true);
-            while (status==ScriptReload::Status::Working) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                status=reload.poll(mods,false);
-            }
-            if (status!=ScriptReload::Status::Ready) return 4;
+            if (!ready(reload,mods)) return 4;
             start=Clock::now();
             kernels.reload();
             if (!reload.activate(scripts,build)) return 4;

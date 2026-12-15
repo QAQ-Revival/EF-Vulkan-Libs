@@ -1,8 +1,8 @@
 #pragma once
 
 namespace ef {
-// Native rendering half of the EFMI TextPrinter contract. The original
-// compute program still performs line wrapping and alignment.
+// Native rendering half of the EFMI TextPrinter contract. Both layout
+// paths emit the same line records for the vertex stage.
 inline constexpr char textShader[]=R"(
 Texture1D<float4> IniParams : register(t120);
 Texture2D<float4> atlas : register(t100);

@@ -61,7 +61,13 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
     }
     if (!it->second || !it->second->pipeline) return false;
     auto &k=*it->second;
-    if (k.small!=SmallKernel::None) {
+    if (k.small==SmallKernel::TextLayout) {
+        const auto &font=cs.inputs[100];
+        if (font.data && !font.viewFormat && !font.data->texture && !font.data->gamePixels && !font.data->file.empty()) {
+            auto atlas=ensure_image(font.data,false);
+            if (atlas && atlas->glyphs && layout_text(cs,*atlas->glyphs)) {++stats.small;return true;}
+        }
+    } else if (k.small!=SmallKernel::None) {
         const bool done=run_small(k.small,cs);
         if (k.small==SmallKernel::WeightedBones) ++(done?stats.cpuWeighted:stats.gpuWeighted);
         if (head_field_kernel(k.small)) ++(done?stats.cpuHead:stats.gpuHead);

@@ -65,3 +65,18 @@ For the recognised EFM TTL 0.57 passes, the live renderer records an opaque indi
 A changed image, a missing copy, a recording reset, an unverified binding or insufficient memory preserves the opaque draws. The first request can warm up state tracking. This path does not accept arbitrary redirected shaders. Present handles the back buffer only.
 
 The `TTL replay` line counts armed draws, completed layers (`composed`) and armed draws retained on retirement (`opaque`). The `ineligible`, `pipeline` and `resources` fields count failures before arming. Retirement can occur in a later reporting interval. Use `ttl_live_tests` for lifetime checks and `ttl_replay_tests --gpu` for matched and mismatched depth views, sample counts, pixel coverage and state restoration.
+
+## Replaying a group of Mods
+
+Build `ef_audit` with GPU tests enabled. The scene probe loads the active script tree once and selects distinct index ranges from the given subdirectories in argument order. It dispatches the scripts' compute programs on a separate Vulkan device. Use a trusted Mod library.
+
+```powershell
+ef_audit.exe <Mods> --scene-probe --steady=240 <folder1> <folder2>
+ef_audit.exe <Mods> --text-probe
+```
+
+The scene uses synthetic 3840×2160 inputs, including colour, shadow, depth and single-target passes, paired instances in both orders, solo intervals, the slash menu toggle and focus changes. The actual reload worker rebuilds the script tree between two identical runs. No settings are saved. A failed draw, a missing texture, a group with no solo packets or a different frame summary after reload fails the check.
+
+Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names the remaining GPU dispatches. File image bytes cover only the runtime's file texture cache.
+
+The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
