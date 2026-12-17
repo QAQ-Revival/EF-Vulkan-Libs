@@ -84,7 +84,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
-               <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex<<std::endl;
+               <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex
+               <<" shaderOverrides="<<stats.shaderOverrides<<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
         if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
         else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
         if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
@@ -109,6 +110,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->watchRaster.store(false,std::memory_order_relaxed);
         rt->watchViewport.store(false,std::memory_order_relaxed);
         rt->watchVertices.store(false,std::memory_order_relaxed);
+        rt->watchShaderCommands=false;
         rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
         rt->reloadKey=false;

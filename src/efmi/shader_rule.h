@@ -23,6 +23,11 @@ struct ShaderRule {
 struct ShaderCommands {
     std::uint32_t before{},after{};
 };
+struct ShaderHooks {
+    std::optional<float> vertex,pixel;
+    std::vector<ShaderCommands> commands;
+    bool skipOnly{};
+};
 struct ShaderIssue {
     std::string name,reason;
 };

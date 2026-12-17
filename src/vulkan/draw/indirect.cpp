@@ -47,11 +47,24 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
     auto &m=rt->metrics;
     ++m.indirectCalls;
     auto state=rt->commands.find(cmd);
+    const auto linked=state!=rt->commands.end() && rt->watchShaderCommands?
+        rt->pipelines.find(state->second.pipeline):rt->pipelines.end();
+    const bool shader=linked!=rt->pipelines.end() && linked->second.shader_commands();
+    const bool skipOnly=shader && linked->second.overrides->skipOnly &&
+        (!rt->scripts.defined("$\\efmiv1\\enable_mods") || rt->scripts.value("$\\efmiv1\\enable_mods")!=0);
     auto &miss=m.indirectMiss;
+    auto omit=[&] {
+        ++miss.shaderSkips;
+        draws.count=0;
+        return true;
+    };
     auto unresolved=[&](uint64_t &reason) {
         ++reason;
         ++m.indirectUnresolved;
         rt->hunting.unknown_indirect();
+        // A bare shader-wide skip has no draw parameters or side effects.
+        // Never evaluate conditions with guessed counts or a previous frame.
+        if (skipOnly) return omit();
         if (state!=rt->commands.end() && rt->hunting.arguments())
             sample_indirect(cmd,state->second,args,counter,count,stride,std::is_same_v<List,IndirectDraws>);
         return false;
@@ -76,8 +89,9 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
         ++miss.partial;
         rt->hunting.unknown_indirect();
     } else ++m.indirectKnown;
-    auto pipeline=rt->pipelines.find(s.pipeline);
+    auto pipeline=shader?linked:rt->pipelines.find(s.pipeline);
     if (pipeline==rt->pipelines.end() || !pipeline->second.fixed) {
+        if (skipOnly) return omit();
         if (rt->hunting.active()) observe(s,draws,"pipeline");
         return false;
     }
@@ -86,13 +100,16 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
     auto &vs=pipeline->second.vs;
     if (count>1 && (vs.stage!=VK_SHADER_STAGE_VERTEX_BIT || vs.drawIndex)) {
         ++m.indirectDrawIndex;
+        if (skipOnly) return omit();
         if (rt->hunting.active()) observe(s,draws,"draw-index");
         return false;
     }
     for (u32 i=0;i<count;++i) {
-        if (!draws.preserved(i) && wanted(draws[i])) {
+        if (!draws.preserved(i) && (shader || wanted(draws[i]))) {
             const auto preserved=draws.opaque.count();
-            miss.preserved+=preserved;
+            draws.omitOpaque=skipOnly;
+            if (skipOnly) miss.shaderRecords+=preserved;
+            else miss.preserved+=preserved;
             m.indirectDraws+=count-preserved;
             return true;
         }
@@ -113,7 +130,7 @@ void dispatch_mixed(const List &draws,VkCommandBuffer cmd,Bound args,u32 stride,
         }
         const auto first=i++;
         while (i<draws.count && draws.preserved(i)) ++i;
-        original(cmd,args.buffer,args.offset+VkDeviceSize(first)*stride,i-first,stride);
+        if (!draws.omitOpaque) original(cmd,args.buffer,args.offset+VkDeviceSize(first)*stride,i-first,stride);
     }
 }
 

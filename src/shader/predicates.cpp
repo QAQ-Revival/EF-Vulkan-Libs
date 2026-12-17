@@ -122,6 +122,7 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
         std::string evidence,vertexHeader;
         std::optional<std::string> inputHeader;
         auto &filter=vertex?result.vertex:result.pixel;
+        bool callbacks=false;
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
             if (rule.normal) {
@@ -164,8 +165,12 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
             if (rule.fade) result.fade=rule.fade;
             if (rule.single) {result.single=rule.single;result.shadowSlot=single.slot;}
             if (rule.compositePoint) {result.compositePoint=true;continue;}
-            if (rule.commands.before || rule.commands.after) result.commands.push_back(rule.commands);
+            if (rule.commands.before || rule.commands.after) {
+                callbacks=true;
+                result.commands.push_back(rule.commands);
+            }
         }
+        if (callbacks && !filter) filter=1.f;
     }
     return result;
 }

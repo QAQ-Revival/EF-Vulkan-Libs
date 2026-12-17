@@ -28,6 +28,7 @@ void pin_script(VkCommandBuffer cmd,GraphicsPipeline &layout,bool wide) {
 void reload_graphics(bool rulesChanged) {
     rt->watchViewport.store(rt->scripts.stats().graphicsPasses!=0,std::memory_order_relaxed);
     rt->watchVertices.store(rt->scripts.stats().vertexSelectors!=0,std::memory_order_relaxed);
+    rt->watchShaderCommands=false;
     rt->graphicsSources.clear();
     rt->desc.maskInputs.clear();
     if (rulesChanged) for (auto &[_,shader]:rt->desc.graphicsShaders)
@@ -39,6 +40,7 @@ void reload_graphics(bool rulesChanged) {
         p.normals.clear();
         p.normalBlends.clear();
         p.shaderMatches.reset();
+        rt->link_shaders(p);
         if (!rulesChanged) continue;
         // The original shader handle may already be gone. Recipe references
         // keep the source alive independently of the live module registry.

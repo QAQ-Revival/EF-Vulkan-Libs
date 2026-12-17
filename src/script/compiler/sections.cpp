@@ -148,6 +148,7 @@ void Compiler::load_file(const File &f) {
         if (s.name.starts_with("pool")) { load_pool(s); continue; }
         const auto key=program.intern("#section"+std::to_string(program.stats.sections));
         if (s.name.starts_with("key") || s.name.starts_with("preset")) { load_key(s,key,f.dir); continue; }
+        if (s.name.starts_with("shaderoverride")) {load_shader_override(s,key,f.dir);continue;}
         if (!command_section(s.name)) continue;
         if (s.name=="present" || s.name=="constants") {
             compile(key,s,f.dir);

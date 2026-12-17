@@ -63,6 +63,9 @@ hunt draw seq=1 target0=i7"""
         self.assertTrue(header["sample"])
         self.assertEqual((frame, rows[0]["count"], rows[0]["ib"]), ("50", "120", "a1bc"))
         self.assertEqual(report.fingerprint("0x00A1BC"), "a1bc")
+        self.assertEqual(report.shader_hash("0x05712E0CF5DF6C7C"), "05712e0cf5df6c7c")
+        with self.assertRaises(report.argparse.ArgumentTypeError):
+            report.shader_hash("f5df6c7c")
         self.assertFalse(report.parse(["hunt begin frame=4 records=20\n", "hunt end frame=4\n"]))
 
     def test_sample_preserves_multiple_vertex_decisions_and_requested_work(self):

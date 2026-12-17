@@ -123,6 +123,8 @@ function detail(o){
   if(r.instances) pair(main,"实例起点 / 数量",r.start+" / "+r.instances)
   pair(main,"VS",r.vs)
   pair(main,"PS",r.ps)
+  pair(main,"顶点覆盖哈希",r.vsHash)
+  pair(main,"片元覆盖哈希",r.psHash)
   if(!snapshots) pair(main,"路径",labels(r))
   if(r.layers>0) pair(main,"半透明候选",r.layers)
   if(r.customVS) {

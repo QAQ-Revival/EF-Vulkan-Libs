@@ -185,12 +185,16 @@ static bool changed_bindings(const Slots &slots) {
 
 Output Machine::execute(const Input &draw) {
     Output result;
-    auto it=program.triggers.find(draw.hash);
+    const auto it=program.triggers.find(draw.hash);
+    std::span<const Trigger> triggers;
+    if (draw.hash && it!=program.triggers.end()) triggers=it->second;
+    const auto overrides=draw.overrides?std::span<const ShaderCommands>(draw.overrides->commands):
+                                        std::span<const ShaderCommands>{};
     if (draw.redirectAfterCopy) {
         if (!draw.redirect || !program.stats.opaqueTranslucency || !program.translucency.composite ||
             !draw.resolve || draw.vertices!=3 || draw.count || draw.first || draw.base || draw.start || draw.instances!=1 ||
             draw.outputs!=1 || draw.depth) return result;
-    } else if (it==program.triggers.end()) return result;
+    } else if (triggers.empty() && overrides.empty()) return result;
     RedirectBatch::Scope redirects(draw.redirect);
     if (!redirects.owns(draw.redirect)) return result;
     // Clear the registers materialized by the last draw. Avoid building
@@ -239,8 +243,10 @@ Output Machine::execute(const Input &draw) {
         }
         // The same shader can serve native and legacy characters. Keep the
         // legacy material callbacks only for draws with a legacy participant.
-        result.nativeOnly=program.stats.nativeEntries && std::none_of(it->second.begin(),it->second.end(),
+        result.nativeOnly=program.stats.nativeEntries && !triggers.empty() && std::none_of(triggers.begin(),triggers.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
+        result.matched=!overrides.empty();
+        for (auto hook:overrides) run(hook.before);
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         if (!draw.single) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
@@ -248,7 +254,7 @@ Output Machine::execute(const Input &draw) {
             break;
         }
         collectingRoutes=true;
-        for (const auto &t:it->second) {
+        for (const auto &t:triggers) {
             if (!t.accepts(draw.arguments())) continue;
             result.matched=true;
             ++program.stats.matches;
@@ -265,9 +271,10 @@ Output Machine::execute(const Input &draw) {
                 result.skip=true;
             }
         }
-        for (const auto &t:it->second) if (t.post && t.accepts(draw.arguments())) run(t.post);
+        for (const auto &t:triggers) if (t.post && t.accepts(draw.arguments())) run(t.post);
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
+        for (auto hook:overrides) if (hook.after) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
         if ((aborted && redirects.pending()) || !redirects.finish(draw,result,frameNo)) throw KeepOriginal{};
     } catch (const KeepOriginal &) {

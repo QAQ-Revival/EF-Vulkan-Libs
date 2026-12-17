@@ -52,7 +52,8 @@ void reload_scripts(bool pressed) {
     if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
         <<" unrecognised="<<stats.uidConflicts<<'\n';
     rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries
-           <<" fallbackPacks="<<stats.fallbackPacks<<std::endl;
+           <<" fallbackPacks="<<stats.fallbackPacks<<" shaderOverrides="<<stats.shaderOverrides
+           <<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
     if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
     else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
     if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);

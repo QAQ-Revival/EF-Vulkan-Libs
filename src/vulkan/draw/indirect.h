@@ -13,11 +13,13 @@ struct IndirectList {
     size_t offset{};
     u32 count{},stride{};
     std::bitset<256> opaque;
+    bool omitOpaque{};
     bool preserved(u32 i) const {return i<opaque.size() && opaque[i];}
 
     bool load(std::span<const IndexWrite> writes,const Region &buffer,Bound range,u32 draws,u32 step,
               bool allowMixed=false) {
         opaque.reset();
+        omitOpaque=false;
         if (!draws || (draws>1 && (step<sizeof(Draw) || step%4))) return false;
         const auto length=VkDeviceSize(draws-1)*step+sizeof(Draw);
         auto p=read(writes,buffer,range,length);

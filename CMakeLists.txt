@@ -88,6 +88,7 @@ add_library(efrules STATIC
   src/script/compiler/parser.cpp
   src/script/compiler/sections.cpp
   src/script/compiler/shader_rules.cpp
+  src/script/compiler/shader_override.cpp
   src/script/compiler/mask_rule.cpp
   src/script/compiler/dxbc_tokens.h src/script/compiler/fade_rule.cpp
   src/script/compiler/single_rule.cpp
@@ -321,6 +322,9 @@ add_executable(indirect_tests tests/indirect.cpp)
 target_compile_definitions(indirect_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(indirect_tests PRIVATE efruntime user32)
 add_test(NAME indirect COMMAND indirect_tests)
+add_executable(shader_override_tests tests/shader_override.cpp)
+target_link_libraries(shader_override_tests PRIVATE efrules)
+add_test(NAME shader_override COMMAND shader_override_tests)
 add_executable(ttl_reserve_tests tests/ttl_reserve.cpp tests/reserve_dispatch.h tests/restore_fixture.h)
 target_compile_definitions(ttl_reserve_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(ttl_reserve_tests PRIVATE efruntime user32)
@@ -448,7 +452,7 @@ if(EF_GPU_TEST)
   target_link_libraries(shader_declarations_tests PRIVATE efruntime d3dcompiler)
   add_test(NAME shader_declarations COMMAND shader_declarations_tests)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
-    tests/indirect_capture_fixture.h
+    tests/indirect_capture_fixture.h tests/shader_override_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)

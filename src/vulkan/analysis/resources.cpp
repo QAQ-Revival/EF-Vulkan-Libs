@@ -2,6 +2,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/resources/texel_views.h"
 #include <sstream>
+#include <iomanip>
 
 namespace ef::vk {
 namespace {
@@ -35,6 +36,8 @@ void buffer(std::ostream &out,VkBuffer handle,VkDeviceSize offset,VkDeviceSize r
 void stage(std::ostream &out,const CommandState &s,const Interface &shader,const char *name) {
     if (!shader.stage) return;
     out<<' '<<name<<'='<<std::hex<<shader.fingerprint<<std::dec;
+    if (shader.moduleHash) out<<' '<<name<<"Hash="<<std::hex<<std::setfill('0')<<std::setw(16)
+                             <<shader.moduleHash<<std::setfill(' ')<<std::dec;
     for (auto &slot:shader.bindings) {
         u32 dynamic{};
         auto value=descriptor(s,slot,dynamic);

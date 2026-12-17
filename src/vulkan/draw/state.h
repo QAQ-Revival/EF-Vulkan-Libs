@@ -58,6 +58,8 @@ struct GraphicsPipeline {
     std::array<u32,128> materialFormats{};
     ef::Interface vs,ps;
     std::optional<ShaderMatches> shaderMatches;
+    std::shared_ptr<const ShaderHooks> overrides;
+    bool shader_commands() const {return overrides && !overrides->commands.empty();}
     std::shared_ptr<GraphicsShader> pixelSource;
     std::shared_ptr<PipelineLayout> layout;
     std::shared_ptr<PipelineRecipe> recipe;

@@ -4,6 +4,21 @@ Run `ef_audit.exe <Mods> --shader-probe` to list rejected groups and check predi
 
 ## Selection
 
+An exact `[ShaderOverride]` uses the Vulkan bridge's 16-digit hash. The runtime computes FNV-1 with a zero seed over the original SPIR-V bytes before applying any visibility or material edits. Copy `vsHash` or `psHash` from a [draw capture](draw-analysis.md). The shorter `vs` and `ps` values are CRC32C fingerprints. DX11 bytecode for similar source generally has a different hash.
+
+```ini
+[ShaderOverrideExample]
+hash=05712e0cf5df6c7c
+filter_index=17
+if index_count == 3
+    handling=skip
+endif
+```
+
+The hash above illustrates the syntax. Use the value from the target program. A matching vertex or pixel section can run even on a draw with no readable index or vertex buffer. Pre commands run in vertex and pixel order before geometry callbacks. Post commands run after those callbacks. A filter-only section makes the index available to scripts without forcing execution of every draw. The default index is 1. Zero is a valid explicit index. An unmatched bound shader reads as positive zero and an unbound shader reads as negative zero.
+
+Commands for the same hash are appended in load order, and the last explicit filter wins. The runtime counts duplicate hashes in `shaderConflicts` unless all participating sections allow duplicates or one opts into `overrule`. Use command-list `if` for conditions. A malformed hash, `condition`, `match_*`, `model`, `depth_filter` or `disable_scissor` rejects the section. F10 relinks the commands against retained pipeline hashes.
+
 A fragment group with explicit `SpirvPattern` sections uses those sections in order. A failed step discards all edits for that group. Groups with `vk_material_textures` use their texture assignments and draw callbacks. Declaration and sampling predicates without rewrites only run when the shader interface and sampled channels provide the required evidence.
 
 For direct 2D samples the compiler tracks which original components reach reads and output stores. Overwriting a lane removes it from later uses while preserving earlier reads. Multiplication and interpolation can forward channels from one sample. Branches must agree on both the sample and the surviving lanes. An unresolved consumer or an ambiguous combination of samples blocks a first-sample decision.

@@ -126,7 +126,8 @@ void log_frame() {
                <<" drawIndex="<<std::exchange(m.indirectDrawIndex,0ull)
                <<" state="<<miss.state<<" counter="<<miss.counter<<" writable="<<miss.writable
                <<" usage="<<miss.usage<<" noWrites="<<miss.noWrites<<" unknownBytes="<<miss.unknownBytes
-               <<" partial="<<miss.partial<<" preserved="<<miss.preserved<<'\n';
+               <<" partial="<<miss.partial<<" preserved="<<miss.preserved
+               <<" shaderSkips="<<miss.shaderSkips<<" shaderRecords="<<miss.shaderRecords<<'\n';
     }
     if (m.deferred || m.immediate || m.builtVariants || m.failedVariants || m.variantFirstUse.ns)
         rt->log<<"variants deferred="<<std::exchange(m.deferred,0ull)<<" immediate="<<std::exchange(m.immediate,0ull)

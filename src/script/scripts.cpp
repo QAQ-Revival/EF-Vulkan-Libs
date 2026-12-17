@@ -76,6 +76,28 @@ bool Scripts::interested(u32 hash,const DrawArgs &draw) const {
     for (auto &t:it->second) if (t.accepts(draw)) return true;
     return false;
 }
+std::shared_ptr<const ShaderHooks> Scripts::shader_overrides(uint64_t vertex,uint64_t pixel) const {
+    const auto &program=impl->program;
+    if (program.shaderOverrides.empty()) return {};
+    std::shared_ptr<ShaderHooks> hooks;
+    bool onlySkip=true;
+    for (bool vs:{true,false}) {
+        const auto match=program.shaderOverrides.find(vs?vertex:pixel);
+        if (match==program.shaderOverrides.end()) continue;
+        if (!hooks) hooks=std::make_shared<ShaderHooks>();
+        const auto &group=match->second;
+        (vs?hooks->vertex:hooks->pixel)=group.filter;
+        for (auto id:group.ids) {
+            const auto &list=program.lists.at(id);
+            if (list.code.empty() && !list.post) continue;
+            hooks->commands.push_back({id,list.post});
+            if (list.post || list.code.size()!=1 || list.code.front().op!=script::Op::Skip ||
+                list.code.front().a) onlySkip=false;
+        }
+    }
+    if (hooks) hooks->skipOnly=onlySkip && !hooks->commands.empty();
+    return hooks;
+}
 Output Scripts::execute(const Input &draw) { return impl->execute(draw); }
 const Statistics &Scripts::stats() const { return impl->program.stats; }
 bool Scripts::defined(string n) const {return impl->program.names.contains(script::lower(n));}

@@ -15,6 +15,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
+    in.overrides=layout.overrides.get();
     if (rt->scripts.stats().features.posePass)
         in.posePass=s.poseGates.identity(rt->nextPosePass);
     if (rt->scripts.stats().uidLegacy) {
@@ -68,11 +69,12 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
             if (matched.single->role==SingleShadow::Diffuse) in.materials[0]=matched.shadowSlot;
             else in.discardSlot=matched.shadowSlot;
         }
-        if (matched.vertex) in.vertexFilter=*matched.vertex;
-        if (matched.pixel && in.pixelFilter==-1.f) in.pixelFilter=*matched.pixel;
+        if (matched.vertex) {in.vertexFilter=*matched.vertex;in.vertex.filterSet=true;}
+        if (matched.pixel && in.pixelFilter==-1.f) {in.pixelFilter=*matched.pixel;in.pixel.filterSet=true;}
     }
     auto declare=[](auto &shader,auto &sizes,auto &stage) {
         stage.declared=true;
+        stage.bound=shader.stage!=0;
         for(size_t i=0;i<shader.cb.size() && i<sizes.size();++i) {
             auto &r=shader.cb[i];
             sizes[i]=(r.used+15)/16;

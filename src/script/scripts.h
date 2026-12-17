@@ -20,7 +20,7 @@ struct Input {
     struct Stage {
         std::array<u32,128> type{},stride{},dimension{};
         std::array<u32,16> cbType{};
-        bool declared{};
+        bool declared{},bound{},filterSet{};
     };
     Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};
@@ -47,6 +47,7 @@ struct Input {
     // cannot alone justify replaying an otherwise untouched game draw.
     bool allowImplicitGlow=true;
     bool auxiliaryGlow{};
+    const ShaderHooks *overrides{};
 };
 struct Glow {
     View texture;
@@ -105,6 +106,7 @@ struct MaterialFeatures {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
+    size_t shaderOverrides{},shaderConflicts{};
     size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
     size_t maskRules{},fadeRules{},singleRules{},materialRules{},normalRules{};
@@ -168,6 +170,7 @@ public:
     }
     float material_filter(bool shadow) const;
     bool wants_draw(const DrawArgs &draw) const;
+    std::shared_ptr<const ShaderHooks> shader_overrides(uint64_t vertex,uint64_t pixel) const;
     bool wants_draw(u32 count,u32 first,int base) const {return wants_draw(DrawArgs{count,first,base});}
     Output execute(const Input &draw);
     const Statistics &stats() const;

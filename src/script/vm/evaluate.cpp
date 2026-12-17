@@ -39,8 +39,18 @@ float Machine::read(Id id) {
     }
     if (n=="true") return 1;
     if (n=="frame_number") return float(frameNo);
-    if (n=="vs") return input?input->vertexFilter:-1;
-    if (n=="ps") return input?input->pixelFilter:-1;
+    if (n=="vs" || n=="ps") {
+        if (!input) return -0.f;
+        const auto vertex=n=="vs";
+        if (auto *hooks=input->overrides) {
+            const auto &value=vertex?hooks->vertex:hooks->pixel;
+            if (value) return *value;
+        }
+        const auto &stage=vertex?input->vertex:input->pixel;
+        const auto filter=vertex?input->vertexFilter:input->pixelFilter;
+        if (stage.filterSet || filter!=-1.f) return filter;
+        return stage.bound?0.f:-0.f;
+    }
     if (int i=n=="od"?8:slot(n,"o",8);i>=0) {
         if ((input && input->redirect) || (drawing && drawing->graphics &&
             (drawing->graphics->redirected || drawing->graphics->target.secondaryMask))) {

@@ -39,19 +39,22 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
     if (rt->uiProbe.sampling()) rt->uiProbe.observe(cmd,found->second,count,instances,first,base,start);
     const DrawArgs args{count,first,base,instances,start};
     const bool wanted=rt->scripts.wants_draw(args);
-    if (!wanted && !rt->hunting.candidate(count,first,start)) return false;
     auto &s = found->second;
+    auto pipeline=rt->watchShaderCommands?rt->pipelines.find(s.pipeline):rt->pipelines.end();
+    const bool shader=pipeline!=rt->pipelines.end() && pipeline->second.shader_commands();
+    const bool capture=rt->hunting.candidate(count,first,start);
+    if (!wanted && !capture && !shader) return false;
     uint64_t hunt{};
-    const auto hash=index_hash(s,first,count,wanted);
+    const auto hash=wanted || capture?index_hash(s,first,count,wanted):std::optional<u32>{};
     if (rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash,indirect},&hunt)) return true;
-    if (!hash) {
+    if (!hash && !shader) {
         if (hunt) rt->hunting.resolve(hunt,{"original","indices"});
         return false;
     }
-    if (wanted && rt->scripts.interested(*hash,args)) {
+    if (shader || (wanted && rt->scripts.interested(*hash,args))) {
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
-        try { return scripted_draw(cmd,s,*hash,args,hunt); }
+        try { return scripted_draw(cmd,s,hash.value_or(0),args,hunt); }
         catch (...) {
             if (hunt) rt->hunting.resolve(hunt,{"fallback","exception"});
             ++rt->metrics.fallback;return false;

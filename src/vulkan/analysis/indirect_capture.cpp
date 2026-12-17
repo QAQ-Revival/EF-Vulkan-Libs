@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <iomanip>
 #include <sstream>
 
 namespace ef::vk {
@@ -134,6 +135,8 @@ void sample_indirect(VkCommandBuffer cmd,const CommandState &s,Bound args,Bound 
            <<" batch="<<batch.requests.size()+1<<" kind="<<(indexed?"indexed":"direct")<<" observed=passEnd";
         if (p.vs.stage) out<<" vs="<<std::hex<<p.vs.fingerprint<<std::dec;
         if (p.ps.stage) out<<" ps="<<std::hex<<p.ps.fingerprint<<std::dec;
+        if (p.vs.moduleHash) out<<" vsHash="<<std::hex<<std::setfill('0')<<std::setw(16)<<p.vs.moduleHash<<std::dec;
+        if (p.ps.moduleHash) out<<" psHash="<<std::hex<<std::setfill('0')<<std::setw(16)<<p.ps.moduleHash<<std::dec;
         if (counter.buffer) out<<" counter=b"<<counterSerial<<'/'<<counter.offset<<"/4";
         const auto &t=s.dynamicTargets.known?s.dynamicTargets:p.targets;
         const auto size=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};

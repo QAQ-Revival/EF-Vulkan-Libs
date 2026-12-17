@@ -55,6 +55,7 @@ private:
     void load_file(const File &file);
     void init_translucency(const File &file);
     void load_shader_rules(const File &file);
+    void load_shader_override(const Section &section,Id key,const fs::path &dir);
     void register_material(const File &file,const Section &actions,MaterialRule material);
     void merge_material(const File &file,const Section &actions,MaterialRule material,size_t firstRoute,size_t firstPatch);
     void load_routing(const File &file,const Section &actions,float filter,const string &routing);

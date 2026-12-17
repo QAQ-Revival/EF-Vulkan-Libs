@@ -203,6 +203,12 @@ struct Program {
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;
+    struct ShaderGroup {
+        std::vector<Id> ids;
+        float filter=1;
+        unsigned share{};
+    };
+    std::unordered_map<uint64_t,ShaderGroup> shaderOverrides;
     std::unordered_map<u32,std::vector<DrawRange>> ranges;
     std::vector<DrawRange> anyCount;
     std::unordered_map<u32,std::vector<DrawRange>> vertexRanges;

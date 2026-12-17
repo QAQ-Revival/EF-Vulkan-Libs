@@ -82,6 +82,7 @@ struct Metrics {
     uint64_t indirectCalls{},indirectKnown{},indirectDraws{},indirectUnresolved{},indirectDrawIndex{};
     struct IndirectMiss {
         uint64_t state{},counter{},writable{},usage{},noWrites{},unknownBytes{},partial{},preserved{};
+        uint64_t shaderSkips{},shaderRecords{};
     } indirectMiss;
     uint64_t customBuilt{},customRejected{},customDraws{},customKept{};
     uint64_t poseDeferred{},poseActivated{};

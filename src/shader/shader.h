@@ -42,6 +42,7 @@ struct Interface {
     std::vector<Register> bindings;
     VkShaderStageFlags stage{};
     u32 fingerprint{};
+    uint64_t moduleHash{};
     bool drawIndex{};
     std::array<VkFormat,16> inputFormat{},outputFormat{};
     bool complexIO{};

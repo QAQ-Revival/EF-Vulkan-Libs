@@ -180,5 +180,31 @@ int main() {
     emit(buffer,3,96,0,sizeof(vertex));
     onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
     CHECK(order==std::vector<u32>({80,1,16,42}));
+    // The fixture has no active device, so known records reach the
+    // direct stub. Opaque records may be omitted by an exact bare skip.
+    auto hook=std::make_shared<ef::ShaderHooks>();
+    hook->commands.push_back({7,0});
+    hook->skipOnly=true;
+    rt->pipelines.at(pipeline).overrides=hook;
+    rt->watchShaderCommands=true;
+    order.clear();
+    onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
+    CHECK(order==std::vector<u32>({42}) && rt->metrics.indirectMiss.shaderRecords==1);
+    order.clear();
+    vs.drawIndex=true;
+    onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
+    CHECK(order.empty() && rt->metrics.indirectMiss.shaderSkips==1);
+    hook->skipOnly=false;
+    onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
+    CHECK(order==std::vector<u32>({80,2,16}));
+    // Match the VM's global Mod switch on the path without a VM call.
+    std::ofstream(dir/"switch.ini")<<"namespace=efmiv1\n[Constants]\nglobal $enable_mods=0\n";
+    rt->scripts.load(dir);
+    CHECK(rt->scripts.defined("$\\efmiv1\\enable_mods"));
+    hook->skipOnly=true;
+    order.clear();
+    onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
+    CHECK(order==std::vector<u32>({80,2,16}));
+    std::ofstream(dir/"switch.ini")<<"namespace=efmiv1\n[Constants]\nglobal $enable_mods=1\n";
     return 0;
 }

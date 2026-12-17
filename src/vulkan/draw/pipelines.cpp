@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "shader/module_hash.h"
 #include "variants.h"
 #include "depth_cutout.h"
 #include "shader/discard.h"
@@ -26,6 +27,8 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
         try {
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
+            if (reflected.stage==VK_SHADER_STAGE_VERTEX_BIT || reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+                reflected.moduleHash=module_hash({ci->pCode,ci->codeSize/4});
             std::unique_lock lock(rt->guard);
             if (visible.modes&VisibleShader::Distance) {
                 reflected.cameraFade=true;
@@ -207,6 +210,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.stride[b.binding]=b.stride;
         }
         if (layout.fixed) plan_variants(info[i],cache,layout,pass);
+        rt->link_shaders(layout);
         rt->pipelines[out[i]] = std::move(layout);
     }
     frame.record_driver(ns,count,edited,cache!=nullptr,selected!=cache);

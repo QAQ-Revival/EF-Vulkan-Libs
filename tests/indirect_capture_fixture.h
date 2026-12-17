@@ -1,4 +1,5 @@
 #pragma once
+#include "shader_override_fixture.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -7,7 +8,7 @@ namespace arguments_fixture {
 // Reuse completed occlusion queries from the geometry test. Both batch
 // counts and one command field are written by the GPU, after recording.
 inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBufferAllocateInfo allocate,
-               VkRenderPassBeginInfo pass,VkQueryPool queries,auto bind) {
+               VkRenderPassBeginInfo pass,VkQueryPool queries,VkPipeline pipeline,auto bind) {
     using namespace ef::vk;
 #define PROBE_FN(name) const auto name=reinterpret_cast<PFN_vk##name>(get(d,"vk" #name));CHECK(name)
     PROBE_FN(CreateBuffer);PROBE_FN(BindBufferMemory);PROBE_FN(DestroyBuffer);
@@ -84,6 +85,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(rows.find("/24/20 count=3 instances=1 first=3 base=0 start=0")!=rows.npos);
     CHECK(rows.find("draws=0 sampled=0")!=rows.npos);
     CHECK(rows.find("/48/16 count=0 instances=1 first=0 base=0 start=0")!=rows.npos);
+    CHECK(!check_overrides(d,get,queue,allocate,pass,data,pipeline,bind));
     DestroyBuffer(d,data,nullptr);
     vkFreeMemory(d,memory,nullptr);
     std::cout<<"Pass-end arguments: two indexed records, zero batch, GPU vertex count, discarded recording ignored\n";

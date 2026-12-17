@@ -98,6 +98,13 @@ def fingerprint(value):
     return f"{result:x}"
 
 
+def shader_hash(value):
+    digits = value.lower().removeprefix("0x")
+    if not re.fullmatch("[0-9a-f]{16}", digits) or not int(digits, 16):
+        raise argparse.ArgumentTypeError("expected a 16-digit shader hash")
+    return digits
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("log", type=Path)
@@ -106,6 +113,8 @@ def main():
     p.add_argument("--arguments", action="store_true", help="show only indirect arguments sampled at pass end")
     for key in ("ib", "vs", "ps"):
         p.add_argument("--" + key, type=fingerprint)
+    for stage in ("vs", "ps"):
+        p.add_argument("--" + stage + "-hash", dest=stage + "Hash", type=shader_hash)
     numbers = ("first", "count", "start", "base", "instances", "width", "height", "outputs",
                "recording", "pass", "seq", "indirect")
     for key in numbers:
@@ -147,7 +156,7 @@ def main():
             p.error("frame not recorded")
     elif not args.all:
         frames = frames[-1:]
-    keys = ("ib", "vs", "ps", "kind", "action", "failure") + numbers
+    keys = ("ib", "vs", "ps", "vsHash", "psHash", "kind", "action", "failure") + numbers
     conditions = {k: str(getattr(args, k)) for k in keys
                   if getattr(args, k) is not None}
     result = []
