@@ -6,7 +6,7 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
     const auto id=op.layout;
     const auto &layout=program.skeletons.at(id);
     const auto count=input->instances;
-    if (!layout.identification || !count || count>rig::IdentityPool::limit || event.drawIndex>=count ||
+    if (!layout.identification || !count || count>layout.identification->slot_limit() || event.drawIndex>=count ||
         (event.source==rig::Source::Constant && count!=1)) return {};
     if (event.component<layout.parts.size()) {
         if (event.lod>=layout.parts[event.component].maps.size()) return {};

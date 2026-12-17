@@ -47,9 +47,8 @@ struct SkeletonLayout {
     u32 bones{},instances{};
     std::vector<Part> parts;
     std::optional<rig::IdentityConfig> identification;
-    // Identity evidence uses sixteen bits. Entries outside the actual
-    // palette can opt into lookups without creating a pose component.
-    std::array<u32,16> identityLods{};
+    // Entries outside the palette opt into identity lookup without a pose.
+    std::array<u32,64> identityLods{};
 };
 struct SkeletonImport {
     Id layout{},component{},lod{},slot{},instance{},scale{};

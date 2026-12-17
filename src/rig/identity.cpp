@@ -8,7 +8,7 @@ namespace {
 using Cell=std::array<std::int32_t,3>;
 using u32=std::uint32_t;
 using u64=std::uint64_t;
-static_assert(IdentityPool::limit<=32); // one bit per nearest candidate
+static_assert(IdentityPool::limit<=64); // one bit per nearest candidate
 
 bool quantize(const Observation &value,float cellSize,Cell &cell) {
     if (!value.position) return false;
@@ -34,7 +34,7 @@ u32 distance(const Cell &a,const Cell &b) {
 struct Match {
     Cell cell{};
     u32 slot=IdentityPool::limit;
-    u32 nearest{};
+    u64 nearest{};
     bool valid{},conflict{};
 };
 }
@@ -43,8 +43,8 @@ bool IdentityPool::reset(IdentityConfig next) noexcept {
     tracks={};
     lastFrame=0;
     config=next;
-    configured=config.slots && config.slots<=limit &&
-        config.minComponents && config.minComponents<=16 &&
+    configured=config.slots && config.slots<=config.slot_limit() &&
+        config.minComponents && config.minComponents<=config.component_bits() &&
         config.cellSize>0 && std::isfinite(config.cellSize) && config.radius>0;
     return configured;
 }
@@ -54,7 +54,7 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
     using enum IdentityReason;
     std::fill(output.begin(),output.end(),Identity{});
     const auto scaled=std::ceil(float(config.radius)*frameScale);
-    if (!configured || input.size()!=output.size() || input.size()>limit ||
+    if (!configured || input.size()!=output.size() || input.size()>config.slot_limit() ||
         !(scaled>0 && scaled<4294967296.f)) return false;
     if (frame<lastFrame) {
         for (auto &result:output) result.reason=StaleFrame;
@@ -75,6 +75,7 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
     std::array<Match,limit> matches{};
     for (size_t i=0;i<input.size();++i) {
         auto &m=matches[i];
+        if (config.wide && (!input[i].component || *input[i].component>=config.component_bits())) continue;
         if (!quantize(input[i],config.cellSize,m.cell)) continue;
         m.valid=true;
         u32 best=UINT32_MAX;
@@ -85,9 +86,9 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
             if (d>radius) continue;
             if (d<best) {
                 best=d;
-                m.nearest=1u<<j;
+                m.nearest=u64{1}<<j;
                 m.slot=j;
-            } else if (d==best) m.nearest|=1u<<j;
+            } else if (d==best) m.nearest|=u64{1}<<j;
         }
         m.conflict=std::popcount(m.nearest)>1;
         for (size_t j=0;j<i;++j) {
@@ -142,7 +143,7 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
             continue;
         }
         if (t.timedOut) {result.reason=TimedOut;continue;}
-        const auto bit=std::uint16_t(1u<<(*in.component&15u));
+        const auto bit=u64{1}<<(config.wide?*in.component:(*in.component&15u));
         if (!(t.components&bit)) {
             t.components|=bit;
             t.last=frame;

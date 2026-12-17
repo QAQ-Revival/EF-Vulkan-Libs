@@ -35,7 +35,7 @@ Keep identity resolution, outfit state and mesh selection separate. This feature
 
 ## Spatial identity
 
-An entry with both `skeleton` and `spatial-identity` can set `identify=3,0.125,3,1,255` in its skeleton section. In order, the fields specify the number of distinct component bits, spatial cell width, search radius in cells, expiry in missing game frames and identification timeout in frames. Use a layout with enough components to meet the threshold. Each layout has up to 32 slots.
+An entry with both `skeleton` and `spatial-identity` can set `identify=3,0.125,3,1,255` in its skeleton section. In order, the fields specify the number of distinct component bits, spatial cell width, search radius in cells, expiry in missing game frames and identification timeout in frames. Use a layout with enough components to meet the threshold. The default layout supports up to 32 slots.
 
 Pass `auto` in place of the explicit slot for every import on this layout. For example, `skeleton=NativeSkeletonBody,0,0,auto,0,ResourceOriginalConfig,ResourceOriginalMatrices` selects the first record. Retain both original source views until all instances have been emitted. Read `skeleton.slot` to address per-instance data. For a rolling input the runtime considers all positions in the incoming batch before selecting any one record. A constant input represents a single instance.
 
@@ -66,7 +66,11 @@ identity_component = 6,4
 identity_component = 7,4
 ```
 
-With six pose components numbered 0 through 5, this adds independent identity evidence for IDs 6 and 7 at LODs 0 through 3. These IDs only work with the `auto` and `identify` form. Each ID consumes one of the 16 evidence bits regardless of how many LODs are seen. Duplicate, overlapping or out-of-range declarations invalidate the native pack. Pose component numbers, palette size and bind corrections are unchanged. Undeclared parts, invalid LODs and unresolved instances keep the original draw for the whole batch.
+With six pose components numbered 0 through 5, this adds independent identity evidence for IDs 6 and 7 at LODs 0 through 3. These IDs only work with the `auto` and `identify` form. Each ID consumes one evidence bit regardless of how many LODs are seen. Duplicate, overlapping or out-of-range declarations invalidate the native pack. Pose component numbers, palette size and bind corrections are unchanged. Undeclared parts, invalid LODs and unresolved instances keep the original draw for the whole batch.
+
+### Larger identity pools
+
+Add `wide-identity` to the manifest and `identity_bits = 64` to a spatial skeleton section to support up to 64 slots and 64 independent component IDs (0 through 63). Keep the actual `instances` count. For example, a layout with 40 slots can use `instances = 40`. Both pose components and rigid-only components contribute distinct evidence, including IDs 0 and 16. The setting applies per layout. Without it, the original 32-slot limit and low-four-bit component counting remain in effect.
 
 Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
 

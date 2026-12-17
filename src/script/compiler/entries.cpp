@@ -48,6 +48,7 @@ struct Manifest {
                     else if (feature=="identity-config" && !features.identityConfig) features.identityConfig=true;
                     else if (feature=="identity-only" && !features.identityOnly) features.identityOnly=true;
                     else if (feature=="identity-components" && !features.identityComponents) features.identityComponents=true;
+                    else if (feature=="wide-identity" && !features.wideIdentity) features.wideIdentity=true;
                     else if (feature=="pose-status" && !features.poseStatus) features.poseStatus=true;
                     else if (feature=="pose-dependencies" && !features.poseDependencies) features.poseDependencies=true;
                     else if (feature=="pose-pass" && !features.posePass) features.posePass=true;

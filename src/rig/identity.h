@@ -13,11 +13,14 @@ struct IdentityConfig {
     float cellSize=0.125f;
     std::uint32_t radius=3;
     bool refreshOnRead=true;
+    bool wide=false;
+    constexpr std::uint32_t slot_limit() const {return wide?64:32;}
+    constexpr std::uint32_t component_bits() const {return wide?64:16;}
 };
 
 struct Observation {
     std::optional<std::array<float,3>> position;
-    std::optional<std::uint32_t> component; // Core counts distinct low four bits.
+    std::optional<std::uint32_t> component; // Legacy Core counts distinct low four bits.
     // Stable claimant key in this pool, shared by all components of one rig.
     // When ownership is unknown, supply nullopt. Never use the draw ordinal.
     std::optional<std::uint64_t> owner;
@@ -39,7 +42,7 @@ struct Identity {
 // survives that call. Reset on a frame-clock restart or a changed layout.
 class IdentityPool {
 public:
-    static constexpr std::uint32_t limit=32; // EFMI spatial output pool capacity.
+    static constexpr std::uint32_t limit=64;
     bool reset(IdentityConfig config) noexcept;
     // Use the frame's 120 Hz delta multiplier (1 if unavailable).
     // A null slot always means leave the instance on the fallback path.
@@ -51,7 +54,7 @@ private:
     struct Track {
         std::array<std::int32_t,3> cell{};
         std::uint64_t owner{},first{},last{},generation{};
-        std::uint16_t components{};
+        std::uint64_t components{};
         bool active{},confirmed{},timedOut{};
     };
     std::array<Track,limit> tracks{};

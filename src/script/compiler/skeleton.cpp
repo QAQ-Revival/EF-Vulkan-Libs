@@ -7,6 +7,7 @@ namespace ef::script {
 void Compiler::load_skeleton(const Section &section) {
     program.stats.features.skeleton=true;
     SkeletonLayout layout;
+    bool wide=false;
     struct Correction {u32 component,lod;Id resource;};
     std::vector<Correction> corrections;
     for (const auto &line:section.lines) {
@@ -25,6 +26,8 @@ void Compiler::load_skeleton(const Section &section) {
             config.expiryFrames=u32(number(parts[3]));
             config.timeoutFrames=u32(number(parts[4]));
             program.stats.features.identity=true;
+        } else if (key=="identity_bits" && !wide && value=="64") {
+            wide=program.stats.features.wideIdentity=true;
         } else if (key=="identity_component") {
             const auto fields=split(value);
             if (fields.size()!=2) throw Fault{"invalid identity component"};
@@ -64,16 +67,20 @@ void Compiler::load_skeleton(const Section &section) {
         uint64_t(layout.bones)*layout.instances>((256ull<<20)/16-1536)/6)
         throw Fault{"invalid skeleton capacity"};
     std::vector<bool> assigned(layout.bones);
-    size_t evidence=std::min(layout.identityLods.size(),layout.parts.size());
+    if (wide && (!layout.identification || layout.parts.size()>layout.identityLods.size()))
+        throw Fault{"wide identity requires a spatial layout of up to 64 components"};
+    if (layout.identification) layout.identification->wide=wide;
+    const size_t bits=layout.identification?layout.identification->component_bits():0;
+    size_t evidence=std::min(bits,layout.parts.size());
     for (size_t id=0;id<layout.identityLods.size();++id) if (layout.identityLods[id]) {
-        if (!layout.identification || id<layout.parts.size())
+        if (id>=bits || id<layout.parts.size())
             throw Fault{"identity component requires a free spatial identity bit"};
         ++evidence;
     }
     if (layout.identification) {
         auto &config=*layout.identification;
         config.slots=layout.instances;
-        if (config.minComponents>evidence || config.slots>rig::IdentityPool::limit)
+        if (config.minComponents>evidence || config.slots>config.slot_limit())
             throw Fault{"unreachable identity threshold or capacity"};
     }
     for (auto &part:layout.parts) {
