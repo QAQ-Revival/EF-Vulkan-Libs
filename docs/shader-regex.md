@@ -37,6 +37,8 @@ Single-target shadow draws need one texture sample at UV0 and a verified compari
 
 Some vertex-only overrides declare an extra float2 that feeds a secondary texture coordinate. When the original input layout and the normal calculation prove the adjacent attributes' roles, the runtime can remove an unused direct copy, reproduce a missing copy from the game shader or move the copy to the expected output location. Optimised shaders may leave unused locations empty. Every active game output and fragment input must still match. The original pipeline and the Mod's shader source remain unchanged.
 
+If the game optimises away the normal dot product, an exact duplicate attribute can establish the same input bytes. This requires matching offset, binding and format in a supported packed or repeated coordinate layout. The override must still compute the normal. A forwarded coordinate may be copied or reconstructed from its original X and Y lanes in order. Swizzled and transformed values do not qualify.
+
 If both depth stages omit UV0, the renderer can forward an existing float2 vertex input to the mask shader. A successful colour pass must have used a direct copy of that coordinate with the same mesh, UV view, draw range, format, stride and mask. The evidence is checked for every draw and cleared on reload. Missing evidence leaves the original depth behaviour in place and is reported as `missing-mesh-uv`.
 
 ## Vertex normal selection

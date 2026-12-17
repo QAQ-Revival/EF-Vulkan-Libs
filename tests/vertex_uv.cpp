@@ -1,5 +1,6 @@
 #include "shader/vertex_passthrough.h"
 #include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 #include <iostream>
 #include <stdexcept>
 
@@ -54,6 +55,34 @@ GraphicsSource vertex(bool invert,const std::string &defines) {
     auto io=reflect(words);
     return {std::move(words),std::move(io)};
 }
+// Re-encode a direct float2 input without relying on whether the HLSL
+// compiler folds identity shuffles and component constructors.
+std::vector<u32> copy_pair(std::vector<u32> w,bool swap) {
+    u32 input=0,scalar=0;
+    for (size_t i=5;i<w.size();i+=w[i]>>16) {
+        const auto code=w[i]&65535;
+        if (code==SpvOpDecorate && w[i+2]==SpvDecorationLocation && w[i+3]==4) {
+            const auto id=w[i+1];
+            for (size_t j=5;j<w.size();j+=w[j]>>16)
+                if ((w[j]&65535)==SpvOpVariable && w[j+2]==id && w[j+3]==SpvStorageClassInput) input=id;
+        }
+        if (code==SpvOpTypeFloat && w[i+2]==32) scalar=w[i+1];
+        if (code!=SpvOpLoad || !input || w[i+3]!=input) continue;
+        const auto pair=w[i+1],result=w[i+2],value=w[3];
+        w[3]+=5;
+        w[i+2]=value;
+        w.insert(w.begin()+i+(w[i]>>16),{
+            (4u<<16)|SpvOpCopyObject,pair,value+1,value,
+            (7u<<16)|SpvOpVectorShuffle,pair,value+2,value+1,value+1,0u,1u,
+            (5u<<16)|SpvOpCompositeExtract,scalar,value+3,value+2,u32(swap),
+            (5u<<16)|SpvOpCompositeExtract,scalar,value+4,value+2,u32(!swap),
+            (5u<<16)|SpvOpCompositeConstruct,pair,result,value+3,value+4});
+        CHECK(spvtools::SpirvTools(SPV_ENV_VULKAN_1_1).Validate(w));
+        return w;
+    }
+    throw std::runtime_error("missing coordinate");
+}
+
 void run(bool invert) {
     auto small=vertex(invert,"#define EXTRA 0\n");
     auto large=vertex(invert,"#define EXTRA 1\n");
@@ -90,6 +119,29 @@ void run(bool invert) {
     CHECK(!project(vertex(invert,"#define EXTRA 1\n#define NO_DOT 1\n")));
     auto other=vertex(invert,"#define EXTRA 0\n#define NO_DOT 1\n");
     CHECK(!project_vertex_uv(large,other.reflection,ps,other.words,input));
+    // Some passes read a packed normal and the following vector from
+    // identical bytes without an OpDot. The author still reconstructs it.
+    auto alias=[&](const GraphicsSource &s){return project_vertex_uv(s,other.reflection,ps,other.words,input);};
+    const auto savedUV=attrs[1],savedNormal=attrs[4],savedPrevious=attrs[5];
+    attrs[1].format=VK_FORMAT_R32G32_SFLOAT;
+    attrs[4]={4,1,VK_FORMAT_R8G8B8A8_SNORM,16};
+    attrs[5]={5,1,VK_FORMAT_R8G8B8A8_SNORM,16};
+    CHECK(alias(large));
+    CHECK(!alias(vertex(invert,"#define EXTRA 1\n#define LIVE_UV 1\n")));
+    CHECK(!alias(vertex(invert,"#define EXTRA 1\n#define NO_DOT 1\n")));
+    attrs[5].offset=12;
+    CHECK(!alias(large));
+    attrs[5].offset=16;attrs[5].binding=2;
+    CHECK(!alias(large));
+    attrs[5].binding=1;attrs[5].format=VK_FORMAT_R8G8B8A8_UNORM;
+    CHECK(!alias(large));
+    attrs[4]={4,1,VK_FORMAT_R32G32_SFLOAT,8};
+    attrs[5]={5,1,VK_FORMAT_R32G32_SFLOAT,8};
+    CHECK(!alias(large));
+    bindings[1].stride=16;
+    CHECK(alias(large));
+    bindings[1].stride=20;
+    attrs[1]=savedUV;attrs[4]=savedNormal;attrs[5]=savedPrevious;
     attrs[4].format=VK_FORMAT_R8G8B8A8_SNORM;
     CHECK(project(large));
     auto sparse=vertex(invert,"#define SPARSE 1\n");
@@ -127,7 +179,28 @@ void run(bool invert) {
         CHECK(link_graphics(*fixed,game,2,linked,extras) && spvtools::SpirvTools(SPV_ENV_VULKAN_1_1).Validate(linked));
     }
     auto offset=vertex(invert,"#define EXTRA 1\n#define ORDERED 1\n#define OFFSET_UV 1\n");
+    auto rebuilt=copy_pair(ordered.words,false),swapped=copy_pair(ordered.words,true);
+    CHECK(project_vertex_uv(small,game,pixel,rebuilt,input));
+    CHECK(!project_vertex_uv(small,game,pixel,swapped,input));
     CHECK(!project_vertex_uv(small,offset.reflection,pixel,offset.words,input));
+    const auto previous=extended[6];
+    auto noDot=vertex(invert,"#define EXTRA 1\n#define ORDERED 1\n#define NO_DOT 1\n");
+    CHECK(!project_vertex_uv(small,game,pixel,noDot.words,input));
+    extended[6]={6,1,VK_FORMAT_R8G8B8A8_SNORM,16};
+    extended[4].format=VK_FORMAT_R32G32_SFLOAT;
+    extended[4].offset=8;
+    for (const auto *candidate:{&small,&large}) {
+        auto fixed=project_vertex_uv(*candidate,game,pixel,noDot.words,input);
+        CHECK(fixed && fixed->reflection.inputFormat==game.inputFormat && graphics_varyings(fixed->reflection,pixel));
+    }
+    CHECK(!project_vertex_uv(small,offset.reflection,pixel,offset.words,input));
+    for (u32 i=4;i<=6;++i) extended[i]={i,1,VK_FORMAT_R32G32_SFLOAT,0};
+    CHECK(project_vertex_uv(small,game,pixel,noDot.words,input));
+    extended[4].offset=8;
+    CHECK(!project_vertex_uv(small,game,pixel,noDot.words,input));
+    extended[6]=previous;
+    extended[4]={4,1,VK_FORMAT_R16G16_SFLOAT,12};
+    extended[5]={5,1,VK_FORMAT_R8G8B8A8_SNORM,16};
     pixel.inputFormat[4]=VK_FORMAT_UNDEFINED;
     CHECK(!project_vertex_uv(small,game,pixel,ordered.words,input));
     pixel.inputFormat=game.outputFormat;

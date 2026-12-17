@@ -36,9 +36,10 @@ struct Flow {
     }
     std::bitset<16> squared;
     std::vector<Move> copies;
-    bool read(std::span<const u32> w) {
+    bool read(std::span<const u32> w,bool game=false) {
         if (w.size()<6 || w[0]!=SpvMagicNumber) return false;
         std::unordered_map<u32,u32> locations,loads;
+        std::unordered_map<u32,std::pair<u32,u32>> components;
         std::vector<u32> decorations;
         unsigned entries=0;
         for (size_t i=5;i<w.size();) {
@@ -64,7 +65,19 @@ struct Flow {
                 for (u32 j=4;j<n;++j) if (outputs.contains(p[j])) qualified.set(outputs.at(p[j]));
             } else if (op==SpvOpLoad && n==4 && inputs.contains(p[3])) {
                 loads.emplace(p[2],p[3]);
-            } else if (op==SpvOpDot && n==5 && p[3]==p[4] && loads.contains(p[3])) {
+            } else if (game && op==SpvOpCopyObject && n==4 && loads.contains(p[3])) {
+                loads.emplace(p[2],loads.at(p[3]));
+            } else if (game && op==SpvOpVectorShuffle && n==7 && p[5]==0 && p[6]==1 && loads.contains(p[3])) {
+                loads.emplace(p[2],loads.at(p[3]));
+            } else if (game && op==SpvOpCompositeExtract && n==5 && loads.contains(p[3])) {
+                components.emplace(p[2],std::pair{loads.at(p[3]),p[4]});
+            } else if (game && op==SpvOpCompositeConstruct && n==5 &&
+                       components.contains(p[3]) && components.contains(p[4])) {
+                const auto [x,a]=components.at(p[3]);
+                const auto [y,b]=components.at(p[4]);
+                if (x==y && a==0 && b==1) loads.emplace(p[2],x);
+            } else if (op==SpvOpDot && n==5 && loads.contains(p[3]) && loads.contains(p[4]) &&
+                       loads.at(p[3])==loads.at(p[4])) {
                 squared.set(inputs.at(loads.at(p[3])));
             } else if (op==SpvOpStore && n>=3 && outputs.contains(p[1])) {
                 ++stores[p[1]];
@@ -114,8 +127,7 @@ std::vector<u32> project(const std::vector<u32> &w,const Flow &flow,const Move &
     return result;
 }
 
-// Keep the exact game attribute declarations. Both interfaces must use the
-// surviving vec2 in a dot(v,v), distinguishing the normal from the spare UV.
+// Keep the exact game attribute declarations.
 bool attributes(const VkPipelineVertexInputStateCreateInfo &v,const Formats &formats,u32 normal) {
     if (v.pNext || !v.pVertexAttributeDescriptions || !v.pVertexBindingDescriptions ||
         v.vertexAttributeDescriptionCount!=std::count_if(formats.begin(),formats.end(),[](auto f){return f!=0;}))
@@ -135,6 +147,40 @@ bool attributes(const VkPipelineVertexInputStateCreateInfo &v,const Formats &for
         })) return false;
     }
     return seen.test(normal);
+}
+
+// Optimised passes can omit the normal reconstruction. In packed layouts
+// the neighbouring vec4 then supplies exactly the same xy bytes. Require
+// an earlier UV in this stream, and an exact alias, including the format.
+// Float pairs must repeat the preceding UV, or occupy the final eight
+// bytes of a two-coordinate stream with no other intervening attribute.
+bool duplicated_xy(const VkPipelineVertexInputStateCreateInfo &input,const Formats &formats,u32 k) {
+    if (k+1>=formats.size() || formats[k]!=uv || formats[k+1]!=VK_FORMAT_R32G32B32A32_SFLOAT) return false;
+    const auto attrs=std::span(input.pVertexAttributeDescriptions,input.vertexAttributeDescriptionCount);
+    const auto first=std::find_if(attrs.begin(),attrs.end(),[k](const auto &a){return a.location==k;});
+    if (first==attrs.end()) return false;
+    const auto binding=std::find_if(input.pVertexBindingDescriptions,
+        input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount,
+        [&](const auto &b){return b.binding==first->binding;});
+    if (binding==input.pVertexBindingDescriptions+input.vertexBindingDescriptionCount) return false;
+    u32 preceding=0;
+    bool earlier=false,next=false,tail=false;
+    for (const auto &a:attrs) {
+        if (a.binding!=first->binding) continue;
+        if (a.location==k+1 && a.format==first->format && a.offset==first->offset) next=true;
+        if (a.location>=k) continue;
+        ++preceding;
+        if (formats[a.location]!=uv || a.format!=uv) continue;
+        if (first->format==VK_FORMAT_R8G8B8A8_SNORM && first->offset>=a.offset+8ull) earlier=true;
+        if (first->format!=uv) continue;
+        if (a.location+1==k && first->offset==a.offset) earlier=true;
+        if (!a.offset && first->offset==8 && binding->stride==16) tail=true;
+    }
+    return next && (earlier || (tail && preceding==1));
+}
+
+bool normal_input(const Flow &original,const VkPipelineVertexInputStateCreateInfo &input,const Formats &formats,u32 k) {
+    return attributes(input,formats,k) && (original.squared[k] || duplicated_xy(input,formats,k));
 }
 }
 
@@ -156,7 +202,7 @@ std::optional<GraphicsSource> project_vertex_uv(const GraphicsSource &source,con
         !graphics_varyings(vertex,pixel)) return {};
     Flow replacement,original;
     step("ports");
-    if (!replacement.read(source.words) || !original.read(game)) return {};
+    if (!replacement.read(source.words) || !original.read(game,true)) return {};
     step("shape");
     const Move *chosen=nullptr;
     for (const auto &m:replacement.copies) {
@@ -165,9 +211,9 @@ std::optional<GraphicsSource> project_vertex_uv(const GraphicsSource &source,con
             !replacement.direct(m) || s.outputFormat[m.out.location]!=uv ||
             vertex.inputFormat[k]!=uv || vertex.outputFormat[m.out.location]==uv) continue;
         step("normal");
-        if (!replacement.squared[k+1] || !original.squared[k]) continue;
-        step("attribute");
-        if (!attributes(input,vertex.inputFormat,k)) continue;
+        if (!replacement.squared[k+1]) continue;
+        step("normal-input");
+        if (!normal_input(original,input,vertex.inputFormat,k)) continue;
         if (chosen) {step("ambiguous");return {};}
         chosen=&m;
     }
@@ -184,8 +230,8 @@ std::optional<GraphicsSource> project_vertex_uv(const GraphicsSource &source,con
             const auto k=m.in.location,dst=m.out.location;
             if (k+1>=s.inputFormat.size() || vertex.inputFormat[k]!=uv ||
                 vertex.inputFormat[k+1]!=uv || vertex.outputFormat[dst]!=uv ||
-                pixel.inputFormat[dst]!=uv || !original.direct(m) || !original.squared[k+1] ||
-                !attributes(input,vertex.inputFormat,k) || !attributes(input,vertex.inputFormat,k+1)) continue;
+                pixel.inputFormat[dst]!=uv || !original.direct(m) ||
+                !attributes(input,vertex.inputFormat,k) || !normal_input(original,input,vertex.inputFormat,k+1)) continue;
             std::optional<u32> location;
             if (s.inputFormat==vertex.inputFormat) {
                 if (!replacement.squared[k+1]) continue;
