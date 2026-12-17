@@ -119,3 +119,9 @@ visible_if=$outfit == 1
 ```
 
 The two offset expressions move the control in design pixels. The clip rectangle stays fixed. Only its intersection with the moved control is drawn or accepts new clicks. Sliders and drag pads continue to measure against the complete control. Conditional panels can overlay a button without taking input. A disabled button blocks clicks on controls underneath it. A tooltip specifies an image, an independent destination rectangle and the hover delay in seconds.
+
+## Legacy Present draws
+
+For a `CustomShader` called from `Present`, use `draw=vertices,firstVertex` or `drawinstanced=vertices,instances,firstVertex,firstInstance`. A zero count draws nothing. Vertex and pixel HLSL files can include relative headers. The vertex shader generates positions without a vertex buffer.
+
+Each draw can use up to eight floating-point 2D texture bindings across `vs-t0` through `vs-t127` and `ps-t0` through `ps-t127`. The same register number in the two stages can refer to different textures. Existing shaders can still read the pixel atlas at `t100` in both stages. The renderer provides `IniParams` and the `s0` sampler. A missing required image or an unsupported shader interface skips that draw. F10 reloads the shader files.

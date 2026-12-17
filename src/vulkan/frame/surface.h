@@ -1,5 +1,6 @@
 #pragma once
 #include <vulkan/vulkan.h>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
@@ -33,6 +34,12 @@ struct SurfaceSlot {
     uint32_t recordedFrame{};
     bool submitted{};
 };
+struct OverlayPipeline {
+    static constexpr uint32_t capacity=8,firstImage=132;
+    VkPipeline handle{};
+    std::array<int16_t,capacity> sources{};
+    uint32_t count{};
+};
 struct Surface {
     VkFormat format{};
     VkColorSpaceKHR colorSpace{};
@@ -42,7 +49,7 @@ struct Surface {
     VkPipelineLayout layout{};
     VkSampler sampler{};
     std::vector<SurfaceSlot> slots;
-    std::map<std::tuple<std::filesystem::path,std::filesystem::path,bool,bool>,VkPipeline> pipelines;
+    std::map<std::tuple<std::filesystem::path,std::filesystem::path,bool,bool>,OverlayPipeline> pipelines;
     uint32_t family=UINT32_MAX;
     bool failed{};
 

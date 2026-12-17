@@ -85,7 +85,7 @@ void close_surface(Surface &sc) {
         if (slot.framebuffer) api.DestroyFramebuffer(d,slot.framebuffer,nullptr);
         if (slot.view) api.DestroyImageView(d,slot.view,nullptr);
     }
-    for (auto &[_,p]:sc.pipelines) if (p) api.DestroyPipeline(d,p,nullptr);
+    for (auto &[_,p]:sc.pipelines) if (p.handle) api.DestroyPipeline(d,p.handle,nullptr);
     if (sc.layout) api.DestroyPipelineLayout(d,sc.layout,nullptr);
     if (sc.descriptors) api.DestroyDescriptorSetLayout(d,sc.descriptors,nullptr);
     if (sc.sampler) api.DestroySampler(d,sc.sampler,nullptr);
@@ -127,13 +127,14 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rp.attachmentCount=1;rp.pAttachments=&color;rp.subpassCount=1;rp.pSubpasses=&subpass;rp.dependencyCount=1;rp.pDependencies=&dep;
     if (api.CreateRenderPass(d,&rp,nullptr,&sc.pass)!=VK_SUCCESS) return false;
-    const VkDescriptorSetLayoutBinding bindings[]={
-        {15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
-        {132,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
-        {224,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT}
-    };
+    constexpr auto stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutBinding bindings[2+OverlayPipeline::capacity]{};
+    bindings[0]={15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,stages};
+    bindings[1]={224,VK_DESCRIPTOR_TYPE_SAMPLER,1,stages};
+    for (u32 i=0;i<OverlayPipeline::capacity;++i)
+        bindings[2+i]={OverlayPipeline::firstImage+i,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,stages};
     VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    di.bindingCount=3;di.pBindings=bindings;
+    di.bindingCount=std::size(bindings);di.pBindings=bindings;
     if (api.CreateDescriptorSetLayout(d,&di,nullptr,&sc.descriptors)!=VK_SUCCESS) return false;
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount=1;pi.pSetLayouts=&sc.descriptors;

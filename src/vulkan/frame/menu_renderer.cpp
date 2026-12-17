@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "text_shader.h"
+#include "overlay_bindings.h"
 #include "menu_shader.h"
 #include "vulkan/resources/images.h"
 #include <algorithm>
@@ -7,26 +8,22 @@
 #include <cstring>
 
 namespace ef::vk {
-static VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
+static const OverlayPipeline &menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
     auto [it,added]=sc.pipelines.try_emplace({item.vertex,item.pixel,item.widget,item.textInstances!=0});
     if (!added) return it->second;
     auto d=rt->device;
+    Interface vsIO,psIO;
     auto make=[&](const fs::path &path,VkShaderStageFlagBits stage)->VkShaderModule {
         std::string src;
         if (item.widget) src=ef::menuShader;
         else if (item.textInstances) src=ef::textShader;
-        else {
-            std::ifstream input(path);
-            if (!input) return nullptr;
-            src.assign(std::istreambuf_iterator<char>(input),{});
-        }
-        if (src.starts_with("\xef\xbb\xbf")) src.erase(0,3);
+        else if (!include_file(path,src)) return nullptr;
         std::string error;
         auto words=ef::compile_hlsl(src,stage,error);
         if (words.empty()) {rt->log<<"Menu shader: "<<error.substr(0,240)<<std::endl;return nullptr;}
-        for (auto &r:ef::reflect(words).bindings) {
-            if (r.set || !(r.binding==15 || r.binding==132 || r.binding==224)) return nullptr;
-        }
+        auto &io=stage==VK_SHADER_STAGE_VERTEX_BIT?vsIO:psIO;
+        io=ef::reflect(words);
+        if (!link_overlay(it->second,io,words,item.widget || item.textInstances)) return nullptr;
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize=words.size()*4;info.pCode=words.data();
         VkShaderModule m;
@@ -36,7 +33,7 @@ static VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,make(item.vertex,VK_SHADER_STAGE_VERTEX_BIT),"main"},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,make(item.pixel,VK_SHADER_STAGE_FRAGMENT_BIT),"main"}
     };
-    if (stages[0].module && stages[1].module) {
+    if (stages[0].module && stages[1].module && graphics_varyings(vsIO,psIO)) {
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -60,7 +57,10 @@ static VkPipeline menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pi.stageCount=2;pi.pStages=stages;pi.pVertexInputState=&vi;pi.pInputAssemblyState=&ia;pi.pViewportState=&vs;
         pi.pRasterizationState=&rs;pi.pMultisampleState=&ms;pi.pColorBlendState=&cb;pi.layout=sc.layout;pi.renderPass=sc.pass;
-        if (api.CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&it->second)!=VK_SUCCESS) it->second=nullptr;
+        auto cache=rt->graphicsCache.handle;
+        if (api.CreateGraphicsPipelines(d,cache,1,&pi,nullptr,&it->second.handle)!=VK_SUCCESS)
+            it->second.handle=nullptr;
+        else rt->graphicsCache.recorded(cache);
     }
     for (auto &s:stages) if (s.module) api.DestroyShaderModule(d,s.module,nullptr);
     return it->second;
@@ -71,11 +71,10 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     auto cmd=slot.command;
     if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return false;
     reset_recording(cmd,false);
-    auto &recording=rt->recordings[cmd];
     constexpr VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,VK_DESCRIPTOR_TYPE_SAMPLER};
     if (slot.sets.size()<items.size()) {
         const auto n=std::bit_ceil(u32(items.size()));
-        const VkDescriptorPoolSize sizes[]={{types[0],n},{types[1],n},{types[2],n}};
+        const VkDescriptorPoolSize sizes[]={{types[0],n},{types[1],n*OverlayPipeline::capacity},{types[2],n}};
         VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pci.maxSets=n;pci.poolSizeCount=3;pci.pPoolSizes=sizes;
         std::vector<VkDescriptorSetLayout> layouts(n,sc.descriptors);
@@ -100,30 +99,14 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     VkPipeline bound{};
     size_t index=0;
     for(const auto &item:items) {
-        auto pipeline=menu_pipeline(sc,item);
+        const auto &program=menu_pipeline(sc,item);
+        const auto pipeline=program.handle;
         if (!pipeline) continue;
-        auto texture=rt->kernels.image(item.widget && !item.image.data?rt->opaque:item.image);
-        if (!texture) continue;
-        auto params=stream(cmd,{reinterpret_cast<const unsigned char*>(item.params.data()),sizeof(item.params)});
-        if (!params.buffer) continue;
         auto set=slot.sets[index++];
-        recording.pins.push_back(texture);
-        VkDescriptorBufferInfo buf{params.buffer,params.offset,sizeof(item.params)};
-        auto sampled=texture->sampled(item.image.viewFormat);
-        if (!sampled) continue;
-        VkDescriptorImageInfo img{sc.sampler,sampled,VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet writes[3]{};
-        const u32 regs[]={15,132,224};
-        for(u32 i=0;i<3;++i) {
-            auto &w=writes[i];
-            w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w.dstSet=set;w.dstBinding=regs[i];w.descriptorCount=1;
-            w.descriptorType=types[i];w.pBufferInfo=&buf;w.pImageInfo=&img;
-        }
-        api.UpdateDescriptorSets(d,3,writes,0,nullptr);
+        if (!bind_overlay(cmd,sc,set,program,item)) continue;
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
-        api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:1,item.start,0);
+        api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:item.instances,item.start,item.firstInstance);
     }
     api.CmdEndRenderPass(cmd);
     return api.EndCommandBuffer(cmd)==VK_SUCCESS && bound;
@@ -145,7 +128,7 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
                 if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
                 slot.recordedFrame=0;
             }
-            for (auto &[_,pipeline]:target.pipelines) if (pipeline) api.DestroyPipeline(d,pipeline,nullptr);
+            for (auto &[_,pipeline]:target.pipelines) if (pipeline.handle) api.DestroyPipeline(d,pipeline.handle,nullptr);
             target.pipelines.clear();
         }
     }
