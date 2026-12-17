@@ -63,7 +63,17 @@ bool publish(const fs::path &file,const Stamp &stamp,const Blob &data) {
     const bool complete=WriteFile(out,&stamp,sizeof(stamp),&n,nullptr) && n==sizeof(stamp) &&
         WriteFile(out,data.data(),stamp.bytes,&n,nullptr) && n==stamp.bytes;
     const bool closed=CloseHandle(out)!=0;
-    if (complete && closed && MoveFileExW(tmp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING)) return true;
+    if (complete && closed) {
+        // Another process can be reading the previous complete cache.
+        // Only the writer retries, never the thread recording draws.
+        for (DWORD wait=2;;wait*=2) {
+            if (MoveFileExW(tmp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING)) return true;
+            const auto error=GetLastError();
+            if (wait>32 || (error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION &&
+                            error!=ERROR_ACCESS_DENIED)) break;
+            Sleep(wait);
+        }
+    }
     DeleteFileW(tmp.c_str());
     return false;
 }

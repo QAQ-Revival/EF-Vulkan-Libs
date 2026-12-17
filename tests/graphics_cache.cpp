@@ -104,15 +104,22 @@ int main() {
     overBudget=false;
     begin();
     payload.back()=7;
+    // An overlapping cache reader can deny replacement briefly.
+    auto reader=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                            nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(reader!=INVALID_HANDLE_VALUE);
     cache.recorded(ours);
     cache.checkpoint(nullptr,log,10);
     CHECK(cache.pending && !cache.used);
     cache.recorded(ours);
+    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    CHECK(CloseHandle(reader));
     for (int i=0;cache.pending && i<2000;++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         cache.checkpoint(nullptr,log,20);
     }
-    CHECK(!cache.pending && cache.used && read(file).back()==7);
+    auto saved=read(file);
+    CHECK(!cache.pending && cache.used && saved.size()==valid.size() && saved.back()==7);
     CHECK(log.str().find("checkpoint=saved")!=std::string::npos);
     payload.back()=8;
     cache.checkpoint(nullptr,log,30009);
@@ -120,7 +127,18 @@ int main() {
     cache.checkpoint(nullptr,log,30010);
     CHECK(cache.pending && !cache.used);
     close();
-    CHECK(!cache.pending && !cache.handle && read(file).back()==8);
+    saved=read(file);
+    CHECK(!cache.pending && !cache.handle && saved.size()==valid.size() && saved.back()==8);
+    // A persistent lock must never turn replacement into delete + rewrite.
+    begin();
+    reader=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                       nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(reader!=INVALID_HANDLE_VALUE);
+    payload.back()=9;
+    cache.recorded(ours);
+    close();
+    CHECK(CloseHandle(reader));
+    CHECK(read(file)==saved && log.str().find("store=unwritable")!=std::string::npos);
     fs::remove(file);
     fs::remove(file.parent_path());
     fs::remove(file.parent_path().parent_path());
