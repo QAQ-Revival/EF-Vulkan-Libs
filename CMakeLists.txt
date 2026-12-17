@@ -175,6 +175,7 @@ add_library(efruntime STATIC
   src/vulkan/submission.cpp
 
   src/vulkan/resources/buffers.cpp src/vulkan/resources/buffers.h
+  src/vulkan/resources/texel_views.cpp src/vulkan/resources/texel_views.h
   src/vulkan/resources/descriptors.cpp src/vulkan/resources/descriptors.h
   src/vulkan/resources/images.cpp src/vulkan/resources/images.h
   src/vulkan/resources/index_tracking.cpp src/vulkan/resources/index_tracking.h
@@ -436,7 +437,7 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
-  add_executable(gpu_tests tests/gpu.cpp tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
+  add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)

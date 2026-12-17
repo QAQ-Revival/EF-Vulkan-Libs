@@ -76,6 +76,10 @@ def buffers(row):
         if min(offset, size, stride) < 0:
             continue
         item = {"seq": row.get("seq"), "slot": slot, "buffer": parts[0], "offset": offset, "size": size}
+        if slot.startswith(("vsb", "psb")):
+            fmt = row.get(slot[:2] + "fmt" + slot[3:], "")
+            if fmt.isdecimal():
+                item["vkFormat"] = int(fmt)
         if stride:
             item["stride"] = stride
         if slot == "index" and row.get("indexBytes") in ("2", "4"):

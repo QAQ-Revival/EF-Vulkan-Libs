@@ -19,6 +19,7 @@ struct Register {
     u32 packedStride{};
     u32 descriptors=1,id{};
     bool readOnly{};
+    bool sintImage{};
 };
 struct Interface {
     u32 outputs{};

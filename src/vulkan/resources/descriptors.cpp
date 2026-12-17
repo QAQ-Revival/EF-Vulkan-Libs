@@ -113,8 +113,11 @@ static void track_write(GameSet &set,u32 index,VkDescriptorType type,const void 
         if (type==VK_DESCRIPTOR_TYPE_SAMPLER || type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             entry.samplerStamp=rt->replaySamplers.stamp(entry.image.sampler);
     }
-    else if (type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
+    else if (type==VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
         memcpy(&entry.texel,data,sizeof(entry.texel));
+        const auto view=rt->desc.texelViews.find(entry.texel);
+        if (view!=rt->desc.texelViews.end()) entry.bufferStamp=view->second.serial;
+    }
 }
 void VKAPI_CALL onUpdateDescriptorSets(VkDevice d,u32 writes,const VkWriteDescriptorSet *w,u32 copies,const VkCopyDescriptorSet *c) {
     if (d==active.load()) {

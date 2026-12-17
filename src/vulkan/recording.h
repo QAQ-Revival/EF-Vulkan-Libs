@@ -27,8 +27,9 @@ struct Recording {
         VkDescriptorBufferInfo buffer{};
         VkDescriptorImageInfo image{};
         uint64_t gameSerial{};
+        VkBufferView texel{};
         bool operator==(const Replacement &b) const {
-            return binding==b.binding && type==b.type && buffer.buffer==b.buffer.buffer &&
+            return binding==b.binding && type==b.type && texel==b.texel && buffer.buffer==b.buffer.buffer &&
                 buffer.offset==b.buffer.offset && buffer.range==b.buffer.range && gameSerial==b.gameSerial &&
                 image.imageView==b.image.imageView && image.imageLayout==b.image.imageLayout &&
                 image.sampler==b.image.sampler;
@@ -52,6 +53,7 @@ struct Recording {
     std::unordered_map<VkDescriptorSetLayout,Bank> setPools;
     std::vector<std::shared_ptr<void>> pins;
     std::vector<Page> pages;
+    std::map<std::tuple<VkBuffer,VkDeviceSize,VkDeviceSize,VkFormat,uint64_t>,VkBufferView> texelViews;
     std::vector<VkDescriptorPool> descriptors;
 };
 

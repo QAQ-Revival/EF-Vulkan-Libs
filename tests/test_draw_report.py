@@ -71,11 +71,13 @@ hunt draw seq=1 target0=i7"""
 
     def test_buffer_windows_do_not_guess_indexed_vertex_ranges(self):
         row = dict(seq="1", kind="indexed", index="b1/8/30", first="5", count="3", indexBytes="2",
-                   vb0="b2/100/96/12", psb0="b9/0/7", **{"psb0.2": "b2/256/512"})
+                   vb0="b2/100/96/12", psb0="b9/0/7", **{"psb0.2": "b2/256/512", "psfmt0.2": "100"})
         ib, vb, cb = report.buffers(row)
         self.assertEqual((ib["drawOffset"], ib["drawBytes"]), (18, 6))
         self.assertNotIn("drawOffset", vb)
         self.assertEqual((cb["offset"], cb["size"]), (256, 512))
+        self.assertEqual(cb["vkFormat"], 100)
+        self.assertNotIn("vkFormat", vb)
         row.pop("index")
         row["kind"] = "direct"
         self.assertEqual(next(report.buffers(row))["drawOffset"], 160)

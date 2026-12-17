@@ -1,5 +1,6 @@
 #include "hunting.h"
 #include "vulkan/runtime_state.h"
+#include "vulkan/resources/texel_views.h"
 #include <sstream>
 
 namespace ef::vk {
@@ -42,6 +43,13 @@ void stage(std::ostream &out,const CommandState &s,const Interface &shader,const
             slot.type==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT || slot.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
             out<<' '<<name<<'t'<<slot.set<<'.'<<slot.binding<<'=';
             image(out,value->image.imageView);
+        } else if (slot.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
+            out<<' '<<name<<'b'<<slot.set<<'.'<<slot.binding<<'=';
+            if (const auto *view=live_texel(*value)) {
+                const auto &b=view->window;
+                buffer(out,b.buffer,b.offset,b.range);
+                out<<' '<<name<<"fmt"<<slot.set<<'.'<<slot.binding<<'='<<view->format;
+            } else out<<'-';
         } else if (buffer_type(slot.type)) {
             out<<' '<<name<<'b'<<slot.set<<'.'<<slot.binding<<'=';
             buffer(out,value->buffer.buffer,value->buffer.offset+dynamic,value->buffer.range);

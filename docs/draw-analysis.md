@@ -37,6 +37,7 @@ python tools/draw_report.py ef-vulkan.log --html frame.html
 ```
 
 * `target0` through `target7` identify colour attachments. `target8` identifies depth or stencil.
+* Typed buffer views use the same buffer serial, byte offset and range as the other buffer entries. `vsfmt0.2` and `psfmt0.2` give the Vulkan texel format for a view at set 0, binding 2.
 * `pst1.5` identifies a fragment image at descriptor set 1, binding 5. `vsb0.2` identifies a vertex buffer descriptor at set 0, binding 2. The first descriptor in each binding is shown.
 * Image entries use the order `image/extent/DXGI-format/mip/array-layer/hash`. A missing format or hash is shown as zero. Unresolved image views use a capture-local view number. Buffers use `buffer/offset/length`, followed by stride for vertex inputs.
 * The frame header in JSON can include `presents`. Each entry identifies the swapchain generation, image, index, extent, Vulkan format, colour space and driver result. A `groupResult` applies to the whole present call and cannot confirm success for an individual chain. A missing entry leaves the final image unconfirmed.
@@ -58,7 +59,13 @@ The `action` field distinguishes an original draw, an explicit skip, a manual su
 
 For ordinary two-frame samples, use `--all --custom-vs --html outlines.html` to inspect every explicit vertex decision. These samples preserve repeated `customVS` entries, script requests and planned packet counts. They cannot establish whole-draw outcomes or resource dependencies.
 
-### Emission and auxiliary passes
+## Typed buffer references
+
+An HLSL `Buffer<T>` can be backed by a Vulkan uniform texel buffer. For a read-only reference within the same shader stage, the runtime rechecks the active descriptor, view and buffer generations. An exact reference reuses the view. An aligned region or an explicit compatible format creates a private view of the same allocation. Both paths work with unmapped device memory. A Mod buffer with its own data is uploaded separately.
+
+The runtime checks element size, device limits, format support and the shader's numeric type. An invalid or stale replacement leaves the original draw available. A GPU-only reference does not make the bytes available to CPU-side `copy` commands. Writable storage texel buffers are excluded from this path.
+
+## Emission and auxiliary passes
 
 `glowAuxiliary` counts explicit Mod packets whose shaders and bindings identify a non-material pass. The runtime keeps the mesh and skips copying unused emission parameters. A dual output or a particular bone buffer alone cannot identify such a pass. `glowAuxPS` lists up to four contributing fragment programs.
 

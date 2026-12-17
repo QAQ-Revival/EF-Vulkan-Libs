@@ -35,7 +35,8 @@ const Register *match(const Register &r,const Interface &base) {
         u32 index=r.binding-224;
         for (auto &b:base.bindings) if (b.type==VK_DESCRIPTOR_TYPE_SAMPLER && !index--) return &b;
     }
-    if ((r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) &&
+    if ((r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+         r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) &&
         r.binding>=32 && r.binding-32<base.t.size()) return &base.t[r.binding-32];
     return nullptr;
 }
@@ -67,6 +68,7 @@ GraphicsLink link_graphics(const GraphicsSource &shader,const Interface &base,u3
         if (!original) return {"missing-binding",r.binding};
         if (original->type!=r.type || original->descriptors!=1 ||
             original->uintImage!=r.uintImage || original->sampled2D!=r.sampled2D ||
+            (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER && (!original->readOnly || original->sintImage!=r.sintImage)) ||
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && !r.sampled2D) ||
             (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (!r.stride || r.stride!=original->stride ||
                 (original->readOnly && !r.readOnly))) ||

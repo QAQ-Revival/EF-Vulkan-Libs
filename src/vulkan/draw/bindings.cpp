@@ -3,6 +3,7 @@
 #include "packet.h"
 #include "buffer_ref.h"
 #include "vulkan/resources/textures.h"
+#include "vulkan/resources/texel_views.h"
 #include "vulkan/slot.h"
 #include <algorithm>
 #include <cstring>
@@ -22,6 +23,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
     u32 dynamicOffset=0;
     auto *entry=descriptor(s,r,dynamicOffset);
     if (!entry) return {};
+    if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) return texel_source(s,r,*entry,source);
     if (entry->image.imageView) {
         auto vi=rt->desc.imageViews.find(entry->image.imageView);
         if (vi==rt->desc.imageViews.end()) return {};
@@ -54,6 +56,7 @@ struct NewBinding {
     const VkDescriptorImageInfo *gameImage{};
     bool readOnly{};
     VkDescriptorBufferInfo gameBuffer{};
+    VkBufferView texel{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
@@ -76,6 +79,12 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         if (!b || b->descriptorCount!=1) return false;
         auto v=*change.view;
         auto &entry=resolved.emplace_back(slot,b->descriptorType);
+        if (change.texel) {
+            if (b->descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) return false;
+            entry.texel=change.texel;
+            entry.gameSerial=v.data->texelViewSerial;
+            continue;
+        }
         if (b->descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
             auto donor=set.values.find(b->first);
             if (donor==set.values.end()) return false;
@@ -163,7 +172,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet=made.replacement;write.dstBinding=b.binding;write.descriptorCount=1;
         write.descriptorType=b.descriptorType;
-        if (next->image.imageView) {
+        if (next->texel) write.pTexelBufferView=&next->texel;
+        else if (next->image.imageView) {
             write.pImageInfo=&next->image;
             if (!next->gameSerial) recording.pins.push_back(changes.at(b.binding).view->data->uploaded());
         } else write.pBufferInfo=&next->buffer;
@@ -188,6 +198,16 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
                          stage==ef::DrawSlots::VertexViews?layout.vs.t:layout.ps.t;
         if (i>=regs.size()) continue;
         auto &r=regs[i];
+        if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
+            if (!v.data || v.data->image) continue;
+            const auto handle=bind_texel(cmd,s,layout,stage,r,v);
+            if (!handle) return false;
+            auto &entry=changes[r.set][r.binding];
+            if (entry.texel && entry.texel!=handle) return false;
+            entry={0,&v};
+            entry.texel=handle;
+            continue;
+        }
         if (!buffer_type(r.type) && !(v.data->image &&
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
         auto &bindings=changes[r.set];

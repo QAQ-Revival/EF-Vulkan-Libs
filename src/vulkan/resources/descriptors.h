@@ -129,6 +129,12 @@ struct DescriptorState {
         VkComponentMapping components;
     };
     std::unordered_map<VkImageView,ViewInfo> imageViews;
+    struct TexelView {
+        VkDescriptorBufferInfo window;
+        VkFormat format;
+        uint64_t bufferSerial,serial;
+    };
+    std::unordered_map<VkBufferView,TexelView> texelViews;
     std::unordered_map<VkRenderPass,std::shared_ptr<RenderPass>> passes;
     std::unordered_map<VkFramebuffer,std::shared_ptr<Framebuffer>> frames;
     std::unordered_map<VkShaderModule,ef::Interface> shaders;

@@ -120,7 +120,8 @@ Interface reflect(std::span<const u32> words) {
     // Descriptor binding numbers need not follow the order of the shader's
     // declarations. EFMI addresses CBs and views by declaration order.
     std::unordered_map<u32,size_t> order;
-    std::unordered_map<u32,bool> unsignedType;
+    // 0 = floating point, 1 = unsigned integer, 2 = signed integer.
+    std::unordered_map<u32,unsigned char> imageType;
     std::unordered_map<u32,u32> source;
     std::vector<u32> samples;
     Accesses access;
@@ -161,10 +162,10 @@ Interface reflect(std::span<const u32> words) {
             }
         }
         switch(words[pos]&65535) {
-        case SpvOpTypeInt: if(n>=4) unsignedType[words[pos+1]]=words[pos+3]==0; break;
-        case SpvOpTypeImage: if(n>=3) unsignedType[words[pos+1]]=unsignedType[words[pos+2]]; break;
-        case SpvOpTypePointer: if(n>=4) unsignedType[words[pos+1]]=unsignedType[words[pos+3]];break;
-        case SpvOpVariable: if(n>=3) unsignedType[words[pos+2]]=unsignedType[words[pos+1]];break;
+        case SpvOpTypeInt: if(n>=4) imageType[words[pos+1]]=words[pos+3]?2:1; break;
+        case SpvOpTypeImage: if(n>=3) imageType[words[pos+1]]=imageType[words[pos+2]]; break;
+        case SpvOpTypePointer: if(n>=4) imageType[words[pos+1]]=imageType[words[pos+3]];break;
+        case SpvOpVariable: if(n>=3) imageType[words[pos+2]]=imageType[words[pos+1]];break;
         default: break;
         }
         pos+=n;
@@ -177,12 +178,13 @@ Interface reflect(std::span<const u32> words) {
         Register r{b->set,b->binding,static_cast<VkDescriptorType>(b->descriptor_type),b->block.size,0};
         r.descriptors=b->count;r.id=b->spirv_id;
         out.sampled3D|=r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && b->image.dim==SpvDim3D;
-        r.readOnly=r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+        r.readOnly=r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
             (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER &&
              ((b->decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE) ||
               (b->block.member_count==1 && !b->block.members[0].member_count &&
                (b->block.members[0].decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE))));
-        r.uintImage=unsignedType[b->spirv_id];
+        r.uintImage=imageType[b->spirv_id]==1;
+        r.sintImage=imageType[b->spirv_id]==2;
         r.sampled2D=b->image.dim==SpvDim2D && !b->image.arrayed &&
             (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
         if (b->block.member_count) {

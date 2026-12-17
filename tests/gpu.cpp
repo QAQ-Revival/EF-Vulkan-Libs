@@ -43,6 +43,8 @@ VkShaderModule shader(VkDevice device, const char *file) {
     return shader(device,words);
 }
 
+#include "gpu_texel_fixture.h"
+
 int main(int argc,char **argv) {
     const bool retain=argc==2 && std::string_view(argv[1])=="--retain";
     const uint16_t indices[]{0,0,0, 0,1,2, 0,2,1, 0,0,0, 1,1,1, 1,2,0, 2,0,1, 2,1,0, 1,0,2, 1,0,2, 1,0,2, 2,0,1, 2,0,1, 2,0,1, 2,2,2, 2,0,1};
@@ -527,6 +529,8 @@ ${end} = OpLabel\n
     ef::vk::rt->graphicsCache.checkpoint(d,ef::vk::rt->log,GetTickCount64());
     CHECK(ef::vk::rt->graphicsCache.pending);
     DestroyShaderModule(d,screenStage,nullptr);
+    TexelFixture texels;
+    CHECK(!texels.create(d,mem,pi));
     DepthFixture depth;
     std::string clipError;
     auto clip=shader(d,ef::compile_hlsl("void main(float4 p:SV_Position){if (p.y<16) discard;}",
@@ -552,13 +556,14 @@ ${end} = OpLabel\n
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
     constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3;
-    constexpr u32 meshUVQuery=visibleQuery+2,mixedQuery=meshUVQuery+4,totalQueries=mixedQuery+1;
+    constexpr u32 meshUVQuery=visibleQuery+2,mixedQuery=meshUVQuery+4,typedQuery=mixedQuery+1,totalQueries=typedQuery+5;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(BeginCommandBuffer(cmd,&begin));
     vkCmdResetQueryPool(cmd,qp,0,totalQueries);
+    texels.upload(cmd);
     inline_fixture::record(cmd,b,deviceIB,indices,dst,CmdFillBuffer,CmdCopyBuffer,CmdUpdateBuffer);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.image=original;barrier.subresourceRange=viewInfo.subresourceRange;
@@ -574,6 +579,7 @@ ${end} = OpLabel\n
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass; rbi.framebuffer=fb; rbi.renderArea=scissor;
     CmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(!texels.draw(cmd,qp,typedQuery));
     CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     u32 dynamic=512;
     CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
@@ -797,6 +803,11 @@ ${end} = OpLabel\n
     CHECK(samples[meshUVQuery]*2==samples[0] && samples[meshUVQuery+1]==samples[meshUVQuery]);
     CHECK(samples[meshUVQuery+2]==samples[0] && samples[meshUVQuery+3]==samples[meshUVQuery]);
     CHECK(samples[mixedQuery]==samples[0]*2);
+    CHECK(samples[typedQuery]*4==samples[0] && samples[typedQuery+1]*16==samples[0]);
+    CHECK(!samples[typedQuery+2] && samples[typedQuery+3]*16==samples[0]*9 && samples[typedQuery+4]==samples[0]);
+    std::cout<<"Typed buffer whole="<<samples[typedQuery]<<" region="<<samples[typedQuery+1]
+             <<" packed="<<samples[typedQuery+2]<<" uploaded="<<samples[typedQuery+3]
+             <<" restored="<<samples[typedQuery+4]<<'\n';
     std::cout<<"Mixed indirect samples="<<samples[mixedQuery]<<" regular="<<samples[0]<<'\n';
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
@@ -804,6 +815,7 @@ ${end} = OpLabel\n
     DestroyPipeline(d,orientation.fixed,nullptr);
     vkDestroyQueryPool(d,qp,nullptr);
     DestroyCommandPool(d,pool,nullptr);
+    texels.release(d);
     CHECK(oldOwner.expired());
     {
         // Force a small budget only in this test device. The first trim

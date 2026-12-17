@@ -10,6 +10,8 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     if (it==rt->recordings.end()) return;
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
+    for (const auto &[_,view]:it->second.texelViews) api.DestroyBufferView(rt->device,view,nullptr);
+    it->second.texelViews.clear();
     it->second.replay.reset();
     retire_transparency(it->second);
     it->second.setPools.clear();
@@ -58,7 +60,7 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
     info.size=p.capacity;
     info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|
         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|
-        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
     auto d=rt->device;
     if (api.CreateBuffer(d,&info,nullptr,&p.buffer)!=VK_SUCCESS) return {};
     VkMemoryRequirements r;

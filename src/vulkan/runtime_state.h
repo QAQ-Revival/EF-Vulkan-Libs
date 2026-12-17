@@ -61,6 +61,8 @@ struct Runtime {
     GraphicsCache graphicsCache;
     u32 maxSets{};
     VkDeviceSize uniformRefAlignment{},storageRefAlignment{};
+    VkDeviceSize texelAlignment{};
+    u32 maxTexels{};
     ef::View transparent,opaque;
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;
     std::unordered_map<VkQueue,u32> queues;

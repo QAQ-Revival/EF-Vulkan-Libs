@@ -141,7 +141,7 @@ function detail(o){
   if(r.bindings){
     const dl=group("缓冲区范围（字节）")
     for(const b of r.bindings) {
-      const text=b.offset+" + "+b.size+(b.stride?" · 步长 "+b.stride:"")
+      const text=b.offset+" + "+b.size+(b.stride?" · 步长 "+b.stride:"")+(b.vkFormat?" · VkFormat "+b.vkFormat:"")
       link(dl,b.slot,b.buffer,text)
       if(b.drawOffset!=null) pair(dl,"本次引用",b.drawOffset+" + "+b.drawBytes)
       if(b.range) pair(dl,"范围","超出绑定")

@@ -14,6 +14,8 @@ VkResult VKAPI_CALL onResetCommandBuffer(VkCommandBuffer cmd,VkCommandBufferRese
 // resources/buffers.cpp
 VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *b);
 void VKAPI_CALL onDestroyBuffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a);
+VkResult VKAPI_CALL onCreateBufferView(VkDevice,const VkBufferViewCreateInfo *,const VkAllocationCallbacks *,VkBufferView *);
+void VKAPI_CALL onDestroyBufferView(VkDevice,VkBufferView,const VkAllocationCallbacks *);
 VkResult VKAPI_CALL onBindBufferMemory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize offset);
 VkResult onBindBufferMemory2(PFN_vkBindBufferMemory2 next,VkDevice d, u32 count, const VkBindBufferMemoryInfo *infos);
 VkResult VKAPI_CALL onMapMemory(VkDevice d, VkDeviceMemory m, VkDeviceSize off, VkDeviceSize size, VkMemoryMapFlags flags, void **out);

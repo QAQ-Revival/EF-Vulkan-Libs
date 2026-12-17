@@ -95,6 +95,8 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(DestroyDevice)
     ENTRY(CreateBuffer)
     ENTRY(DestroyBuffer)
+    ENTRY(CreateBufferView)
+    ENTRY(DestroyBufferView)
     ENTRY(BindBufferMemory)
     ENTRY(MapMemory)
     ENTRY(UnmapMemory)

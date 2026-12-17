@@ -37,6 +37,7 @@ struct Data {
     std::function<float()> filterLookup;
     u32 identity{};
     uint64_t imageViewSerial{};
+    uint64_t texelViewSerial{};
     uint64_t bufferSerial{},bindingOffset{},bindingLength{};
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
@@ -92,7 +93,7 @@ struct DrawSlots {
         return int16_t(bases[stage]+slot);
     }
     static bool changed(const View &v,Stage stage,u32 slot) {
-        return v.data && (v.original!=source_slot(stage,slot) || v.offset ||
+        return v.data && (v.original!=source_slot(stage,slot) || v.offset || (v.data->texelViewSerial && v.viewFormat) ||
             (v.data->bindingLength && v.length!=v.data->bindingLength));
     }
     struct Binding { Stage stage; u32 slot; View view; };

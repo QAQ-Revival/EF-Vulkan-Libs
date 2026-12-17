@@ -33,6 +33,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     rt->maxSets=p.limits.maxBoundDescriptorSets;
     rt->uniformRefAlignment=p.limits.minUniformBufferOffsetAlignment;
     rt->storageRefAlignment=p.limits.minStorageBufferOffsetAlignment;
+    rt->texelAlignment=p.limits.minTexelBufferOffsetAlignment;
+    rt->maxTexels=p.limits.maxTexelBufferElements;
     rt->graphicsCache.start(*device,api.device,p,rt->base,rt->log);
     rt->replaySamplers.start(*device,api.CreateSampler,api.DestroySampler,p.limits.maxSamplerAllocationCount);
     VkDescriptorSetLayoutBinding extras[]={

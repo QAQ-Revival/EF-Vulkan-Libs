@@ -78,6 +78,19 @@ int wmain(int argc,wchar_t **argv) {
     if(words.empty()){std::cerr<<error;return 1;}
     auto info=ef::reflect(words);
     if (!info.replayable) return 9;
+    auto texels=ef::compile_hlsl(R"(
+        Buffer<uint> a:register(t0);
+        Buffer<int> b:register(t1);
+        Buffer<float> c:register(t2);
+        float4 main():SV_Target { return float4(a[0],b[0],c[0],1); }
+    )",VK_SHADER_STAGE_FRAGMENT_BIT,error,false);
+    if (texels.empty()) return 63;
+    const auto typed=ef::reflect(texels);
+    if (typed.t.size()!=3) return 64;
+    for (const auto &r:typed.t) {
+        if (r.type!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || !r.readOnly ||
+            r.uintImage!=(r.binding==32) || r.sintImage!=(r.binding==33)) return 65;
+    }
     auto atomic=ef::compile_hlsl(R"(
         RWStructuredBuffer<uint> data : register(u0);
         [numthreads(1,1,1)] void main() { InterlockedAdd(data[0],1); }
