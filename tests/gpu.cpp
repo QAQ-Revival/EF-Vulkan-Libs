@@ -270,6 +270,9 @@ ${end} = OpLabel\n
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex=family; qi.queueCount=1; qi.pQueuePriorities=&priority;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    VkPhysicalDeviceFeatures features{};
+    features.multiDrawIndirect=VK_TRUE;
+    di.pEnabledFeatures=&features;
     const char *bindExtension=VK_KHR_BIND_MEMORY_2_EXTENSION_NAME;
     di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&bindExtension;
     di.queueCreateInfoCount=1; di.pQueueCreateInfos=&qi;
@@ -539,7 +542,7 @@ ${end} = OpLabel\n
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
     constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3;
-    constexpr u32 meshUVQuery=visibleQuery+2,totalQueries=meshUVQuery+4;
+    constexpr u32 meshUVQuery=visibleQuery+2,mixedQuery=meshUVQuery+4,totalQueries=mixedQuery+1;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -570,6 +573,9 @@ ${end} = OpLabel\n
     CmdBindVertexBuffers(cmd,0,1,&b,&offset);
     CmdBindVertexBuffers(cmd,2,1,&b,&offset);
     CmdBindIndexBuffer(cmd,deviceIB,0,VK_INDEX_TYPE_UINT16);
+    vkCmdBeginQuery(cmd,qp,mixedQuery,0);
+    CmdDrawIndexedIndirect(cmd,deviceIB,384,2,24);
+    vkCmdEndQuery(cmd,qp,mixedQuery);
     for (u32 i=0;i<queries-2;++i) {
         if (i==2) CmdBindIndexBuffer(cmd,b,0,VK_INDEX_TYPE_UINT16);
         if (i==12) {
@@ -594,6 +600,8 @@ ${end} = OpLabel\n
     vkCmdEndRenderPass(cmd);
     VK(vkEndCommandBuffer(cmd));
     memset(static_cast<char*>(dst)+288,0,8);
+    const VkDrawIndexedIndirectCommand tail{3,1,3,0,0};
+    std::memcpy(static_cast<char*>(dst)+352,&tail,sizeof(tail));
     // Reload after recording but before queue submission. An unchanged
     // ruleset shares the pipeline. A changed one must leave this recording
     // valid even though the original shader handles were destroyed earlier.
@@ -739,7 +747,8 @@ ${end} = OpLabel\n
     CHECK(glow.check(d));
     CHECK(blendReadback.check(d));
     CHECK(metrics.builtVariants && !metrics.failedVariants);
-    CHECK(metrics.indirectCalls==3 && metrics.indirectDraws==3 && !metrics.indirectUnresolved);
+    CHECK(metrics.indirectCalls==4 && metrics.indirectDraws==4 && !metrics.indirectUnresolved);
+    CHECK(metrics.indirectKnown==3 && metrics.indirectMiss.partial==1 && metrics.indirectMiss.preserved==1);
     std::cout<<"deferred pipelines="<<metrics.deferred<<" candidates="<<metrics.possibleVariants
              <<" built="<<metrics.builtVariants<<'\n';
     vkDestroySemaphore(d,ready,nullptr);
@@ -777,6 +786,8 @@ ${end} = OpLabel\n
     CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
     CHECK(samples[meshUVQuery]*2==samples[0] && samples[meshUVQuery+1]==samples[meshUVQuery]);
     CHECK(samples[meshUVQuery+2]==samples[0] && samples[meshUVQuery+3]==samples[meshUVQuery]);
+    CHECK(samples[mixedQuery]==samples[0]*2);
+    std::cout<<"Mixed indirect samples="<<samples[mixedQuery]<<" regular="<<samples[0]<<'\n';
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
     DestroyPipeline(d,orientation.dynamic,nullptr);

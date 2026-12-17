@@ -1,6 +1,7 @@
 #pragma once
 #include "vulkan/resources/inline_bytes.h"
 #include <algorithm>
+#include <bitset>
 #include <cstring>
 
 namespace ef::vk {
@@ -11,22 +12,34 @@ struct IndirectList {
     std::shared_ptr<const ef::Bytes> bytes;
     size_t offset{};
     u32 count{},stride{};
+    std::bitset<256> opaque;
+    bool preserved(u32 i) const {return i<opaque.size() && opaque[i];}
 
-    bool load(std::span<const IndexWrite> writes,const Region &buffer,Bound range,u32 draws,u32 step) {
+    bool load(std::span<const IndexWrite> writes,const Region &buffer,Bound range,u32 draws,u32 step,
+              bool allowMixed=false) {
+        opaque.reset();
         if (!draws || (draws>1 && (step<sizeof(Draw) || step%4))) return false;
         const auto length=VkDeviceSize(draws-1)*step+sizeof(Draw);
         auto p=read(writes,buffer,range,length);
         // Padding between commands is not consumed by Vulkan. Repack a
         // bounded number of independently written commands when it is unknown.
         if (!p.data) {
-            if (draws<2 || step<=sizeof(Draw) || draws>256 || writes.size()>32768/draws ||
+            if (draws<2 || (!allowMixed && step==sizeof(Draw)) || draws>opaque.size() ||
+                !buffer.indirect || buffer.gpuWritable || writes.empty() || writes.size()>32768/draws ||
                 range.offset>buffer.size || length>buffer.size-range.offset) return false;
             auto packed=std::make_shared<Bytes>(draws*sizeof(Draw));
             for (u32 i=0;i<draws;++i) {
                 auto item=read(writes,buffer,{range.buffer,range.offset+VkDeviceSize(i)*step},sizeof(Draw));
-                if (!item.data) return false;
+                if (!item.data) {
+                    if (!allowMixed) return false;
+                    // The caller will replay this range as an indirect draw
+                    // from its original buffer. Never interpret the padding.
+                    opaque.set(i);
+                    continue;
+                }
                 std::memcpy(packed->data()+i*sizeof(Draw),item.data->data()+item.offset,sizeof(Draw));
             }
+            if (opaque.count()==draws) return false;
             p={std::move(packed),0,true};
             step=sizeof(Draw);
         }

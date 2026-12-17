@@ -9,9 +9,15 @@ using namespace ef::vk;
 using ef::u32;
 namespace {
 unsigned forwarded{};
+std::vector<u32> order;
 VkDrawIndexedIndirectCommand recorded{};
 void VKAPI_CALL direct(VkCommandBuffer,u32 count,u32 instances,u32 first,int base,u32 start) {
     recorded={count,instances,first,base,start};
+    order.push_back(first);
+}
+void VKAPI_CALL vertices(VkCommandBuffer,u32,u32,u32 first,u32) {order.push_back(first);}
+void VKAPI_CALL opaque(VkCommandBuffer,VkBuffer,VkDeviceSize offset,u32 n,u32 stride) {
+    order.insert(order.end(),{u32(offset),n,stride});
 }
 void VKAPI_CALL original(VkCommandBuffer,VkBuffer,VkDeviceSize,VkBuffer,VkDeviceSize,u32,u32) {++forwarded;}
 }
@@ -137,5 +143,42 @@ int main() {
     CHECK(forwarded==7 && text.find("frame=6 matches=2 records=2 dropped=0 unresolvedIndirect=1")!=text.npos);
     CHECK(text.find("suppressed=0 indirect=0 action=original preserved=draw-index")!=text.npos);
     CHECK(text.find("preserved=unmatched")!=text.npos && text.find("suppressed=1")==text.npos);
+    // Two unresolved draws between known commands must keep their padded
+    // stride and original offset. A known counter bounds the split.
+    api.CmdDrawIndexedIndirect=opaque;
+    order.clear();
+    vs.drawIndex=false;
+    emit(buffer,3,80,0,20);
+    emit(buffer,3,152,24,20);
+    writes.push_back({IndexWrite::Fill,buffer,3,184,4});
+    writes.back().pattern=4;
+    CHECK(!draws.load(writes,r,base,4,24));
+    CHECK(draws.load(writes,r,base,4,24,true) && draws.opaque.count()==2);
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,184,6,24);
+    CHECK(order==std::vector<u32>({8,104,2,24,9}) && forwarded==7);
+    CHECK(rt->metrics.indirectMiss.partial==1 && rt->metrics.indirectMiss.preserved==2);
+    order.clear();
+    vs.drawIndex=true;
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,184,6,24);
+    vs.drawIndex=false;
+    onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,192,6,24);
+    r.gpuWritable=true;
+    onCmdDrawIndexedIndirect(opaque,cmd,buffer,80,4,24);
+    CHECK(order==std::vector<u32>({80,4,24}) && forwarded==9);
+    CHECK(rt->metrics.indirectMiss.writable==1 && rt->metrics.indirectMiss.counter>=1);
+    r.gpuWritable=false;
+    order.clear();
+    // Non-indexed, tightly packed, with an unknown leading command.
+    std::ofstream(dir/"vertices.ini")<<"[TextureOverrideV]\nhash=aaaa2222\nmatch_vertex_count=3\nhandling=skip\n";
+    rt->scripts.load(dir);
+    rt->watchVertices=true;
+    api.CmdDrawIndirect=opaque;
+    api.CmdDraw=vertices;
+    writes.clear();
+    const VkDrawIndirectCommand vertex{3,2,42,1};
+    std::memcpy(bytes->data(),&vertex,sizeof(vertex));
+    emit(buffer,3,96,0,sizeof(vertex));
+    onCmdDrawIndirect(opaque,cmd,buffer,80,2,16);
+    CHECK(order==std::vector<u32>({80,1,16,42}));
     return 0;
 }

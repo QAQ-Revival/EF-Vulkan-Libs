@@ -50,6 +50,12 @@ inline void record(VkCommandBuffer cmd,VkBuffer b,VkBuffer deviceIB,const uint16
     CmdUpdateBuffer(cmd,deviceIB,24,8,indirect);
     CmdFillBuffer(cmd,deviceIB,32,12,0);
     CmdUpdateBuffer(cmd,deviceIB,44,sizeof(indirect[1]),&indirect[1]);
+    // A mixed pair with four bytes of stride padding. The second draw
+    // comes from host staging and will change just before submission.
+    CmdUpdateBuffer(cmd,deviceIB,384,sizeof(indirect[0]),indirect);
+    std::memset(static_cast<char *>(dst)+352,0,sizeof(indirect[1]));
+    VkBufferCopy tail{352,408,sizeof(indirect[1])};
+    CmdCopyBuffer(cmd,b,deviceIB,1,&tail);
     indirect[0]={};indirect[1]={};
     // A dynamic constant window exists only in device storage. Copy its
     // completed value, then overwrite the source before the indexed draw.

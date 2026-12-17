@@ -20,7 +20,11 @@ To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC3
 
 Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.
 
-An indirect indexed draw can be resolved from inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Stride padding between indirect commands can be absent. A gap in a required field, an unknown GPU write or a shader that depends on the multi-draw index keeps the original indirect command. The runtime never waits for GPU readback to infer these arguments.
+Indexed and non-indexed indirect draws can use inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Padding between commands can remain unknown.
+
+A mixed batch can be split only when the command count is known, the argument buffer is safe to inspect, the program cannot observe the draw index and at least one known command is a script candidate. Complete records can use the normal override path. Unresolved ranges execute from the original indirect buffer in order, with their original offset and stride. A shader that needs the draw index, a GPU-writable argument buffer or an unknown counter keeps the entire call intact. No CPU wait or forced readback is involved.
+
+In each `indirect calls` interval, `known`, `partial` and `unresolved` count calls. The unresolved categories are missing recording or buffer state, an unknown count, writable arguments, unsupported usage, no recorded writes and incomplete bytes. `expandedDraws` and `preserved` count individual commands only in batches that were split. A preserved command can still draw normally.
 
 ```powershell
 python tools/draw_report.py ef-vulkan.log --resources

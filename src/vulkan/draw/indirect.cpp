@@ -28,6 +28,7 @@ void observe(const CommandState &s,const List &draws,const char *reason) {
     auto &hunt=rt->hunting;
     const auto n=hunt.indirect_limit(draws.count);
     for (u32 i=0;i<n;++i) {
+        if (draws.preserved(i)) continue;
         auto e=event(draws[i]);
         if (!e.count || !e.instances || !hunt.candidate(e.count,e.first,e.start)) continue;
         e.indirect=i+1;
@@ -38,29 +39,39 @@ void observe(const CommandState &s,const List &draws,const char *reason) {
 }
 
 template<class List>
-bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,List &draws) {
+bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,List &draws,bool allowMixed) {
     if (!count || !track_meshes.load()) return false;
     std::unique_lock lock(rt->guard);
     auto &m=rt->metrics;
     ++m.indirectCalls;
     auto state=rt->commands.find(cmd);
-    if (state==rt->commands.end()) return false;
+    auto &miss=m.indirectMiss;
+    auto unresolved=[&](uint64_t &reason) {
+        ++reason;
+        ++m.indirectUnresolved;
+        rt->hunting.unknown_indirect();
+        return false;
+    };
+    if (state==rt->commands.end()) return unresolved(miss.state);
     auto &s=state->second;
     rt->clock.drew=true;
-    auto decode_args=[&] {
-        if (!s.indices) return false;
-        const auto &writes=s.indices->writes;
-        if (counter.buffer) {
-            auto it=rt->buffers.find(counter.buffer);
-            if (it==rt->buffers.end() || !List::read_count(writes,it->second,counter,count)) return false;
-            if (!count) return true;
-        }
-        auto it=rt->buffers.find(args.buffer);
-        return it!=rt->buffers.end() && draws.load(writes,it->second,args,count,stride);
-    };
-    if (!decode_args()) {++m.indirectUnresolved;rt->hunting.unknown_indirect();return false;}
-    ++m.indirectKnown;
-    if (!count) return false;
+    const auto writes=s.indices?std::span<const IndexWrite>(s.indices->writes):std::span<const IndexWrite>{};
+    if (counter.buffer) {
+        auto it=rt->buffers.find(counter.buffer);
+        if (it==rt->buffers.end() || !List::read_count(writes,it->second,counter,count))
+            return unresolved(miss.counter);
+        if (!count) {++m.indirectKnown;return false;}
+    }
+    auto it=rt->buffers.find(args.buffer);
+    if (it==rt->buffers.end()) return unresolved(miss.state);
+    if (it->second.gpuWritable) return unresolved(miss.writable);
+    if (!it->second.indirect) return unresolved(miss.usage);
+    if (writes.empty()) return unresolved(miss.noWrites);
+    if (!draws.load(writes,it->second,args,count,stride,allowMixed)) return unresolved(miss.unknownBytes);
+    if (draws.opaque.any()) {
+        ++miss.partial;
+        rt->hunting.unknown_indirect();
+    } else ++m.indirectKnown;
     auto pipeline=rt->pipelines.find(s.pipeline);
     if (pipeline==rt->pipelines.end() || !pipeline->second.fixed) {
         if (rt->hunting.active()) observe(s,draws,"pipeline");
@@ -75,8 +86,10 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
         return false;
     }
     for (u32 i=0;i<count;++i) {
-        if (wanted(draws[i])) {
-            m.indirectDraws+=count;
+        if (!draws.preserved(i) && wanted(draws[i])) {
+            const auto preserved=draws.opaque.count();
+            miss.preserved+=preserved;
+            m.indirectDraws+=count-preserved;
             return true;
         }
     }
@@ -84,24 +97,38 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
     return false;
 }
 
+// One known count is required even when the argument records are mixed.
+// Consecutive opaque commands stay together at their original offsets.
+template<class List,class Original,class Emit>
+void dispatch_mixed(const List &draws,VkCommandBuffer cmd,Bound args,u32 stride,Original original,Emit emit) {
+    for (u32 i=0;i<draws.count;) {
+        if (!draws.preserved(i)) {
+            emit(draws[i],i+1);
+            ++i;
+            continue;
+        }
+        const auto first=i++;
+        while (i<draws.count && draws.preserved(i)) ++i;
+        original(cmd,args.buffer,args.offset+VkDeviceSize(first)*stride,i-first,stride);
+    }
+}
+
 bool expand(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride) {
     IndirectDraws draws;
-    if (!decode(cmd,args,counter,count,stride,draws)) return false;
-    for (u32 i=0;i<draws.count;++i) {
-        const auto d=draws[i];
-        dispatch_indexed(cmd,d.indexCount,d.instanceCount,d.firstIndex,d.vertexOffset,d.firstInstance,i+1);
-    }
+    if (!decode(cmd,args,counter,count,stride,draws,api.CmdDrawIndexedIndirect!=nullptr)) return false;
+    dispatch_mixed(draws,cmd,args,stride,api.CmdDrawIndexedIndirect,[&](const auto &d,u32 ordinal) {
+        dispatch_indexed(cmd,d.indexCount,d.instanceCount,d.firstIndex,d.vertexOffset,d.firstInstance,ordinal);
+    });
     return true;
 }
 
 bool expand_vertices(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride) {
     if (!track_meshes.load() || (!rt->watchVertices.load(std::memory_order_relaxed) && !rt->hunting.nonindexed())) return false;
     VertexIndirectDraws draws;
-    if (!decode(cmd,args,counter,count,stride,draws)) return false;
-    for (u32 i=0;i<draws.count;++i) {
-        const auto d=draws[i];
-        dispatch_vertices(api.CmdDraw,cmd,d.vertexCount,d.instanceCount,d.firstVertex,d.firstInstance,i+1);
-    }
+    if (!decode(cmd,args,counter,count,stride,draws,api.CmdDrawIndirect!=nullptr)) return false;
+    dispatch_mixed(draws,cmd,args,stride,api.CmdDrawIndirect,[&](const auto &d,u32 ordinal) {
+        dispatch_vertices(api.CmdDraw,cmd,d.vertexCount,d.instanceCount,d.firstVertex,d.firstInstance,ordinal);
+    });
     return true;
 }
 }
