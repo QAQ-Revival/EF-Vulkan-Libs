@@ -63,6 +63,12 @@ struct MenuGraph {
 // Called after compiling every entry of just this package. References to
 // another package cannot be satisfied by whichever script happened to load first.
 void Compiler::check_menu_commands() const {
+    std::unordered_set<Id> published;
+    for (const auto &panel:program.menus) for (auto id:panel.outputs) if (id) {
+        const auto &s=program.symbols[id];
+        if (!s.name.starts_with('$') || s.persist || !published.insert(id).second)
+            throw Fault{"menu state needs a distinct nonpersistent variable"};
+    }
     MenuGraph graph{program};
     for (auto id:program.menuCommands) graph.visit(id);
 }

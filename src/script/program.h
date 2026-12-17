@@ -167,6 +167,7 @@ struct NativeMenu {
     Id enabled{},character{};
     std::vector<float> values;
     Id held{};
+    std::array<Id,6> outputs{};
 };
 
 // Compiled command lists, lookups and the symbols they reference. The

@@ -1,5 +1,25 @@
 # Native outfit menus
 
+## Publishing menu state to other scripts
+
+Add `menu-state` alongside `menu` in the manifest to publish any of these optional outputs from a native menu. Use a distinct nonpersistent variable for each output. Existing script consumers can keep their original namespace.
+
+```ini
+[NativeMenuWardrobe]
+state_open = $in_menu
+state_page = $page
+state_held = $dragging
+state_pad = $using_pad
+state_pad_x = $pad_x
+state_pad_y = $pad_y
+```
+
+The controller publishes once after all menus have processed keys, page changes, pointer capture and focus transfers. Ordinary `[Present]` lines read the previous update. Use `post run = CommandListPalette` to consume the new values on the same frame. Only the final owner reports an open menu. Closing, deactivation or focus loss clears all six outputs. Reopening restores the controller's selected page.
+
+`state_held` follows an active slider or drag control. `state_pad` indicates that the controller cursor drives hit testing. The cursor coordinates are in design units and remain available while the menu is open. Mouse movement returns control to the mouse. These outputs never save or restore an outfit.
+
+## Declaring controls
+
 Declare `menu` alongside `base-textures` in the package manifest. A native menu uses EFMI variables and ordinary texture resources. The runtime supplies the control logic and quad shaders. This example expects an existing `outfit.dds` in the same directory as the entry.
 
 ```ini

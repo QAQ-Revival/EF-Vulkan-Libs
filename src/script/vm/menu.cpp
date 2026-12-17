@@ -77,5 +77,21 @@ void Machine::update_menus() {
             record_fault(e.what);
         }
     }
+    // A later shortcut can take ownership from an earlier panel. Publish
+    // only after every controller has settled, before the post lists run.
+    for (auto &panel:program.menus) {
+        const auto status=panel.controller.status(menuFocus);
+        if (!status.open && panel.held) {
+            set(std::exchange(panel.held,0),0.f);
+            panel.controller.hide(menuFocus);
+        }
+        if (!program.stats.features.menuState) continue;
+        const std::array<float,6> values{float(status.open),float(status.page),float(status.held),
+                                         float(status.usingPad),status.pad.x,status.pad.y};
+        for (size_t i=0;i<values.size();++i) {
+            const auto id=panel.outputs[i];
+            if (id && !program.symbols[id].persist) set(id,values[i]);
+        }
+    }
 }
 } // namespace ef::script

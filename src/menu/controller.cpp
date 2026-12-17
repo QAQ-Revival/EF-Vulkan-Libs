@@ -70,6 +70,11 @@ void Controller::hide(Focus &focus) noexcept {
     drag=none;
 }
 
+Status Controller::status(const Focus &focus) const noexcept {
+    if (!open || focus.owner!=model.owner) return {};
+    return {true,drag!=none,usingPad,page,pad};
+}
+
 Result Controller::update(const Input &input,Focus &focus,std::span<const float> values) {
     const Geometry geometry(model,input);
     const bool active=model.owner && input.active && input.focused &&

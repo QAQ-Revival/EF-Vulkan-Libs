@@ -50,6 +50,8 @@ void Compiler::load_menu(const File &file,const Section &section) {
     model.owner=Id(program.menus.size()+1);
     model.design={1920,1080};
     Id enabled{},character{};
+    constexpr std::array<SV,6> outputKeys{"state_open","state_page","state_held","state_pad","state_pad_x","state_pad_y"};
+    std::array<Id,outputKeys.size()> outputs{};
     bool hasBounds=false,hasCanvas=false;
     std::vector<Id> variables;
     std::unordered_map<Id,Id> fields;
@@ -126,6 +128,16 @@ void Compiler::load_menu(const File &file,const Section &section) {
             continue;
         }
         last=nullptr;
+        if (key.starts_with("state_")) {
+            const auto found=std::find(outputKeys.begin(),outputKeys.end(),key);
+            if (found==outputKeys.end() || args.size()!=1 || value.size()<2 || value.front()!='$' ||
+                value.find_first_of(" \t,[]()+*/=<>!")!=string::npos) throw Fault{"invalid menu state output"};
+            auto &id=outputs[found-outputKeys.begin()];
+            if (id) throw Fault{"duplicate menu state output"};
+            id=resolve(value);
+            program.stats.features.menuState=true;
+            continue;
+        }
         if (key=="active_shortcut" || key=="cursor_bounds" || key=="drag") program.stats.features.menuInput=true;
         if (key=="active") enabled=expression(value);
         else if (key=="character") character=expression(value);
@@ -214,5 +226,6 @@ void Compiler::load_menu(const File &file,const Section &section) {
     })) throw Fault{"menu has no open binding"};
     program.stats.features.menu=true;
     program.menus.push_back({menu::Controller(std::move(model)),std::move(variables),enabled,character});
+    program.menus.back().outputs=outputs;
 }
 } // namespace ef::script

@@ -129,6 +129,12 @@ struct Result {
     Id heldField=none;
 };
 
+struct Status {
+    bool open{},held{},usingPad{};
+    Id page{};
+    Point pad{};
+};
+
 // Keep one controller per loaded definition. Share Focus across all controllers
 // and call hide before dropping an owner on reload. No input view is retained.
 class Controller {
@@ -142,6 +148,7 @@ class Controller {
 public:
     explicit Controller(Definition definition);
     void hide(Focus &focus) noexcept;
+    Status status(const Focus &focus) const noexcept;
     Result update(const Input &input,Focus &focus,std::span<const float> values);
 };
 }
