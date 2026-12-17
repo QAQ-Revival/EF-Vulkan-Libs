@@ -59,6 +59,11 @@ struct Shape {
     struct Target {Id source,weight,indices;};
     Id destination{},base{};
     std::vector<Target> keys;
+    struct Quantized {
+        Id config,vertices,offsets;
+        std::vector<std::pair<u32,Id>> weights;
+    };
+    std::optional<Quantized> quantized;
 };
 struct Transfer { Address to,from; bool copy{},description{},unlessNull{}; };
 struct Iteration {u32 count{},input{},output{},instructions{};};

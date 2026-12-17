@@ -84,8 +84,8 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
             if (native && (key=="height" || key=="head")) {
                 code.push_back(load_proportions(key=="head",value));
-            } else if (native && (key=="shape" || key=="shape.sparse")) {
-                code.push_back(load_shape(value,key=="shape.sparse"));
+            } else if (native && (key=="shape" || key=="shape.sparse" || key=="shape.quantized")) {
+                code.push_back(load_shape(value,key));
             } else if (native && key=="skeleton.require") {
                 auto fields=split(value);
                 if (section.name=="present" || section.name=="constants" || section.name=="key" ||

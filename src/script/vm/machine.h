@@ -1,6 +1,7 @@
 #pragma once
 #include "script/program.h"
 #include "efmi/file_version.h"
+#include "efmi/quantized_shape.h"
 #include "script/material_fields.h"
 #include "rig/skeleton.h"
 #include "rig/pose_links.h"
@@ -59,11 +60,13 @@ struct Machine {
         std::vector<Source> sources;
         struct Active {Id source,indices;float weight;};
         std::vector<Active> active;
+        std::vector<ShapeWeight> weights,pending;
         View output;
         uint64_t revision{};
     };
     std::unordered_map<Id,ShapeResult> shapes;
     void apply_shape(Id id);
+    void apply_quantized(const Shape &shape,ShapeResult &last);
     void apply_proportions(Id id);
     void assign_binding(Id id,View &dst,View value);
     size_t budget{};

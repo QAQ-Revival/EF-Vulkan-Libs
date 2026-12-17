@@ -6,6 +6,7 @@ namespace ef::script {
 void Machine::apply_shape(Id id) {
     const auto &shape=program.shapes[id];
     auto &last=shapes[id];
+    if (shape.quantized) return apply_quantized(shape,last);
     const auto base=view(shape.base);
     if (!base.data || base.data->image || base.data->mapped || base.data->stride!=16)
         throw Fault{"shape source must have a 16-byte stride"};

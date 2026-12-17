@@ -163,7 +163,19 @@ shape=ResourceResult,ResourceBase,ResourceTargetA,$amountA,ResourceTargetB,$amou
 vb0=ref ResourceResult
 ```
 
-Declare the base and targets as resources in the package. Keep the output separate from those sources. The command preserves the fourth word, skips zero weights and reuses a result only while the active source ranges, their revisions and the weights remain unchanged. A failed target leaves the original draw in place. Quantised sparse shape-key tables use the separate Core path.
+Declare the base and targets as resources in the package. Keep the output separate from those sources. The command preserves the fourth word, skips zero weights and reuses a result only while the active source ranges, their revisions and the weights remain unchanged. A failed target leaves the original draw in place.
+
+### Quantized shape batches
+
+Declare `shape-keys` and `quantized-shape-keys` to reuse EFMI's existing batch tables without an external Core script. Give the result, base position stream, batch config, vertex ID stream and offset stream, followed by literal key numbers and weight expressions.
+
+```ini
+shape.quantized = ResourceResult,ResourcePosition,ResourceBatchConfigs,ResourceVertexIds,ResourceVertexOffsets,0,$head,1,$width
+vb0 = ref ResourceResult
+vb3 = ref ResourceResult
+```
+
+Keys are numbered across batches of 127. Key 127 starts the second batch. IDs are R16_UINT or R32_UINT. Offsets are three R16_FLOAT or R32_FLOAT values per entry. The config uses R32G32B32A32_UINT records with two scale rows and 33 rows per batch. Keep the original position stride. The command rounds each weighted contribution to the nearest even integer, accumulates repeated IDs and applies the inverse scales once. Only XYZ changes. Unlisted weights are zero. The all-zero case shares the unmodified base bytes. Reuse depends on weights, ranges and source revisions.
 
 ### Sparse position targets
 

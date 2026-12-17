@@ -48,7 +48,7 @@ private:
     void load_menu(const File &file,const Section &section);
     void check_menu_commands() const;
     Instruction import_skeleton(SV value);
-    Instruction load_shape(SV value,bool sparse);
+    Instruction load_shape(SV value,SV kind);
     Instruction load_proportions(bool head,SV value);
     void check_skeletons() const;
     void load_file(const File &file);
