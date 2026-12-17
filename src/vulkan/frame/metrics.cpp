@@ -31,7 +31,7 @@ void log_frame() {
            <<" refKB="<<std::exchange(rt->metrics.directBufferBytes,0ull)/1024/std::max(1u,frames)
            <<" reusedZeroKB="<<std::exchange(rt->metrics.reusedZeros,0ull)/1024/std::max(1u,frames)
            <<" reusedBlockKB="<<std::exchange(rt->metrics.reusedBlocks,0ull)/1024/std::max(1u,frames)
-           <<" mirrorKB="<<rt->mirrorBytes/1024
+           <<" mirrorKB="<<rt->mirrors.memory()/1024
            <<" menus="<<std::exchange(rt->metrics.painted,0ull)<<" menuCPU="<<rt->metrics.menuCost.per(frames)
            <<" recorded="<<std::exchange(rt->metrics.menuRecordings,0ull)<<" replayed="<<std::exchange(rt->metrics.menuReplays,0ull)<<std::endl;
     rt->last = now;

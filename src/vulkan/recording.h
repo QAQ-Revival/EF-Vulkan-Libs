@@ -12,7 +12,6 @@ struct Page {
     unsigned char *ptr{};
     size_t capacity{}, used{};
     ef::UploadRanges ranges;
-    std::unique_ptr<unsigned char[]> mirror;
 };
 struct Recording {
     // Optional, enabled only by an eligible replay recording. No other

@@ -177,11 +177,11 @@ int main() {
     CHECK(ranges.put(page.data(),0,1024,{})==1024 && page[256]==0 && page[0]==0);
     {
         ef::UploadRanges history;
-        ef::Bytes gpu(8192,0xcd),mirror(8192,0xcd),source(4097,7);
+        ef::Bytes gpu(8192,0xcd),source(4097,7);
         size_t saved=0;
         auto upload=[&](size_t offset,bool compare=true) {
             history.rewind();
-            auto written=history.put(gpu.data(),offset,5120,source,compare?mirror.data():nullptr,&saved);
+            auto written=history.put(gpu.data(),offset,5120,source,compare?8192:0,&saved);
             if (!std::equal(source.begin(),source.end(),gpu.begin()+offset) ||
                 !std::all_of(gpu.begin()+offset+source.size(),gpu.begin()+offset+5120,[](auto b){return b==0;}))
                 return SIZE_MAX;
@@ -200,6 +200,61 @@ int main() {
         gpu[256]=42;
         CHECK(upload(256)==4097 && saved==0);
         CHECK(upload(256)==0 && saved==4097);
+    }
+    {
+        ef::UploadRanges history;
+        ef::Bytes gpu(2u<<20,0xcc),source(65456,0x35);
+        constexpr size_t block=1u<<20,limit=131072;
+        size_t saved=0;
+        auto put=[&](size_t offset,size_t budget=131072) {
+            return history.put(gpu.data(),offset,block,source,budget,&saved);
+        };
+        CHECK(put(0)==block && put(block)==block && history.memory()==limit);
+        history.rewind();
+        CHECK(put(0)==0 && saved==source.size());
+        history.rewind();
+        CHECK(history.memory()==65536);
+        history.rewind();
+        source[111]=7;
+        CHECK(put(0)==1024 && saved==source.size()-1024 && gpu[111]==7);
+        CHECK(put(block,65536)==block && saved==0 && history.memory()==65536);
+        history.rewind();
+        for (size_t i=0;i<source.size();i+=1024) ++source[i];
+        CHECK(put(0)==source.size() && saved==0 && history.memory()==0);
+        for (unsigned i=0;i<32;++i) {
+            history.rewind();
+            for (size_t j=0;j<source.size();j+=1024) ++source[j];
+            CHECK(put(0)==source.size() && !saved && !history.memory());
+        }
+        for (unsigned i=0;i<31;++i) {
+            history.rewind();
+            ++source[0];
+            CHECK(put(0)==source.size() && !saved && !history.memory() && gpu[0]==source[0]);
+        }
+        history.rewind();
+        CHECK(put(0)==source.size() && history.memory()==65536);
+        history.rewind();
+        CHECK(put(0)==0 && saved==source.size());
+        history.rewind();
+        CHECK(put(0,0)==source.size() && !history.memory());
+        CHECK(std::equal(source.begin(),source.end(),gpu.begin()));
+        CHECK(std::all_of(gpu.begin()+source.size(),gpu.begin()+block,[](auto b){return !b;}));
+    }
+    {
+        ef::UploadBudget cache;
+        constexpr size_t mib=1u<<20;
+        CHECK(cache.allowance(1,0,mib)==4*mib);
+        cache.account(0,3*mib);
+        CHECK(cache.allowance(1,0,mib)==mib && cache.allowance(1,3*mib,mib)==4*mib);
+        cache.account(0,mib);
+        CHECK(cache.allowance(1,0,mib)==0);
+        cache.account(3*mib,0);
+        CHECK(cache.allowance(1,0,mib)==0 && cache.memory()==mib);
+        CHECK(cache.allowance(2,0,6*mib)==63*mib);
+        cache.account(0,6*mib);
+        CHECK(cache.allowance(2,mib,mib)==mib);
+        cache.account(7*mib,0);
+        CHECK(!cache.memory());
     }
     ef::MenuKey shortcut;
     shortcut.sample(true);shortcut.sample(false);

@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cstring>
 #include <bit>
-#include <new>
 
 namespace ef::vk {
 void reset_recording(VkCommandBuffer cmd, bool free) {
@@ -20,8 +19,8 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     it->second.pins.clear();
     it->second.snapshots.clear();
     for (auto &p:it->second.pages) {
+        const auto history=p.ranges.memory();
         if (free) {
-            if (p.mirror) rt->mirrorBytes-=p.capacity;
             api.UnmapMemory(rt->device,p.memory);
             api.DestroyBuffer(rt->device,p.buffer,nullptr);
             api.FreeMemory(rt->device,p.memory,nullptr);
@@ -29,6 +28,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
             p.ranges.rewind();
             p.used=0;
         }
+        if (history) rt->mirrors.account(history,free?0:p.ranges.memory());
     }
     if (free) rt->recordings.erase(it);
 }
@@ -39,14 +39,12 @@ Bound stream(VkCommandBuffer cmd,std::span<const unsigned char> data,size_t mini
     const size_t size=(std::max(minimum,data.size())+255)&~size_t(255);
     auto put=[&](Page &p) {
         Bound b{p.buffer,p.used};
-        constexpr size_t budget=64ull<<20;
-        auto stable=compare && data.size()>=65536 && p.ranges.repeats(p.used,size);
-        if (stable && !p.mirror && p.capacity<=budget-rt->mirrorBytes) {
-            p.mirror.reset(new (std::nothrow) unsigned char[p.capacity]);
-            if (p.mirror) rt->mirrorBytes+=p.capacity;
-        }
+        const auto history=p.ranges.memory();
+        const bool stable=compare && data.size()>=4096 && p.ranges.repeats(p.used,size);
+        const auto budget=stable?rt->mirrors.allowance(rt->frame,history,data.size()):0;
         size_t saved{};
-        const auto written=p.ranges.put(p.ptr,p.used,size,data,stable?p.mirror.get():nullptr,&saved);
+        const auto written=p.ranges.put(p.ptr,p.used,size,data,budget,&saved);
+        if (history!=p.ranges.memory()) rt->mirrors.account(history,p.ranges.memory());
         rt->metrics.streamBytes+=written;
         rt->metrics.reusedZeros+=size-written-saved;
         rt->metrics.reusedBlocks+=saved;

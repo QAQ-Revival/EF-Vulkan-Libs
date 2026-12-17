@@ -1,51 +1,123 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <span>
 #include <vector>
 
 namespace ef {
-// One history per mapped upload page. The command buffer owns it through
-// completion. Consecutive reservations in a recording never overlap.
-class UploadRanges {
-    struct Range { size_t offset, size, written; bool mirrored; };
-    std::vector<Range> previous;
-    size_t next{};
+// Spread first-use and retry allocations across frames. A single large
+// range may use the frame by itself, within the total residency limit.
+class UploadBudget {
+    static constexpr size_t total=64u<<20,increment=4u<<20;
+    size_t used{},growth{};
+    std::uint32_t frame{};
 public:
+    size_t memory() const {return used;}
+    size_t allowance(std::uint32_t current,size_t owned,size_t wanted) {
+        if (frame!=current) {frame=current;growth=0;}
+        const auto left=increment-std::min(increment,growth);
+        return owned+std::min(total-used,!growth && wanted>increment?total:left);
+    }
+    void account(size_t before,size_t after) {
+        if (after>before) growth+=after-before;
+        used=used-before+after;
+    }
+};
+
+// One history per mapped upload page. A range holds only the bytes that
+// can differ from zero, even when its backing allocation is much larger.
+class UploadRanges {
+    struct Range {
+        size_t offset{},size{},written{},capacity{};
+        std::unique_ptr<unsigned char[]> prefix;
+        unsigned cooldown{};
+        std::array<unsigned char,4> sample{};
+    };
+    std::vector<Range> previous;
+    size_t next{},reserved{};
+public:
+    size_t memory() const {return reserved;}
     void rewind() {
-        if (next) previous.resize(next);
+        // A pool reset can be followed by a command buffer reset with no
+        // intervening writes. Preserve the previous layout in that case.
+        if (next) {
+            for (size_t i=next;i<previous.size();++i) reserved-=previous[i].capacity;
+            previous.resize(next);
+        }
         next=0;
     }
     bool repeats(size_t offset,size_t size) const {
         return next<previous.size() && previous[next].offset==offset && previous[next].size==size;
     }
     size_t put(unsigned char *page,size_t offset,size_t size,std::span<const unsigned char> data,
-               unsigned char *mirror=nullptr,size_t *saved=nullptr) {
-        auto clearTo=size;
-        if (next==previous.size()) previous.push_back({});
+               size_t budget=0,size_t *saved=nullptr) {
+        const bool same=repeats(offset,size);
+        if (next==previous.size()) previous.emplace_back();
         auto &old=previous[next++];
-        // Reuse the zero tail only at the very same range. On a different
-        // packing, fully initialize the destination, including all padding.
-        if (old.offset==offset && old.size==size) clearTo=old.written;
+        const auto clearTo=same?old.written:size;
+        if (!same || !budget || data.size()!=old.written) old.cooldown=0;
+        if (old.cooldown) {
+            // Before rebuilding a discarded prefix, see whether distant
+            // blocks are still changing together. These probes only defer
+            // allocation. They never authorize skipping a byte of upload.
+            if (old.cooldown<=2) {
+                unsigned changes=0;
+                for (size_t i=0;i<old.sample.size();++i) {
+                    const auto at=(data.size()*i/old.sample.size())&~size_t(1023);
+                    changes+=old.sample[i]!=data[at];
+                    old.sample[i]=data[at];
+                }
+                if (old.cooldown==1 && changes>=3) old.cooldown=32;
+            }
+            --old.cooldown;
+            budget=0;
+        }
+        bool compare=same && old.prefix;
+        if (!budget || data.empty() || old.capacity<data.size() || old.capacity/4>data.size()) {
+            reserved-=old.capacity;
+            old.prefix.reset();
+            old.capacity=0;
+            compare=false;
+            const auto needed=std::min(size,(data.size()+4095)&~size_t(4095));
+            if (needed && reserved<=budget && needed<=budget-reserved) {
+                old.prefix.reset(new(std::nothrow) unsigned char[needed]);
+                if (old.prefix) {
+                    old.capacity=needed;
+                    reserved+=needed;
+                }
+            }
+        }
         size_t unchanged=0;
-        if (mirror && old.mirrored && old.offset==offset && old.size==size) {
-            // Never read a write-combined mapping. Compare exact CPU bytes,
-            // then stream only changed blocks. Include every growing tail.
+        if (compare) {
+            // Never read a write-combined GPU mapping. A growing tail is
+            // always written, even if it once matched a now-unused region.
             constexpr size_t block=1024;
             for (size_t pos=0;pos<data.size();pos+=block) {
                 const auto n=std::min(block,data.size()-pos);
-                auto src=data.data()+pos;
-                auto last=mirror+offset+pos;
+                const auto *src=data.data()+pos;
+                auto *last=old.prefix.get()+pos;
                 if (pos+n<=old.written && !std::memcmp(last,src,n)) {unchanged+=n;continue;}
                 std::memcpy(page+offset+pos,src,n);
                 std::memcpy(last,src,n);
             }
+            // A fully animated stream would copy each block twice every
+            // frame. Release its prefix and periodically try again.
+            if (data.size()>=4096 && unchanged<data.size()/8) {
+                old.cooldown=32;
+                reserved-=old.capacity;
+                old.capacity=0;
+                old.prefix.reset();
+            }
         } else if (!data.empty()) {
             std::memcpy(page+offset,data.data(),data.size());
-            if (mirror) std::memcpy(mirror+offset,data.data(),data.size());
+            if (old.prefix) std::memcpy(old.prefix.get(),data.data(),data.size());
         }
         if (clearTo>data.size()) std::memset(page+offset+data.size(),0,clearTo-data.size());
-        old={offset,size,data.size(),mirror!=nullptr};
+        old.offset=offset;old.size=size;old.written=data.size();
         if (saved) *saved=unchanged;
         return std::max(data.size(),clearTo)-unchanged;
     }
