@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace fs=std::filesystem;
@@ -100,6 +101,26 @@ int main() {
     begin();
     CHECK(cache.loadedBytes==payload.size() && restores==5);
     close();
+    overBudget=false;
+    begin();
+    payload.back()=7;
+    cache.recorded(ours);
+    cache.checkpoint(nullptr,log,10);
+    CHECK(cache.pending && !cache.used);
+    cache.recorded(ours);
+    for (int i=0;cache.pending && i<2000;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        cache.checkpoint(nullptr,log,20);
+    }
+    CHECK(!cache.pending && cache.used && read(file).back()==7);
+    CHECK(log.str().find("checkpoint=saved")!=std::string::npos);
+    payload.back()=8;
+    cache.checkpoint(nullptr,log,30009);
+    CHECK(!cache.pending && cache.used);
+    cache.checkpoint(nullptr,log,30010);
+    CHECK(cache.pending && !cache.used);
+    close();
+    CHECK(!cache.pending && !cache.handle && read(file).back()==8);
     fs::remove(file);
     fs::remove(file.parent_path());
     fs::remove(file.parent_path().parent_path());

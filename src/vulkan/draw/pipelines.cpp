@@ -114,7 +114,17 @@ void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const
 
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
-    const auto selected=!cache && !a && d==active.load()?rt->graphicsCache.select(cache,{info,count}):cache;
+    auto selected=cache;
+    if (!a && d==active.load()) {
+        if (!cache) selected=rt->graphicsCache.select(nullptr,{info,count});
+        else {
+            // Do not queue pipeline creation behind a busy recording
+            // thread. Release the registry before entering the driver.
+            std::shared_lock read(rt->guard,std::try_to_lock);
+            if (read.owns_lock() && d==active.load())
+                selected=rt->graphicsCache.edited(cache,{info,count},rt->desc);
+        }
+    }
     const auto start=std::chrono::steady_clock::now();
     auto r = api.CreateGraphicsPipelines(d, selected, count, info, a, out);
     if (!track_meshes.load() || d != active.load() || r != VK_SUCCESS) return r;

@@ -507,7 +507,12 @@ ${end} = OpLabel\n
     stages[1].module=shader(d,camera_fixture::assemble());
     CHECK(stages[1].module);
     VkPipeline camera;
-    VK(CreateGraphicsPipelines(d,nullptr,1,&pi,nullptr,&camera));
+    VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCache gameCache{};
+    VK(vkCreatePipelineCache(d,&cacheInfo,nullptr,&gameCache));
+    const auto beforeCache=metrics.currentPipelines;
+    VK(CreateGraphicsPipelines(d,gameCache,1,&pi,nullptr,&camera));
+    CHECK(metrics.currentPipelines.gameCache==beforeCache.gameCache+1);
     CHECK(metrics.deferred==4 && !metrics.builtVariants && !metrics.patched);
     auto screenStage=shader(d,camera_fixture::assemble(camera_fixture::screen_fixture()));
     CHECK(screenStage && metrics.screenFade==1);
@@ -515,7 +520,12 @@ ${end} = OpLabel\n
     VkPipelineShaderStageCreateInfo screenStages[]{stages[0],stages[1]};
     screenStages[1].module=screenStage;screenInfo.pStages=screenStages;
     VkPipeline visibleCamera{};
-    VK(CreateGraphicsPipelines(d,nullptr,1,&screenInfo,nullptr,&visibleCamera));
+    VK(CreateGraphicsPipelines(d,gameCache,1,&screenInfo,nullptr,&visibleCamera));
+    CHECK(metrics.currentPipelines.gameCache==beforeCache.gameCache+1);
+    CHECK(metrics.currentPipelines.editedPrivate==beforeCache.editedPrivate+1);
+    vkDestroyPipelineCache(d,gameCache,nullptr);
+    ef::vk::rt->graphicsCache.checkpoint(d,ef::vk::rt->log,GetTickCount64());
+    CHECK(ef::vk::rt->graphicsCache.pending);
     DestroyShaderModule(d,screenStage,nullptr);
     DepthFixture depth;
     std::string clipError;

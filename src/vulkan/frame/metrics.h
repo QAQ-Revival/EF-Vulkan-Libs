@@ -55,15 +55,17 @@ struct Metrics {
     struct PipelineFrame {
         uint64_t frame{},interval{},original{},setup{},firstUse{};
         uint64_t longest{},editedOnly{},mixed{};
-        u32 calls{},pipelines{},edited{},gameCache{},privateCache{};
+        u32 calls{},pipelines{},edited{},gameCache{},privateCache{},editedPrivate{};
         void record_driver(uint64_t ns,u32 count,u32 changes,bool supplied,bool local) {
             original+=ns;
             longest=std::max(longest,ns);
             ++calls;
             pipelines+=count;
             edited+=changes;
-            if (supplied) gameCache+=count;
-            if (local) privateCache+=count;
+            if (local) {
+                privateCache+=count;
+                editedPrivate+=changes;
+            } else if (supplied) gameCache+=count;
             if (changes && changes==count) editedOnly+=ns;
             else if (changes) mixed+=ns;
         }

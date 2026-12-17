@@ -48,6 +48,37 @@ int main() {
     VkBaseInStructure extension{VK_STRUCTURE_TYPE_MAX_ENUM};
     dynamicPass.pNext=&extension;
     CHECK(!cache.select(nullptr,requests) && cache.select(game,requests)==game);
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    for (u32 i=0;i<2;++i) {
+        stages[i].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[i].stage=VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[i].module=handle<VkShaderModule>(100+i);
+        requests[i].pStages=stages+i;
+        requests[i].stageCount=1;
+        rt->desc.graphicsShaders[stages[i].module]=std::make_shared<GraphicsShader>();
+    }
+    auto editedCache=[&] {return cache.edited(game,requests,rt->desc);};
+    dynamicPass.pNext=nullptr;
+    CHECK(editedCache()==game);
+    rt->desc.graphicsShaders.at(stages[0].module)->visibilityEdit=true;
+    CHECK(editedCache()==game);
+    rt->desc.graphicsShaders.at(stages[1].module)->visibilityEdit=true;
+    CHECK(editedCache()==local);
+    requests[1].flags=VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    CHECK(editedCache()==game);
+    requests[1].flags=0;
+    VkPipelineCreationFeedbackCreateInfo requested{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+    dynamicPass.pNext=&requested;
+    CHECK(editedCache()==game);
+    dynamicPass.pNext=nullptr;
+    stages[0].pNext=&extension;
+    CHECK(editedCache()==game);
+    stages[0].pNext=nullptr;
+    stages[1].stage=VK_SHADER_STAGE_VERTEX_BIT;
+    CHECK(editedCache()==game);
+    stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;
+    rt->desc.graphicsShaders.clear();
+    CHECK(editedCache()==game);
     cache.handle=nullptr;
     api.CreateGraphicsPipelines=make_pipeline;
     api.CreateShaderModule=[](VkDevice,const VkShaderModuleCreateInfo *ci,const VkAllocationCallbacks *,VkShaderModule *m) {
@@ -130,6 +161,10 @@ int main() {
     const auto &slow=rt->metrics.slowestPipelines;
     CHECK(slow.calls==3 && slow.pipelines==5 && slow.longest==300 && slow.edited==3);
     CHECK(slow.editedOnly==300 && slow.mixed==100 && slow.gameCache==2 && slow.privateCache==2);
+    CHECK(slow.editedPrivate==1);
+    time.record_driver(40,2,2,true,true);
+    CHECK(!time.gameCache && time.privateCache==2 && time.editedPrivate==2);
+    time={};
     rt->metrics.finish_pipelines(4,670);
     CHECK(rt->metrics.slowestPipelines.frame==4 && !rt->metrics.slowestPipelines.original);
     layout.release_variants(nullptr);

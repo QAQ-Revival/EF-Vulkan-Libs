@@ -309,6 +309,12 @@ def summarize(rows):
                 out[key] = sum(r[key] * r["compute_samples"] for r in sampled) / samples
     slowest = max(rows, key=lambda r: r.get("slowest_intervalMs", 0))
     out.update((k, v) for k, v in slowest.items() if k.startswith("slowest_"))
+    # The longest interval often spans startup. Inspect the maximum
+    # driver cost across the sampled slow frames independently. Keep
+    # edited and mixed times paired with that frame, never pooled.
+    peak = max(rows, key=lambda r: r.get("slowest_gamePipelineMs", -1))
+    if "slowest_gamePipelineMs" in peak:
+        out.update(("pipeline_" + k[8:], v) for k, v in peak.items() if k.startswith("slowest_"))
     for key in ("deferred", "immediate", "candidates", "built", "failed", "createMs", "longestMs", "firstDrawMs", "firstPatchMs"):
         column = "variants_" + key
         if any(column in r for r in rows):
@@ -369,6 +375,7 @@ def table(report, summary_only):
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
+        ("Peak sampled pipeline cost", "pipeline_frame pipeline_intervalMs pipeline_gamePipelineMs pipeline_editedOnlyMs pipeline_mixedMs pipeline_firstDrawMs pipeline_gameCache pipeline_privateCache pipeline_editedPrivate"),
         ("Memory", "max_usage_mib min_headroom_mib max_files_mib shares evicted released_mib reused_images changed_images"),
     ):
         if label == "Variants" and "variants_built" not in s:
@@ -376,6 +383,8 @@ def table(report, summary_only):
         if label == "Weighted" and "cpu_weighted" not in s:
             continue
         if label == "Slowest" and "slowest_intervalMs" not in s:
+            continue
+        if label == "Peak sampled pipeline cost" and "pipeline_gamePipelineMs" not in s:
             continue
         if label == "Memory" and "max_files_mib" not in s:
             continue

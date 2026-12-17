@@ -87,6 +87,8 @@ The text probe compares the recognised EFMI text layout with the installed HLSL 
 
 ## Pipeline cache
 
-An orderly device shutdown can save the runtime's private graphics pipeline cache under `ShaderCache/EF-Vulkan-Libs/graphics.vkcache` beside the active DLL. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
+The runtime saves its private graphics pipeline cache under `ShaderCache/EF-Vulkan-Libs/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
 
 `Graphics cache load=restored` records the bytes the driver accepted at startup. Individual pipeline hits depend on the driver. A changed device, driver or cache UUID, a malformed file, or rejected data starts with an empty cache. The runtime never saves an application-supplied handle. F10 keeps the device cache alive.
+
+For an ordinary creation call where every pipeline uses a fragment shader rewritten for visibility, the runtime can use its own cache even when the game supplies a cache. Mixed batches, custom allocators, creation flags, feedback requests, unverified extensions and busy registries preserve the caller's selection. The slowest-frame line counts the actual cache selected. `editedPrivate` is the subset of `privateCache` with a verified visibility edit. These counts describe routing, not cache hits.

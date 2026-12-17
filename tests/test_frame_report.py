@@ -97,7 +97,8 @@ class FrameReportTests(unittest.TestCase):
                  "compute samples=2 GPU us/sample=50 CPU fence us/sample=100\n"
                  "compute CPU ms/frame submit=.25 fence=.5 imageFence=.2 core=4 readback=.1 "
                  "readbackKB=8 interval GPU=6 inputKB/frame=12\n")
-        second = ("slowest frame=302 intervalMs=220 gamePipelineMs=79 setupMs=1 firstDrawMs=10\n"
+        second = ("slowest frame=302 intervalMs=220 gamePipelineMs=79 setupMs=1 firstDrawMs=10 "
+                  "gameCache=4 privateCache=6 editedPrivate=5 editedOnlyMs=72 mixedMs=4\n"
                   "compute samples=6 GPU us/sample=10 CPU fence us/sample=20\n"
                   "compute CPU ms/frame submit=0 fence=0 core=1 readback=0 readbackKB=4 interval GPU=0\n")
         session, = parse(HEADER + window(100, 10, extra=first) + window(300, 15, p99=200, extra=second))
@@ -111,6 +112,9 @@ class FrameReportTests(unittest.TestCase):
         self.assertEqual((s["variants_longestMs"], s["lock_max_ms"]), (60, .1))
         self.assertEqual((s["variants_firstDrawMs"], s["variants_firstPatchMs"]), (23, 2))
         self.assertEqual((s["slowest_frame"], s["slowest_gamePipelineMs"], s["slowest_firstDrawMs"]), (54, 32, 1))
+        self.assertEqual((s["pipeline_frame"], s["pipeline_gamePipelineMs"], s["pipeline_editedOnlyMs"]), (302, 79, 72))
+        self.assertEqual((s["pipeline_gameCache"], s["pipeline_privateCache"], s["pipeline_editedPrivate"]), (4, 6, 5))
+        self.assertNotIn("slowest_editedOnlyMs", s)
         self.assertEqual((s["gpu_dispatches"], s["gpu_us_sample"]), (6, 20))
         self.assertEqual((s["core_ms_f"], s["readback_kb_f"]), (1.75, 5))
         self.assertEqual((s["worst_window"], s["worst_p99_ms"]), (2, 200))

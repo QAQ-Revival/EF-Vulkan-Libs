@@ -1,11 +1,22 @@
 #include "graphics_cache.h"
 #include "efmi/rules.h"
+#include "vulkan/resources/descriptors.h"
 #include <windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <fstream>
+#include <thread>
 
 namespace ef::vk {
+struct PipelineExport {
+    std::atomic_bool complete{};
+    size_t bytes{};
+    u32 checksum{};
+    const char *status="unavailable";
+    std::jthread worker;
+};
+
 namespace {
 namespace fs=std::filesystem;
 using Blob=std::vector<unsigned char>;
@@ -57,7 +68,7 @@ bool publish(const fs::path &file,const Stamp &stamp,const Blob &data) {
     return false;
 }
 
-const char *save(const GraphicsCache &owner,VkDevice device,size_t &bytes) {
+const char *save(const GraphicsCache &owner,VkDevice device,size_t &bytes,u32 &crc) {
     if (owner.query(device,owner.handle,&bytes,nullptr)!=VK_SUCCESS) return "query";
     if (bytes<=sizeof(owner.expected)) return "size";
     // vkGetPipelineCacheData produces a valid subset for a bounded request.
@@ -69,11 +80,32 @@ const char *save(const GraphicsCache &owner,VkDevice device,size_t &bytes) {
     if ((status!=VK_SUCCESS && !(capped && status==VK_INCOMPLETE)) || bytes>data.size()) return "incomplete";
     data.resize(bytes);
     if (!matches(owner,data)) return "incomplete";
-    const auto crc=crc32c(data.data(),bytes);
+    crc=crc32c(data.data(),bytes);
     if (owner.loadedBytes==bytes && owner.checksum==crc) return "unchanged";
     if (!publish(owner.file,{signature,owner.driver,u32(bytes),crc},data)) return "unwritable";
     return capped?"capped":"saved";
 }
+}
+
+VkPipelineCache GraphicsCache::edited(VkPipelineCache supplied,std::span<const VkGraphicsPipelineCreateInfo> batch,
+                                      const DescriptorState &shaders) const {
+    // The caller's original pipeline keys cannot describe a substituted
+    // fragment shader. Route only complete edited batches. Never split a
+    // call, import a caller cache or intercept creation feedback.
+    if (!supplied || !handle || batch.empty() || !select(nullptr,batch)) return supplied;
+    for (const auto &info:batch) {
+        if (!info.pStages || !info.stageCount) return supplied;
+        bool changed=false;
+        for (const auto &stage:std::span(info.pStages,info.stageCount)) {
+            if (stage.pNext || stage.flags) return supplied;
+            if (stage.stage!=VK_SHADER_STAGE_FRAGMENT_BIT) continue;
+            auto item=shaders.graphicsShaders.find(stage.module);
+            if (item==shaders.graphicsShaders.end() || !item->second || !item->second->visibilityEdit) return supplied;
+            changed=true;
+        }
+        if (!changed) return supplied;
+    }
+    return handle;
 }
 
 void GraphicsCache::start(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPhysicalDeviceProperties &p,
@@ -109,13 +141,49 @@ void GraphicsCache::start(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPh
     log<<"Graphics cache load="<<(handle?status:"unavailable")<<" bytes="<<loadedBytes<<'\n';
 }
 
+void GraphicsCache::collect(std::ostream &log) {
+    const auto &job=*pending;
+    const auto status=std::string_view(job.status);
+    if (status=="saved" || status=="capped" || status=="unchanged") {
+        loadedBytes=u32(job.bytes);
+        checksum=job.checksum;
+    } else used=true;
+    log<<"Graphics cache checkpoint="<<status<<" bytes="<<job.bytes<<'\n';
+    pending.reset();
+}
+
+void GraphicsCache::checkpoint(VkDevice device,std::ostream &log,uint64_t nowMs) {
+    // Some hosts exit without destroying the device. Save dirty intervals
+    // while the cache is live. Only the worker reads the driver blob, and
+    // a later creation sets used again even if a save is already in flight.
+    if (pending) {
+        if (!pending->complete.load()) return;
+        collect(log);
+    }
+    if (!used || !handle || !query || file.empty() || nowMs<nextExport) return;
+    nextExport=nowMs+30000;
+    try {
+        auto job=std::make_shared<PipelineExport>();
+        job->worker=std::jthread([this,device,out=job.get()] {
+            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+            try {out->status=save(*this,device,out->bytes,out->checksum);} catch (...) {}
+            out->complete.store(true);
+        });
+        pending=std::move(job);
+        used=false;
+    } catch (...) { /* Retry on a later interval or at shutdown. */ }
+}
+
 void GraphicsCache::close(VkDevice device,std::ostream &log) {
-    // Only read the private cache at orderly teardown. Frame recording
-    // performs no file I/O and never waits on a periodic checkpoint.
+    if (pending) {
+        pending->worker.join();
+        collect(log);
+    }
     if (handle && used && query && !file.empty()) {
         size_t bytes{};
+        u32 crc{};
         const char *status="unavailable";
-        try {status=save(*this,device,bytes);} catch (...) {}
+        try {status=save(*this,device,bytes,crc);} catch (...) {}
         log<<"Graphics cache store="<<status<<" bytes="<<bytes<<std::endl;
     }
     if (handle) destroy(device,handle,nullptr);

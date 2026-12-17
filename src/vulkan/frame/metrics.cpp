@@ -10,6 +10,7 @@ void log_frame() {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     if (now - rt->last < seconds(10)) return;
+    rt->graphicsCache.checkpoint(rt->device,rt->log,GetTickCount64());
     uid::report(rt->log);
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
@@ -139,7 +140,7 @@ void log_frame() {
         <<" gamePipelineMs="<<slow.original/1e6<<" setupMs="<<slow.setup/1e6<<" firstDrawMs="<<slow.firstUse/1e6
         <<" gameCalls="<<slow.calls<<" gamePipelines="<<slow.pipelines<<" longestGameMs="<<slow.longest/1e6
         <<" gameCache="<<slow.gameCache<<" privateCache="<<slow.privateCache<<" editedPipelines="<<slow.edited
-        <<" editedOnlyMs="<<slow.editedOnly/1e6<<" mixedMs="<<slow.mixed/1e6<<'\n';
+        <<" editedPrivate="<<slow.editedPrivate<<" editedOnlyMs="<<slow.editedOnly/1e6<<" mixedMs="<<slow.mixed/1e6<<'\n';
     rt->log<<"draw lock waits="<<std::exchange(rt->metrics.lockStalls,0ull)<<" ms/frame="<<rt->metrics.lockWait.per(frames)
            <<" longestMs="<<std::exchange(rt->metrics.longestLockNs,0ull)/1e6<<std::endl;
     if (compute.samples) rt->log<<"compute samples="<<compute.samples
