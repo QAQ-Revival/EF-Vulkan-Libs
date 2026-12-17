@@ -9,13 +9,14 @@
 #include <algorithm>
 
 namespace ef::vk {
-bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt) {
+bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt,bool indirect) {
     const auto [count,first,base,instances,start,vertices]=draw;
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
     auto &layout=found->second;
     ef::Input in{hash,count,first,instances,start};
     in.overrides=layout.overrides.get();
+    in.indirect=indirect;
     if (rt->scripts.stats().features.posePass)
         in.posePass=s.poseGates.identity(rt->nextPosePass);
     if (rt->scripts.stats().uidLegacy) {

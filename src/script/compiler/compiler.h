@@ -11,6 +11,7 @@ struct File {
     std::vector<Section> sections;
     bool native{};
     std::optional<bool> enabled=true;
+    bool nativePackage{};
 };
 File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined);
 bool graphics_state(SV key);
@@ -35,6 +36,7 @@ private:
     std::unordered_map<string,Id> locals;
     string space;
     bool native{};
+    bool expandedDraw{};
     std::unordered_map<const string *,unsigned> uidSkips;
     struct Parser;
     Id resolve(const string &n);

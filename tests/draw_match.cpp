@@ -79,6 +79,67 @@ drawinstanced=vertex_count,instance_count,first_vertex,first_instance
         CHECK(packet.nonIndexed && packet.draw.count==3 && packet.draw.first==5);
         CHECK(packet.instances==2 && packet.start==11);
     }
+    std::ofstream(root/"main.ini")<<R"([TextureOverrideAuto]
+hash=11aa22bb
+match_index_count=12
+if draw_type == 6
+    handling=skip
+    draw=auto
+    draw=from_caller
+endif
+)";
+    vm.load(root);
+    unsigned reads=0;
+    auto stream=std::make_shared<Data>();
+    stream->stride=12;
+    stream->mapped=[&]{++reads;return std::span<const unsigned char>{};};
+    input.resolve=[&](std::string_view slot){return slot=="vb0"?View{stream,48,95,0}:View{};};
+    CHECK(!vm.execute(input).skip);
+    input.indirect=true;
+    auto automatic=vm.execute(input);
+    CHECK(!reads && automatic.skip && !automatic.failed && automatic.draws.size()==2);
+    auto &first=automatic.draws[0],&second=automatic.draws[1];
+    CHECK(first.nonIndexed && first.draw.count==7 && !first.draw.first && first.instances==1 && !first.start);
+    CHECK(!second.nonIndexed && second.draw.count==12 && second.draw.first==3 && second.draw.base==-2);
+    CHECK(second.instances==2 && second.start==8);
+    stream->stride=0;
+    auto invalid=vm.execute(input);
+    CHECK(invalid.failed && !invalid.skip && invalid.draws.empty() && !reads);
+    const auto native=root.parent_path()/"Native";
+    std::filesystem::create_directories(native);
+    std::ofstream(native/"ef-vulkan.mod")<<"version=1\nrequires=base-textures\nentry=body.ini\n";
+    std::ofstream(native/"body.efvk")<<R"([TextureOverrideBody]
+hash=11aa22bb
+match_index_count=12
+if draw_type == 4 && source_draw_type == 6
+    handling=skip
+endif
+)";
+    std::filesystem::create_directories(native/"shared"/"child");
+    std::ofstream(native/"shared"/"helper.ini")<<R"([TextureOverrideHelper]
+hash=22aa22bb
+match_index_count=12
+if draw_type == 4 && source_draw_type == 6
+    handling=skip
+endif
+)";
+    std::ofstream(native/"shared"/"child"/"ef-vulkan.mod")<<"version=1\nrequires=base-textures\nentry=missing.ini\n";
+    std::ofstream(native/"shared"/"child"/"legacy.ini")<<R"([TextureOverrideFallback]
+hash=33aa22bb
+match_index_count=12
+if draw_type == 6
+    handling=skip
+endif
+)";
+    vm.load(native);
+    CHECK(vm.stats().nativeEntries==1 && !vm.stats().invalid && vm.execute(input).skip);
+    CHECK(vm.stats().fallbackPacks==1);
+    input.hash=0x22aa22bb;
+    CHECK(vm.execute(input).skip);
+    input.hash=0x33aa22bb;
+    CHECK(vm.execute(input).skip);
+    input.indirect=false;
+    CHECK(!vm.execute(input).skip);
     std::ofstream(root/"main.ini")<<"[TextureOverrideBroken]\nhash=11aa22bb\nmatch_index_count=>bad\nhandling=skip\n";
     vm.load(root);
     CHECK(vm.stats().invalid==1 && !vm.wants_draw(draw) && !vm.interested(input.hash,draw));

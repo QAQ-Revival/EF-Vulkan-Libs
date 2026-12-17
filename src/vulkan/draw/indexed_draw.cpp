@@ -54,7 +54,7 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
     if (shader || (wanted && rt->scripts.interested(*hash,args))) {
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
-        try { return scripted_draw(cmd,s,hash.value_or(0),args,hunt); }
+        try { return scripted_draw(cmd,s,hash.value_or(0),args,hunt,indirect!=0); }
         catch (...) {
             if (hunt) rt->hunting.resolve(hunt,{"fallback","exception"});
             ++rt->metrics.fallback;return false;

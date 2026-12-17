@@ -130,6 +130,17 @@ Entries::Path Entries::select(const Path &logical) const {
     return found==replacements.end()?logical:found->second;
 }
 
+bool Entries::native_package(std::wstring_view path) const {
+    if (packages.empty()) return false;
+    for (;;) {
+        const auto sep=path.find_last_of(L"\\/");
+        if (sep==path.npos) return false;
+        path=path.substr(0,sep);
+        const auto owner=packages.find(path);
+        if (owner!=packages.end()) return owner->second;
+    }
+}
+
 Entries scan_directory(const fs::path &directory,bool native,const Exclusions &exclude) {
     Entries result;
     std::error_code ec;
@@ -159,15 +170,14 @@ Entries scan_directory(const fs::path &directory,bool native,const Exclusions &e
     }
     // The nearest manifest owns its subtree. A parent package cannot
     // partially replace a child that chose the legacy fallback.
-    std::set<std::wstring> owners;
-    for (const auto &path:manifests) owners.insert(key(path.parent_path()));
+    for (const auto &path:manifests) result.packages.emplace(key(path.parent_path()),false);
     for (const auto &path:manifests) {
         Manifest package;
         auto reason=package.read(path,available);
         for (const auto &script:package.members) {
             auto parent=script.parent_path();
             while (parent!=path.parent_path() && parent.has_relative_path()) {
-                if (owners.contains(key(parent))) { reason="entry belongs to a nested package"; break; }
+                if (result.packages.contains(key(parent))) { reason="entry belongs to a nested package"; break; }
                 parent=parent.parent_path();
             }
         }
@@ -177,6 +187,7 @@ Entries scan_directory(const fs::path &directory,bool native,const Exclusions &e
             result.warnings.push_back(utf(path.lexically_relative(directory))+": "+reason);
             continue;
         }
+        result.packages.at(key(path.parent_path()))=true;
         result.joined.merge(package.joined);
         for (const auto &script:package.scripts) {
             auto logical=script;

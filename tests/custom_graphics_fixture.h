@@ -12,13 +12,21 @@ match_first_instance=>=31
 handling=skip
 if first_instance==31 && draw_type==3 && vertex_count==3 && index_count==0
     draw=from_caller
-elif first_instance==32
+elif first_instance==32 && draw_type==3 && source_draw_type==5
+    vb0=ResourceAutoTriangle
+    draw=auto
+    draw=from_caller
+    draw=auto
+elif first_instance==32 && draw_type==3 && source_draw_type==3
     draw=3,0
     drawinstanced=3,1,0,0
 elif first_instance==34
     draw=3,0
     draw=3,999
 endif
+[ResourceAutoTriangle]
+filename=m.vb
+stride=8
 )";
 }
 

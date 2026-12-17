@@ -35,7 +35,7 @@ struct SceneStep {
 };
 
 inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &groups,
-                              std::vector<u32> &coverage,const SceneStep &step) {
+                              std::vector<u32> &coverage,const SceneStep &step,bool indirect) {
     SceneResult total;
     MaterialReport materials;
     const auto [frame,group,outputs,paired,reverse,toggle,focused]=step;
@@ -58,6 +58,7 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
         const auto &actor=groups[g];
         const auto &source=reverse && paired?actor.reversed:actor.regular;
         auto in=source.make(scripts,outputs,paired?2:1,frame+1);
+        in.indirect=indirect;
         materials.word(g);
         for (size_t i=0;i<actor.draws.size();++i) {
             const auto &[hash,count,first]=actor.draws[reverse?actor.draws.size()-i-1:i];
@@ -92,7 +93,15 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
 // persistence target. Compare packets, not the driver's timing or object IDs.
 inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::span<wchar_t *> paths) {
     u32 steady=0;
-    if (!paths.empty() && std::wstring_view(paths[0]).starts_with(L"--steady=")) {
+    bool indirect=false;
+    while (!paths.empty()) {
+        const std::wstring_view option=paths.front();
+        if (option==L"--indirect" && !indirect) {
+            indirect=true;
+            paths=paths.subspan(1);
+            continue;
+        }
+        if (!option.starts_with(L"--steady=") || steady) break;
         for (wchar_t c:std::wstring_view(paths[0]).substr(9)) {
             if (c<L'0' || c>L'9' || steady>10000) return 2;
             steady=steady*10+(c-L'0');
@@ -100,6 +109,8 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
         if (!steady || paths.size()<2) return 2;
         paths=paths.subspan(1);
     }
+    if (paths.empty()) return 2;
+    if (indirect) std::cout<<"Source draw type: decoded indirect\n";
     std::vector<SceneGroup> groups;
     for (auto path:paths) {
         const std::filesystem::path relative(path);
@@ -139,7 +150,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
         for (u32 frame=0;frame<warm+steady;++frame) {
             const SceneStep event(frame,u32(groups.size()));
             const auto start=std::chrono::steady_clock::now();
-            auto step=scene_step(scripts,groups,coverage,event);
+            auto step=scene_step(scripts,groups,coverage,event,indirect);
             if (frame+1==warm) compute=kernels.take_stats();
             if (frame>=warm) times.push_back(std::chrono::duration<double,std::milli>(
                 std::chrono::steady_clock::now()-start).count());
@@ -191,7 +202,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
             return result;
         });
         std::vector<u32> coverage(groups.size());
-        auto sample=scene_step(scripts,groups,coverage,SceneStep(u32(baseline.size()),u32(groups.size())));
+        auto sample=scene_step(scripts,groups,coverage,SceneStep(u32(baseline.size()),u32(groups.size())),indirect);
         if (sample.failed || sample.missing) ok=false;
     }
     return ok?0:5;

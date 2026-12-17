@@ -21,7 +21,7 @@ static std::optional<u32> vertex_hash(const CommandState &s,const GraphicsPipeli
     return mapped_crc(bytes.data(),bytes.size());
 }
 
-bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start,uint64_t hunt) {
+bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start,uint64_t hunt,bool indirect) {
     if (!count || !instances || first>INT_MAX) return false;
     const DrawArgs args{0,0,int(first),instances,start,count};
     const auto wanted=rt->scripts.wants_draw(args);
@@ -34,7 +34,7 @@ bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32
         rt->clock.drew=true;
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;
-        return scripted_draw(cmd,s,hash.value_or(0),args,hunt);
+        return scripted_draw(cmd,s,hash.value_or(0),args,hunt,indirect);
     } catch (...) {
         if (hunt) rt->hunting.resolve(hunt,{"fallback","exception"});
         ++rt->metrics.fallback;return false;

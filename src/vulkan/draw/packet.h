@@ -6,8 +6,8 @@ namespace ef::vk {
 std::optional<u32> index_hash(const CommandState &s,u32 first,u32 count,bool wanted);
 void dispatch_indexed(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int base,u32 start,u32 indirect);
 void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start,u32 indirect);
-bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt=0);
-bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start,uint64_t hunt=0);
+bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &draw,uint64_t hunt,bool indirect);
+bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32 first,u32 start,uint64_t hunt,bool indirect);
 struct BatchDraw {
     int64_t maxVertex=-1;
     Bound ib{};

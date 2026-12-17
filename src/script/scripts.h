@@ -48,6 +48,7 @@ struct Input {
     bool allowImplicitGlow=true;
     bool auxiliaryGlow{};
     const ShaderHooks *overrides{};
+    bool indirect{};
 };
 struct Glow {
     View texture;

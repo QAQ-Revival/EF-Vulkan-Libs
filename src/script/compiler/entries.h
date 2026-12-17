@@ -15,10 +15,14 @@ struct Entries {
     using Path=std::filesystem::path;
     std::vector<Path> files;
     std::map<std::wstring,Path> replacements;
+    // The closest manifest decides the draw type for shared INI helpers.
+    // Keep failed children so they cannot inherit a native parent's mode.
+    std::map<std::wstring,bool,std::less<>> packages;
     std::vector<std::string> warnings;
     JoinedEntries joined;
 
     Path select(const Path &logical) const;
+    bool native_package(std::wstring_view foldedPath) const;
 };
 Entries scan_entries(const std::filesystem::path &directory,bool native=true);
 } // namespace ef::script

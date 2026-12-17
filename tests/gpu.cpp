@@ -75,7 +75,7 @@ cs-t40=ref ResourceSource
     std::ofstream("gpu-case/Mods/records.bin",std::ios::binary).write(reinterpret_cast<const char*>(records),sizeof(records));
     std::ofstream("gpu-case/Mods/mod.ini") << std::hex << std::setfill('0')
         << "[TextureOverrideReplace]\nhash=" << std::setw(8) << ef::crc32c(indices,6)
-        << "\nmatch_first_index=0\nif first_instance==0\n$startFrame=frame_number\nendif\n"
+        << "\nmatch_first_index=0\nif first_instance==0 && draw_type==4 && source_draw_type==6\n$startFrame=frame_number\nendif\n"
         << "if ib->Format==DXGI_FORMAT_R16_UINT && ib->Stride==2\nhandling=skip\nib=ResourceIB\nvb0=ResourceVB\n"
         << "if first_instance==0 || frame_number==$startFrame+1\ndrawindexed=auto\nendif\nendif\n"
         << "[ResourceIB]\nfilename=m.ib\nformat=R16_UINT\n"
@@ -751,7 +751,7 @@ ${end} = OpLabel\n
     CHECK(rows.find("target0=i")!=rows.npos && rows.find("target1=i")!=rows.npos);
     const auto indirectRow=rows.find("indirect=0 recording=");
     CHECK(indirectRow!=rows.npos);
-    CHECK(rows.find("action=replace game=2",indirectRow)<rows.find('\n',indirectRow));
+    CHECK(rows.find("action=replace game=3",indirectRow)<rows.find('\n',indirectRow));
     vkCmdEndRenderPass(cmd);
     depth.record(cmd,qp,depthQuery,meshUVQuery+1);
     CHECK(glow.record(d,mem,cmd,targets[0]));
@@ -798,7 +798,8 @@ ${end} = OpLabel\n
     CHECK(samples[refQuery]*4==samples[0] && samples[refQuery+1]==samples[0]);
     CHECK(samples[vertexQuery]==samples[0] && samples[vertexQuery+1]==samples[0]);
     CHECK(samples[vertexQuery+2]==2*samples[0] && !samples[vertexQuery+3] && samples[vertexQuery+4]==samples[0]);
-    CHECK(samples[vertexQuery+5]==2*samples[0]);
+    CHECK(samples[vertexQuery+5]==3*samples[0]);
+    std::cout<<"Vertex draw direct="<<samples[vertexQuery+2]<<" indirect="<<samples[vertexQuery+5]<<'\n';
     CHECK(samples[poseQuery]==samples[0] && samples[poseQuery+1]==samples[0]);
     CHECK(samples[poseQuery+2]*4==samples[0] && samples[poseQuery+3]*2==samples[0]);
     CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);

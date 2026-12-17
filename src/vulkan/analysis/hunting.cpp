@@ -162,7 +162,7 @@ void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 inst
         if (state!=rt->commands.end()) {
             uint64_t receipt{};
             if (hunt && rt->hunting.consider(state->second,{count,instances,first,start,0,false,{},indirect},&receipt)) return;
-            if (scripted && vertex_draw(cmd,state->second,count,instances,first,start,receipt)) return;
+            if (scripted && vertex_draw(cmd,state->second,count,instances,first,start,receipt,indirect!=0)) return;
             if (receipt) rt->hunting.resolve(receipt,{"original"});
             if (watch) observe_depth_copy(cmd,state->second);
         }

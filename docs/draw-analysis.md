@@ -37,6 +37,10 @@ Additional capture filters include `kind=indexed` or `kind=direct`, signed `base
 
 Indexed and non-indexed indirect draws can use inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Padding between commands can remain unknown.
 
+In a legacy package, `draw_type` distinguishes direct vertex draws (3), direct indexed draws (4), decoded indirect vertex draws (5) and decoded indirect indexed draws (6). A package with an active `ef-vulkan.mod` keeps the expanded draw type (3 or 4) in its native entries and shared INI helpers. A nested package that falls back to legacy scripts uses 5 and 6 for indirect calls. Both formats can read `source_draw_type` for the original type. The calling draw's actual counts, offsets and instance range remain available.
+
+`draw=auto` emits one non-indexed instance starting at vertex zero. Its count is the number of whole vertices in the current VB0 byte window. A missing stride or empty range cancels that script transaction. `draw=from_caller` keeps the caller's draw kind and range.
+
 A mixed batch can be split only when the command count is known, the argument buffer is safe to inspect, the program cannot observe the draw index and at least one known command is a script candidate. Complete records can use the normal override path. Unresolved ranges normally execute from the original indirect buffer in order, with their original offset and stride. A shader that needs the draw index, a GPU-writable argument buffer or an unknown counter normally keeps the entire call intact. No CPU wait or forced readback is involved.
 
 One exception is an exact [ShaderOverride](shader-regex.md#selection) whose only commands are unconditional skips. With Mods enabled it can suppress a whole indirect call or opaque records of a mixed batch. `shaderSkips` counts whole calls and `shaderRecords` counts omitted records inside split batches. A condition, a command-list call, a post command or any other operation rules out this shortcut.
@@ -108,12 +112,15 @@ Build `ef_audit` with GPU tests enabled. The scene probe loads the active script
 
 ```powershell
 ef_audit.exe <Mods> --scene-probe --steady=240 <folder1> <folder2>
+ef_audit.exe <Mods> --scene-probe --indirect --steady=240 <folder1> <folder2>
 ef_audit.exe <Mods> --text-probe
 ```
 
 The scene uses synthetic 3840×2160 inputs, including colour, shadow, depth and single-target passes, paired instances in both orders, solo intervals, the slash menu toggle and focus changes. The actual reload worker rebuilds the script tree between two identical runs. No settings are saved. A failed draw, a missing texture, a group with no solo packets or a different frame summary after reload fails the check.
 
 Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names the remaining GPU dispatches. File image bytes cover only the runtime's file texture cache.
+
+`--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
 
 The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
 

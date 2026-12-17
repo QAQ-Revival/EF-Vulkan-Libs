@@ -112,6 +112,7 @@ void RecursiveIncludes::scan(Path directory) {
     entries.files.insert(entries.files.end(),std::make_move_iterator(batch.files.begin()),
                          std::make_move_iterator(batch.files.end()));
     entries.replacements.merge(batch.replacements);
+    entries.packages.merge(batch.packages);
     entries.joined.merge(batch.joined);
     for (auto &warning:batch.warnings) entries.warnings.push_back(std::move(warning));
 }
@@ -134,6 +135,7 @@ void RecursiveIncludes::walk(const std::function<void(const File &)> &visit,std:
         std::transform(key.begin(),key.end(),key.begin(),::towlower);
         if (!loaded.insert(key).second) return;
         auto file=read_file(path,root,entries.joined);
+        file.nativePackage=entries.native_package(key);
         if (!file.enabled) invalidConditions.push_back(utf(path.lexically_relative(root)));
         if (!file.enabled.value_or(false)) return;
         for (const auto &section:file.sections) {

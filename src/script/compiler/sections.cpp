@@ -127,6 +127,7 @@ void Compiler::load_file(const File &f) {
     ++program.stats.files;
     space=f.ns;
     native=f.native;
+    expandedDraw=native || f.nativePackage;
     if (native) ++program.stats.nativeEntries;
     const auto uidPlan=uid::classify_legacy(f);
     if (uidPlan.status==uid::LegacyStatus::Conflict) ++program.stats.uidConflicts;

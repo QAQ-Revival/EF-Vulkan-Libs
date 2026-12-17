@@ -127,6 +127,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back({Op::Skip,found==uidSkips.end()?0u:found->second});
             }
             else if ((key=="draw" || key=="drawinstanced") && value=="from_caller") code.push_back({Op::Caller});
+            else if (key=="draw" && value=="auto") code.push_back({Op::AutoVertices});
             else if (key=="drawindexed" || key=="drawindexedinstanced" || key=="dispatch") {
                 const auto op=key=="dispatch"?Op::Dispatch:key=="drawindexed"?Op::Draw:Op::Instanced;
                 if (value=="auto" && op!=Op::Dispatch) {

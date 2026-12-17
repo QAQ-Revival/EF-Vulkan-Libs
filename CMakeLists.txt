@@ -101,6 +101,7 @@ add_library(efrules STATIC
 
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
+  src/script/vm/emit.cpp
   src/script/vm/evaluate.cpp
   src/script/vm/interpreter.cpp
   src/script/vm/machine.h
