@@ -6,6 +6,8 @@ Run `ef_audit.exe <Mods> --shader-probe` to list rejected groups and check predi
 
 A fragment group with explicit `SpirvPattern` sections uses those sections in order. A failed step discards all edits for that group. Groups with `vk_material_textures` use their texture assignments and draw callbacks. Declaration and sampling predicates without rewrites only run when the shader interface and sampled channels provide the required evidence.
 
+For direct 2D samples the compiler tracks which original components reach reads and output stores. Overwriting a lane removes it from later uses while preserving earlier reads. Multiplication and interpolation can forward channels from one sample. Branches must agree on both the sample and the surviving lanes. An unresolved consumer or an ambiguous combination of samples blocks a first-sample decision.
+
 ## DX11 conditional cutout
 
 The compiler recognises a guarded, point-sampled mask in a pixel shader replacement. The match is independent of the group name and temporary names. Declare a 1D parameter table at t120 and a 2D mask at a separate slot in t0 through t127.

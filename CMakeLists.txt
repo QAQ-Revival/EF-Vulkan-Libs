@@ -301,7 +301,7 @@ add_executable(constant_graphics_tests tests/constant_graphics.cpp tests/blend_c
 target_compile_definitions(constant_graphics_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(constant_graphics_tests PRIVATE efruntime user32)
 add_test(NAME constant_graphics COMMAND constant_graphics_tests)
-foreach(test IN ITEMS vertex_uv depth_cutout cutout_report glow_report mask_rule fade_rule single_shadow material_rule normal_gate)
+foreach(test IN ITEMS vertex_uv depth_cutout cutout_report glow_report mask_rule fade_rule single_shadow material_rule normal_gate sample_usage)
   add_executable(${test}_tests tests/${test}.cpp)
   target_include_directories(${test}_tests PRIVATE vendor/SPIRV-Headers/include)
   target_compile_definitions(${test}_tests PRIVATE VK_NO_PROTOTYPES)
