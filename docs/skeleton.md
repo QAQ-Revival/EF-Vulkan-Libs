@@ -59,6 +59,15 @@ skeleton=NativeSkeletonBody,0,0,auto,0,vs-cb2,identify
 $outfit_slot=skeleton.slot
 ```
 
+If a rigid part has no bones in the palette, include `identity-components` in the manifest along with `skeleton`, `spatial-identity` and `identity-only`. In the existing skeleton section declare one additional ID and LOD count per rigid part.
+
+```ini
+identity_component = 6,4
+identity_component = 7,4
+```
+
+With six pose components numbered 0 through 5, this adds independent identity evidence for IDs 6 and 7 at LODs 0 through 3. These IDs only work with the `auto` and `identify` form. Each ID consumes one of the 16 evidence bits regardless of how many LODs are seen. Duplicate, overlapping or out-of-range declarations invalidate the native pack. Pose component numbers, palette size and bind corrections are unchanged. Undeclared parts, invalid LODs and unresolved instances keep the original draw for the whole batch.
+
 Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
 
 ## Pose availability and hidden components

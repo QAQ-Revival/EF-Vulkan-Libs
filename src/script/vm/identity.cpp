@@ -7,9 +7,11 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
     const auto &layout=program.skeletons.at(id);
     const auto count=input->instances;
     if (!layout.identification || !count || count>rig::IdentityPool::limit || event.drawIndex>=count ||
-        event.component>=layout.parts.size() || (event.source==rig::Source::Constant && count!=1)) return {};
-    const auto &part=layout.parts[event.component];
-    if (event.lod>=part.maps.size()) return {};
+        (event.source==rig::Source::Constant && count!=1)) return {};
+    if (event.component<layout.parts.size()) {
+        if (event.lod>=layout.parts[event.component].maps.size()) return {};
+    } else if (!op.identityOnly || event.component>=layout.identityLods.size() ||
+               event.lod>=layout.identityLods[event.component]) return {};
     // An inline palette can have its own 64-byte header. Read world positions
     // from the original instance view without changing the palette source.
     const auto separate=op.identityConfig.name?source(op.identityConfig):View{};

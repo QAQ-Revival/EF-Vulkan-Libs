@@ -25,6 +25,14 @@ void Compiler::load_skeleton(const Section &section) {
             config.expiryFrames=u32(number(parts[3]));
             config.timeoutFrames=u32(number(parts[4]));
             program.stats.features.identity=true;
+        } else if (key=="identity_component") {
+            const auto fields=split(value);
+            if (fields.size()!=2) throw Fault{"invalid identity component"};
+            const auto id=number(fields[0]),levels=number(fields[1]);
+            if (id<0 || size_t(id)>=layout.identityLods.size() || levels<1 || layout.identityLods[id])
+                throw Fault{"invalid or duplicate identity component"};
+            layout.identityLods[id]=u32(levels);
+            program.stats.features.identityComponents=true;
         } else if (key=="bind_correction") {
             const auto fields=split(lower(value));
             if (fields.size()!=3 || number(fields[0])<0 || number(fields[1])<0 ||
@@ -56,10 +64,16 @@ void Compiler::load_skeleton(const Section &section) {
         uint64_t(layout.bones)*layout.instances>((256ull<<20)/16-1536)/6)
         throw Fault{"invalid skeleton capacity"};
     std::vector<bool> assigned(layout.bones);
+    size_t evidence=std::min(layout.identityLods.size(),layout.parts.size());
+    for (size_t id=0;id<layout.identityLods.size();++id) if (layout.identityLods[id]) {
+        if (!layout.identification || id<layout.parts.size())
+            throw Fault{"identity component requires a free spatial identity bit"};
+        ++evidence;
+    }
     if (layout.identification) {
         auto &config=*layout.identification;
         config.slots=layout.instances;
-        if (config.minComponents>std::min<size_t>(16,layout.parts.size()) || config.slots>rig::IdentityPool::limit)
+        if (config.minComponents>evidence || config.slots>rig::IdentityPool::limit)
             throw Fault{"unreachable identity threshold or capacity"};
     }
     for (auto &part:layout.parts) {
