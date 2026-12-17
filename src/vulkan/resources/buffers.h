@@ -16,7 +16,7 @@ struct Region {
     bool index{};
     uint64_t serial{};
     std::shared_ptr<const ef::IndexUploads> uploaded;
-    bool gpuWritable{},transferDst{},indirect{},inlineTransfers{};
+    bool gpuWritable{},transferDst{},indirect{},inlineTransfers{},sampleIndirect{};
     std::map<std::pair<VkDeviceSize,size_t>,Signature> regions;
 };
 struct Mapping { const unsigned char *data; VkDeviceSize offset, size; };

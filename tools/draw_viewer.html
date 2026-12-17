@@ -64,6 +64,7 @@ footer {margin-top:12px}
 'use strict'
 const byId=id=>document.getElementById(id)
 const source=JSON.parse(byId('data').textContent)
+const snapshots=source[0]?.capture.observed==="passEnd"
 const names={original:"原绘制",replace:"替换",skip:"脚本跳过",append:"追加",conditional:"等待姿态",fallback:"整笔回退",suppress:"手动隐藏"}
 const paths={custom:"自定义",retained:"保留网格",game:"游戏管线",variant:"衍生管线"}
 const frame=byId('frame'),act=byId('act'),route=byId('route'),search=byId('search')
@@ -74,12 +75,19 @@ const node=(parent,tag,text,style)=>{
   if(style) el.className=style
   return parent.appendChild(el)
 }
-const action=r=>r.kind==="sample"?"抽样":Object.hasOwn(names,r.action)?names[r.action]:"未记录"
+const action=r=>r.observed==="passEnd"?"通道结束时的参数":r.kind==="sample"?"抽样":Object.hasOwn(names,r.action)?names[r.action]:"未记录"
 const labels=r=>Object.keys(paths).filter(k=>Number(r[k])>0).map(k=>paths[k]+" "+r[k]).join(" · ")||"—"
 for(const f of source) if(f.rows.length) frame.add(new Option("帧 "+f.frame+" · "+f.rows.length,f.frame))
 for(const [k,v] of Object.entries(names)) if(all.some(o=>o.r.action===k)) act.add(new Option(v,k))
 for(const [k,v] of Object.entries(paths)) if(all.some(o=>Number(o.r[k])>0)) route.add(new Option(v,k))
-if(source[0]?.capture.sample) act.hidden=true
+if(source[0]?.capture.sample||snapshots) act.hidden=true
+if(snapshots){
+  document.querySelector("h1").textContent="间接绘制参数"
+  route.hidden=true
+  search.placeholder="搜索缓冲区、着色器或批次"
+  const names=["帧 / 样本","缓冲区","起点 + 数量","录制 / 通道","批次 / 记录"]
+  document.querySelectorAll("th").forEach((th,i)=>th.textContent=names[i])
+}
 const size=100
 let page=0,rows=[],resource=""
 function detail(o){
@@ -89,6 +97,7 @@ function detail(o){
   const {f,r,i}=o
   const title="帧 "+f.frame+" / "+(r.seq??i+1)+" · "+action(r)
   node(info,"h2",title)
+  if(r.observed==="passEnd") node(info,"p","参数在通道结束时采集，绘制时的值可能不同。","warn")
   if(r.failure) {
     const badPacket=["index","vertex","custom","effect","wide","constant-blend","bindings"].includes(r.failure)
     const prefix=badPacket?"第 "+(Number(r.packet)+1)+" 个包 · ":""
@@ -104,16 +113,17 @@ function detail(o){
   }
   const main=group("绘制参数")
   if(r.recording) pair(main,"录制 / 通道",r.recording+" / "+r.pass)
-  pair(main,"来源",r.indirect!=null?"间接绘制 #"+r.indirect:r.kind==="indexed"?"索引绘制":r.kind==="direct"?"顶点绘制":"普通抽样")
+  if(r.batch) pair(main,"批次 / 抽样数",r.batch+" / "+r.sampled+"（共 "+r.draws+"）")
+  pair(main,"来源",r.draws==="0"?"间接绘制空批次":r.indirect!=null?"间接绘制 #"+r.indirect:r.kind==="indexed"?"索引绘制":r.kind==="direct"?"顶点绘制":"普通抽样")
   if(r.preserved) pair(main,"保留原因",r.preserved)
   if(r.width) pair(main,"尺寸",r.width+" × "+r.height)
   pair(main,"IB",r.ib)
-  pair(main,"起点 / 数量",r.first+" / "+r.count)
+  if(r.count!=null) pair(main,"起点 / 数量",r.first+" / "+r.count)
   pair(main,"基顶点",r.base)
   if(r.instances) pair(main,"实例起点 / 数量",r.start+" / "+r.instances)
   pair(main,"VS",r.vs)
   pair(main,"PS",r.ps)
-  pair(main,"路径",labels(r))
+  if(!snapshots) pair(main,"路径",labels(r))
   if(r.layers>0) pair(main,"半透明候选",r.layers)
   if(r.customVS) {
     const dl=group("顶点程序")
@@ -142,7 +152,7 @@ function detail(o){
     const dl=group("缓冲区范围（字节）")
     for(const b of r.bindings) {
       const text=b.offset+" + "+b.size+(b.stride?" · 步长 "+b.stride:"")+(b.vkFormat?" · VkFormat "+b.vkFormat:"")
-      link(dl,b.slot,b.buffer,text)
+      link(dl,b.slot==="args"?"参数":b.slot==="counter"?"计数":b.slot,b.buffer,text)
       if(b.drawOffset!=null) pair(dl,"本次引用",b.drawOffset+" + "+b.drawBytes)
       if(b.range) pair(dl,"范围","超出绑定")
     }
@@ -165,10 +175,15 @@ function render(){
     tr.dataset.row=i
     tr.setAttribute("aria-selected","false")
     node(tr,"td",f.frame+" / "+(r.seq??i+1))
-    node(tr,"td",r.ib||"—")
-    node(tr,"td",r.first+" + "+r.count)
-    node(tr,"td",action(r),r.action==="fallback"?"warn":r.action==="replace"?"good":"")
-    node(tr,"td",labels(r),+r.retained?"warn":"")
+    node(tr,"td",snapshots?(r.args||r.counter||"—").split("/")[0]:r.ib||"—")
+    node(tr,"td",r.draws==="0"?"空批次":r.first+" + "+r.count)
+    if(snapshots){
+      node(tr,"td",r.recording+" / "+r.pass)
+      node(tr,"td",r.batch+" / "+(r.indirect??"—"))
+    }else{
+      node(tr,"td",action(r),r.action==="fallback"?"warn":r.action==="replace"?"good":"")
+      node(tr,"td",labels(r),+r.retained?"warn":"")
+    }
     tr.onclick=()=>{
       body.querySelector('[aria-selected=true]')?.setAttribute("aria-selected","false")
       tr.setAttribute("aria-selected","true")
@@ -188,10 +203,18 @@ function refresh(){
     if(act.value&&r.action!==act.value)return false
     if(route.value&&!(Number(r[route.value])>0))return false
     if(resource)return Object.entries(r).some(([k,v])=>
-      /^(index|vb\d+|target\d+|[vp]s[tb]\d+\.\d+)$/.test(k)&&v.split("/")[0]===resource)
+      /^(args|counter|index|vb\d+|target\d+|[vp]s[tb]\d+\.\d+)$/.test(k)&&v.split("/")[0]===resource)
     return !query||Object.entries(r).some(([k,v])=>k!=="bindings"&&(k+"="+v).toLowerCase().includes(query))
   })
   const count=key=>rows.reduce((n,o)=>n+(Number(o.r[key])||0),0)
+  if(snapshots){
+    const batches=new Set(rows.map(({r,f})=>[f.frame,r.recording,r.batch].join("/")))
+    byId("overview").textContent=[rows.length+" / "+all.length+" 条记录",batches.size+" 个批次",
+      "空批次 "+rows.filter(o=>o.r.draws==="0").length,resource&&"缓冲区 "+resource].filter(Boolean).join("　·　")
+    byId("note").textContent="采样发生在通道结束时，按日志写入顺序排列。样本可能晚于对应帧，不能据此判断当时是否替换了绘制。"
+    render()
+    return
+  }
   const fallback=rows.filter(o=>o.r.action==="fallback").length
   byId("overview").textContent=[rows.length+" / "+all.length+" 条记录","自定义 "+count("custom")+" 包",
     "保留网格 "+count("retained")+" 包",!source[0]?.capture.sample&&"整笔回退 "+fallback+" 次",

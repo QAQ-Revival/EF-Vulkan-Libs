@@ -1,4 +1,5 @@
 #include "live_device.h"
+#include "vulkan/analysis/indirect_capture.h"
 #include "vulkan/hooks.h"
 #include "vulkan/runtime_state.h"
 
@@ -78,11 +79,19 @@ void retire_transparency(Recording &record) noexcept {
     record.pending.reset();
 }
 
-void finish_pass(VkCommandBuffer cmd) noexcept {
-    if (!watching()) return;
+void finish_pass(VkCommandBuffer cmd,bool probe) noexcept {
+    const bool transparency=watching();
+    const bool sample=probe && has_indirect_samples() && active.load(std::memory_order_relaxed) &&
+                      rt->hunting.reads_arguments();
+    if (!transparency && !sample) return;
     std::unique_lock lock(rt->guard);
     auto record=rt->recordings.find(cmd);
-    if (record==rt->recordings.end() || !record->second.pending) return;
+    if (record==rt->recordings.end()) return;
+    if (sample && record->second.arguments) {
+        const auto it=rt->commands.find(cmd);
+        if (it!=rt->commands.end()) finish_indirect(cmd,record->second,it->second);
+    }
+    if (!transparency || !record->second.pending) return;
     auto &owner=record->second.pending;
     if (owner->submitted) return;
     if (owner->rejected) {retire_transparency(record->second);return;}
@@ -111,7 +120,7 @@ void onCmdEndRendering(PFN_vkCmdEndRendering next,VkCommandBuffer cmd) {
 void onCmdEndRenderPass2(PFN_vkCmdEndRenderPass2 next,VkCommandBuffer cmd,const VkSubpassEndInfo *end) {
     if (!end || end->pNext) invalidateRestore(cmd);
     next(cmd,end);
-    finish_pass(cmd);
+    finish_pass(cmd,end && !end->pNext);
 }
 void onCmdPipelineBarrier(PFN_vkCmdPipelineBarrier next,VkCommandBuffer cmd,VkPipelineStageFlags src,
     VkPipelineStageFlags dst,VkDependencyFlags flags,u32 memoryCount,const VkMemoryBarrier *memory,

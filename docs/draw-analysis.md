@@ -16,6 +16,21 @@ Press **Ctrl+F8** while the game has focus to record the next one to four game f
 
 To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC32C) and `count`, `first`, `start` (decimal). The last field is the first instance. An exact filter using either `ib` + `count` + `first` or `vs` + `ps` + `count` also enables a temporary skip. Hold **Ctrl+F9** to omit matching draws while focused. Release the keys to restore normal drawing on the next game frame. Set `enabled=0` or remove the file and press F10 to disable hunting.
 
+### GPU-generated argument samples
+
+For a manual capture, add `arguments=1` under `[hunting]` and use **Ctrl+F8**. The default is off. View the samples separately from draw decisions.
+
+```powershell
+python tools/draw_report.py ef-vulkan.log --arguments --all --html arguments.html
+python tools/draw_report.py ef-vulkan.log --arguments --frame 42 --buffers
+```
+
+For an unresolved indirect call the runtime can copy its argument fields and optional counter after the render pass. Both source buffers must already allow [transfer reads](https://docs.vulkan.org/spec/latest/chapters/copies.html#vkCmdCopyBuffer). The recording must be a one-time primary command buffer with a supported pass boundary. An index hash filter excludes these samples because the exact index range was unknown while recording.
+
+Each frame can sample up to 256 records, with at most 32 per call. Each sampled recording has an 8 KiB staging buffer. Up to 64 may remain outstanding. The CPU checks a GPU-written marker when the command buffer is [recorded again](https://docs.vulkan.org/refpages/latest/refpages/source/vkBeginCommandBuffer.html), reset or released. Discarded recordings produce no rows. No extra queue submission or fence wait is needed. Sampling adds transfer work and barriers, so leave it disabled for timing comparisons.
+
+`observed=passEnd` describes the values at that boundary. They can differ from the values at draw time. Rows can arrive after the frame closes. The sample sequence follows log order. Group records by frame, recording, pass and batch. A zero counter emits one empty batch marker. For nonempty batches the indirect ordinal is zero-based and respects stride. Filters apply to the sampled fields. These observations never trigger overrides or decrease `unresolvedIndirect`.
+
 ## Resource bindings
 
 Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.

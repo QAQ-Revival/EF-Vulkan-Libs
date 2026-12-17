@@ -21,6 +21,7 @@ struct CommandState {
     std::unique_ptr<IndexCommands> indices;
     uint64_t lastScript{};
     uint64_t huntRecording{};
+    bool probePrimary{},probePass{};
     ef::SampledDepth depth;
     RecordedRaster raster;
     std::optional<std::array<float,4>> blendConstants;

@@ -4,7 +4,7 @@ import re
 
 IMAGE = re.compile(r"^(target\d+|[vp]st\d+\.\d+)$")
 IDENTITY = re.compile(r"^(?:i|v|swap)\d+$")
-BUFFER = re.compile(r"^(index|vb\d+|[vp]sb\d+\.\d+)$")
+BUFFER = re.compile(r"^(index|args|counter|vb\d+|[vp]sb\d+\.\d+)$")
 ROUTES = ("custom", "retained", "game", "variant")
 
 

@@ -73,7 +73,14 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
         std::unique_lock lock(rt->guard);
         reset_recording(cmd,false);
         rt->commands[cmd] = {};
-        if (rt->hunting.enabled()) rt->commands[cmd].huntRecording=++rt->nextResource;
+        if (rt->hunting.enabled()) {
+            auto &s=rt->commands[cmd];
+            s.huntRecording=++rt->nextResource;
+            if (rt->hunting.reads_arguments() && !i->pNext && i->flags==VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) {
+                auto pool=rt->pools.find(cmd);
+                s.probePrimary=pool!=rt->pools.end() && pool->second.primary;
+            }
+        }
         if (rt->watchRestore.load(std::memory_order_relaxed) && rt->watchRaster.load(std::memory_order_relaxed) && !i->pNext &&
             !(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) {
             auto owner=rt->pools.find(cmd);

@@ -116,6 +116,8 @@ VkResult VKAPI_CALL onCreateBuffer(VkDevice d, const VkBufferCreateInfo *i, cons
             VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
         buffer.inlineTransfers=buffer.transferDst && !i->flags && !(i->usage&~replayable);
         buffer.indirect=(i->usage&VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) && buffer.inlineTransfers;
+        constexpr auto copyArguments=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        buffer.sampleIndirect=!i->flags && !i->pNext && (i->usage&copyArguments)==copyArguments;
     }
     return r;
 }

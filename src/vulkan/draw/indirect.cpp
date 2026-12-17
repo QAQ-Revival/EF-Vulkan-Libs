@@ -1,6 +1,8 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "indirect.h"
+#include "vulkan/analysis/indirect_capture.h"
+#include <type_traits>
 #include "packet.h"
 
 namespace ef::vk {
@@ -50,6 +52,8 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
         ++reason;
         ++m.indirectUnresolved;
         rt->hunting.unknown_indirect();
+        if (state!=rt->commands.end() && rt->hunting.arguments())
+            sample_indirect(cmd,state->second,args,counter,count,stride,std::is_same_v<List,IndirectDraws>);
         return false;
     };
     if (state==rt->commands.end()) return unresolved(miss.state);

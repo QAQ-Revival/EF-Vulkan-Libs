@@ -23,7 +23,7 @@ template<class T> bool number(std::string_view text,T &value,int base) {
 DrawSelector DrawSelector::parse(std::string_view text) {
     DrawSelector result,invalid;
     invalid.valid=false;
-    bool header=false,enabled=false,frames=false;
+    bool header=false,enabled=false,frames=false,arguments=false;
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
     while (!text.empty()) {
         auto end=text.find('\n');
@@ -37,6 +37,9 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         if (name=="enabled" && !enabled && (value=="0" || value=="1")) {
             result.enabled=value=="1";
             enabled=true;
+        } else if (name=="arguments" && !arguments && (value=="0" || value=="1")) {
+            result.readArguments=value=="1";
+            arguments=true;
         } else if (name=="frames" && !frames) {
             if (!number(value,result.frames,10) || !result.frames || result.frames>4) return invalid;
             frames=true;
@@ -62,6 +65,8 @@ DrawSelector DrawSelector::parse(std::string_view text) {
 }
 
 void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
+    snapshot.store(false,std::memory_order_relaxed);
+    sampled=0;
     filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
     inspected=unresolved=0;uninspected=0;
     std::ifstream file(base/"ef-vulkan-hunting.ini",std::ios::binary);
@@ -70,6 +75,7 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     file.read(bytes,sizeof(bytes));
     if (file.eof() && !file.bad()) filter=DrawSelector::parse({bytes,size_t(file.gcount())});
     else filter.valid=false;
+    snapshot.store(filter.valid && filter.enabled && filter.readArguments,std::memory_order_relaxed);
     if (!filter.valid) log<<"Hunting disabled, invalid settings\n";
     else if (filter.enabled) log<<"Hunting enabled frames="<<filter.frames<<" canSkip="<<filter.specific()<<'\n';
 }
@@ -85,12 +91,18 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
             --remaining;
         } else remaining=0;
         rows.clear();seen=recorded=dropped=0;
-        inspected=unresolved=0;uninspected=0;
+        inspected=unresolved=sampled=0;uninspected=0;
     }
     if (focused && capture && !previous) remaining=filter.frames;
     previous=focused && capture;
     suppress=focused && hide && filter.specific();
     plain.store(active() && !filter.ib && !filter.base && filter.indexed!=true,std::memory_order_relaxed);
+}
+
+u32 Hunting::reserve_arguments(u32 count) {
+    const auto n=std::min(count,256u-sampled);
+    sampled+=n;
+    return n;
 }
 
 u32 Hunting::indirect_limit(u32 count) {
@@ -101,6 +113,14 @@ u32 Hunting::indirect_limit(u32 count) {
     return n;
 }
 
+bool DrawSelector::matches(const CommandState &s,const GraphicsPipeline &p) const {
+    if ((vs && (!p.vs.stage || *vs!=p.vs.fingerprint)) || (ps && (!p.ps.stage || *ps!=p.ps.fingerprint))) return false;
+    const auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
+    if (outputs && (!targets.known || targets.colors!=*outputs)) return false;
+    const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
+    return (!width || *width==extent.width) && (!height || *height==extent.height);
+}
+
 bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receipt) {
     if (receipt) *receipt=0;
     if (!candidate(e.count,e.first,e.start) || (filter.ib && filter.ib!=e.hash)) return false;
@@ -109,14 +129,7 @@ bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receip
     auto found=rt->pipelines.find(s.pipeline);
     if (found==rt->pipelines.end()) return false;
     const auto &p=found->second;
-    if ((filter.vs && (!p.vs.stage || *filter.vs!=p.vs.fingerprint)) ||
-        (filter.ps && (!p.ps.stage || *filter.ps!=p.ps.fingerprint))) return false;
-    const auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
-    if (filter.outputs && (!targets.known || targets.colors!=*filter.outputs)) return false;
-    if (filter.width || filter.height) {
-        const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
-        if ((filter.width && *filter.width!=extent.width) || (filter.height && *filter.height!=extent.height)) return false;
-    }
+    if (!filter.matches(s,p)) return false;
     const bool skip=suppress && !e.preserved;
     if (remaining) {
         pending=0;

@@ -7,6 +7,25 @@ import draw_report as report
 
 
 class FrameTests(unittest.TestCase):
+    def test_pass_end_arguments_stay_separate_from_draws(self):
+        rows = """hunt arguments frame=8 observed=passEnd sampled=1 args=b2/4/16
+EF-Vulkan-Libs ready 0.1.0.180 example
+hunt arguments frame=8 observed=passEnd sampled=1 args=b5/8/16
+hunt begin frame=8 matches=1 records=1 dropped=0 unresolvedIndirect=2
+hunt draw seq=1 action=original count=12
+hunt end frame=8
+hunt arguments frame=8 observed=passEnd sampled=1 args=b7/12/20 counter=b9/0/4 base=-5
+hunt arguments frame=9 observed=passEnd sampled=1 args=b8/0/20
+hunt arguments frame=8 observed=passEnd sampled=1 args=b8/0/20"""
+        lines = rows.splitlines(keepends=True)
+        (frame, head, draws), = report.parse(lines)
+        self.assertEqual([d["count"] for d in draws], ["12"])
+        self.assertEqual(head["unresolvedIndirect"], "2")
+        (number, meta, samples), = report.parse(lines, arguments=True)
+        self.assertEqual((number, meta["argumentRows"]), (frame, 2))
+        self.assertEqual([v["buffer"] for r in samples for v in report.buffers(r)], ["b5", "b7", "b9"])
+        self.assertEqual(samples[1]["base"], "-5")
+
     def test_present_order_and_session_boundary(self):
         rows = """hunt present frame=1 chain=s1 image=swap3 result=0
 EF-Vulkan-Libs ready 0.1.0.101 example

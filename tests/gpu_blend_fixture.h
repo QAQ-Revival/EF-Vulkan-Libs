@@ -27,12 +27,13 @@ drawindexed=3,30,0
     }
 
     static void draw(VkCommandBuffer cmd,const VkRenderPassBeginInfo &pass,VkPipeline pipe) {
-        // The first pass has already been copied into its own readback.
+        // Include the implicit layout transitions at the next pass begin,
+        // after the first colour was copied and the second was stored.
         VkMemoryBarrier reuse{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         reuse.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         reuse.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,1,&reuse,0,nullptr,0,nullptr);
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&reuse,0,nullptr,0,nullptr);
         ef::vk::onCmdBeginRenderPass(cmd,&pass,VK_SUBPASS_CONTENTS_INLINE);
         ef::vk::onCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
         VkClearAttachment clear{};

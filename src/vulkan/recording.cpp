@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "analysis/indirect_capture.h"
 #include <algorithm>
 #include <cstring>
 #include <bit>
@@ -7,6 +8,7 @@ namespace ef::vk {
 void reset_recording(VkCommandBuffer cmd, bool free) {
     auto it=rt->recordings.find(cmd);
     if (it==rt->recordings.end()) return;
+    if (it->second.arguments) retire_indirect(it->second);
     for (auto pool:it->second.descriptors) api.DestroyDescriptorPool(rt->device,pool,nullptr);
     it->second.descriptors.clear();
     for (const auto &[_,view]:it->second.texelViews) api.DestroyBufferView(rt->device,view,nullptr);

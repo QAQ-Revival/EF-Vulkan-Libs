@@ -30,7 +30,7 @@ struct ReplayScope {
 void queue_layer(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline &pipeline,const Packet &p,
                  BatchDraw &draw) noexcept;
 void mark_copy(VkCommandBuffer cmd,CommandState &s,const VkDescriptorImageInfo &src) noexcept;
-void finish_pass(VkCommandBuffer cmd) noexcept;
+void finish_pass(VkCommandBuffer cmd,bool probe=true) noexcept;
 void retire_transparency(Recording &record) noexcept;
 void forget_capture(VkPipeline pipeline) noexcept;
 }

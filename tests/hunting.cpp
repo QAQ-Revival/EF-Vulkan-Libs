@@ -19,6 +19,10 @@ int main() {
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nbase=-2147483649").valid);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\ninstances=0").valid);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\noutputs=256").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\narguments=2").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\narguments=0\narguments=1").valid);
+    CHECK(DrawSelector::parse("[hunting]\nenabled=1\narguments=1").readArguments);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1").readArguments);
 
     const auto root=fs::path("hunting-case");
     fs::create_directories(root);

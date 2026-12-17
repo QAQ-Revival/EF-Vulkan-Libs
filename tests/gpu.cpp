@@ -44,6 +44,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 }
 
 #include "gpu_texel_fixture.h"
+#include "indirect_capture_fixture.h"
 
 int main(int argc,char **argv) {
     const bool retain=argc==2 && std::string_view(argv[1])=="--retain";
@@ -274,6 +275,9 @@ ${end} = OpLabel\n
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     VkPhysicalDeviceFeatures features{};
     features.multiDrawIndirect=VK_TRUE;
+    VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    v12.drawIndirectCount=VK_TRUE;
+    di.pNext=&v12;
     di.pEnabledFeatures=&features;
     const char *bindExtension=VK_KHR_BIND_MEMORY_2_EXTENSION_NAME;
     di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&bindExtension;
@@ -811,6 +815,13 @@ ${end} = OpLabel\n
     std::cout<<"Mixed indirect samples="<<samples[mixedQuery]<<" regular="<<samples[0]<<'\n';
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
+    if (!retain) CHECK(!arguments_fixture::run(d,get,queue,ca,rbi,qp,[&](VkCommandBuffer probe) {
+        CmdBindPipeline(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        CmdBindDescriptorSets(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
+        CmdBindVertexBuffers(probe,0,1,&b,&offset);
+        CmdBindVertexBuffers(probe,2,1,&b,&offset);
+        CmdBindIndexBuffer(probe,deviceIB,0,VK_INDEX_TYPE_UINT16);
+    }));
     DestroyPipeline(d,orientation.dynamic,nullptr);
     DestroyPipeline(d,orientation.fixed,nullptr);
     vkDestroyQueryPool(d,qp,nullptr);

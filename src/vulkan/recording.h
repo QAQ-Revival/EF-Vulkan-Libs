@@ -4,6 +4,7 @@
 
 namespace ef::ttl {struct ReplayResources;struct Pending;}
 namespace ef::vk {
+struct ArgumentCapture;
 // Owned by a command buffer until its next successful begin, or until its
 // pool is reset or destroyed. Queue presentation does not imply completion.
 struct Page {
@@ -18,6 +19,7 @@ struct Recording {
     // command buffer can borrow these private descriptor or upload pages.
     std::shared_ptr<ttl::ReplayResources> replay;
     std::shared_ptr<ttl::Pending> pending;
+    std::shared_ptr<ArgumentCapture> arguments;
     struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};
     std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t,bool>,Snapshot> snapshots;
     struct Replacement {

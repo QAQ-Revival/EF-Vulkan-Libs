@@ -14,10 +14,12 @@ struct DrawSelector {
     std::optional<int> base;
     std::optional<bool> indexed;
     bool enabled{};
+    bool readArguments{};
     unsigned frames=1;
     bool valid=true;
     bool specific() const {return (ib && count && first) || (vs && ps && count);}
     static DrawSelector parse(std::string_view text);
+    bool matches(const CommandState &state,const GraphicsPipeline &pipeline) const;
 };
 
 struct DrawEvent {
@@ -46,7 +48,8 @@ class Hunting {
     uint64_t sequence{},pending{};
     u32 inspected{},unresolved{};
     uint64_t uninspected{};
-    std::atomic_bool plain{};
+    std::atomic_bool plain{},snapshot{};
+    u32 sampled{};
     static constexpr size_t limit=4u*1024*1024;
     bool append(const CommandState &,const GraphicsPipeline &,const DrawEvent &,bool skip);
 public:
@@ -60,6 +63,11 @@ public:
     }
     bool nonindexed() const {return plain.load(std::memory_order_relaxed);}
     void unknown_indirect() {if (remaining) ++unresolved;}
+    bool reads_arguments() const {return snapshot.load(std::memory_order_relaxed);}
+    const DrawSelector *arguments() const {
+        return remaining && filter.readArguments && sampled<256?&filter:nullptr;
+    }
+    u32 reserve_arguments(u32 count);
     u32 indirect_limit(u32 count);
     bool consider(const CommandState &s,const DrawEvent &event,uint64_t *receipt=nullptr);
     void resolve(uint64_t receipt,const HuntResult &result) noexcept;

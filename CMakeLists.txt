@@ -167,6 +167,7 @@ add_library(efruntime STATIC
   src/vulkan/api.h
   src/vulkan/analysis/hunting.h src/vulkan/analysis/hunting.cpp
   src/vulkan/analysis/resources.cpp
+  src/vulkan/analysis/indirect_capture.cpp src/vulkan/analysis/indirect_capture.h
   src/vulkan/command_buffers.cpp
   src/vulkan/device.cpp
   src/vulkan/hooks.h
@@ -443,6 +444,7 @@ if(EF_GPU_TEST)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
+    tests/indirect_capture_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)

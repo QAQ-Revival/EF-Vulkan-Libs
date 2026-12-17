@@ -22,15 +22,23 @@ def fields(text):
     return dict(token.split("=", 1) for token in text.split() if "=" in token)
 
 
-def parse(lines):
+def parse(lines, arguments=False):
     """Discard incomplete captures, including a partially written final frame."""
     pending, draws, samples, presents = None, [], [], {}
+    observed = {}
     for raw in lines:
         if not raw.endswith("\n"):
             continue
         line = raw.strip()
         if line.startswith("EF-Vulkan-Libs ready "):
             pending, draws, samples, presents = None, [], [], {}
+            observed.clear()
+        elif arguments and line.startswith("hunt arguments "):
+            item = fields(line)
+            if "frame" in item and item.get("observed") == "passEnd" and "sampled" in item:
+                records = observed.setdefault(item["frame"], [])
+                item["seq"] = str(len(records) + 1)
+                records.append(item)
         elif line.startswith("hunt present "):
             present = fields(line)
             if "frame" in present and ("result" in present or "groupResult" in present):
@@ -72,6 +80,11 @@ def parse(lines):
     for number, header, _ in draws:
         if number in presents:
             header["presents"] = presents[number]
+    if arguments:
+        # A recording can retire before or after the frame closes. Never
+        # promote observations to draw decisions or fill missing HDR inputs.
+        return [(frame, dict(head, observed="passEnd", argumentRows=len(observed.get(frame, []))),
+                 observed.get(frame, [])) for frame, head, _ in draws]
     return draws or samples
 
 
@@ -90,6 +103,7 @@ def main():
     p.add_argument("log", type=Path)
     p.add_argument("--frame", type=int)
     p.add_argument("--all", action="store_true", help="include all captured frames")
+    p.add_argument("--arguments", action="store_true", help="show only indirect arguments sampled at pass end")
     for key in ("ib", "vs", "ps"):
         p.add_argument("--" + key, type=fingerprint)
     numbers = ("first", "count", "start", "base", "instances", "width", "height", "outputs",
@@ -114,6 +128,9 @@ def main():
     output.add_argument("--json", action="store_true")
     output.add_argument("--html", type=Path, help="save a standalone interactive draw and binding viewer")
     args = p.parse_args()
+    if args.arguments and (args.image or args.resources or args.passes or args.ib or args.custom_vs
+                           or args.action or args.failure or args.route):
+        p.error("--arguments provides pass-end parameters and buffer ranges only")
     if args.html and (args.buffers or args.passes or args.resources):
         p.error("--html needs individual draws, omit summary options")
     if args.html and (args.html.suffix.lower() != ".html" or args.html.resolve() == args.log.resolve()):
@@ -121,7 +138,7 @@ def main():
     if not args.image and (args.trace or args.mip is not None or args.layer is not None):
         p.error("--trace, --mip and --layer require --image")
     with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
-        frames = parse(stream)
+        frames = parse(stream, arguments=args.arguments)
     if not frames:
         p.error("no complete draw records")
     if args.frame is not None:

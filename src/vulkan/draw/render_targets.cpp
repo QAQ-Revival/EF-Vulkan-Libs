@@ -92,6 +92,7 @@ static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,boo
         if (original!=rt->desc.passes.end()) stored=original->second->stored;
     }
     state.passScope.begin(stored,info.renderArea);
+    state.probePass=state.probePrimary && direct && !info.pNext;
     state.passScope.direct=store && original!=rt->desc.passes.end() &&
         original->second->subpasses.size()==1;
 }
@@ -111,6 +112,7 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         s.framebuffer.reset();
         s.poseGates.begin(!i->flags && !i->viewMask);
         s.passScope.begin(ttl::StoredTargets::dynamic(*i),i->renderArea);
+        s.probePass=s.probePrimary && !i->flags && !i->pNext && !i->viewMask;
         s.passScope.direct=!i->flags && !i->viewMask && !i->pNext && i->layerCount==1 &&
             !i->pStencilAttachment && i->colorAttachmentCount==1 && i->pColorAttachments &&
             !i->pColorAttachments[0].pNext && !i->pColorAttachments[0].resolveMode;
