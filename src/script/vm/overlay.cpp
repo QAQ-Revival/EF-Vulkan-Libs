@@ -44,9 +44,65 @@ void Machine::draw_text(u32 count,u32 start) {
         for (size_t j=0;j<n;++j) v[20+j]=text[row.first+j];
     }
 }
+// A clear starts a private attachment's lifetime for this Present. Only
+// the recorded version can feed later passes. Never capture a game target,
+// a compute allocation or an immutable file image as a writable layer.
+bool Machine::clear_overlay(const View &view) {
+    if (!view.data || !view.data->image || view.original>=0 || view.offset || view.length) return false;
+    const auto &d=*view.data;
+    if (!d.width || !d.height || d.mips!=1 || !d.file.empty() || d.mapped || d.gamePixels ||
+        d.imageViewSerial || d.texture || d.bytes || menu.size()>=4096) return false;
+    const auto fmt=format_code(d.format);
+    if (!fmt || (view.viewFormat && view.viewFormat!=fmt)) return false;
+    auto &item=menu.emplace_back();
+    item.target=view.record();
+    item.target.viewFormat=fmt;
+    clearedLayers[item.target.data.get()]=fmt;
+    return true;
+}
+
+void Machine::draw_overlay(const Instruction &i) {
+    if (!drawing || drawing->vertex.empty() || drawing->pixel.empty() || menu.size()>=4096) return;
+    const auto &pass=drawing->graphics;
+    View target;
+    // Never leak a nested draw from a private target onto the window.
+    if (targets[0].data && (!pass || pass->target.route!=TargetRoute::Resource)) return;
+    if (pass && pass->target.route==TargetRoute::Resource) {
+        if (!targets[0].data || targets[0].original>=0) return;
+        const auto &v=targets[0];
+        if (!pass->target.viewport && (v.data->width!=frame.width || v.data->height!=frame.height)) return;
+        for (size_t n=1;n<targets.size();++n) if (targets[n]) return;
+        const auto found=clearedLayers.find(v.data->recorded.get());
+        if (found==clearedLayers.end() || (v.viewFormat && v.viewFormat!=found->second)) return;
+        target=v.record();
+        target.viewFormat=found->second;
+    }
+    const auto &a=program.args[i.a];
+    const auto count=positive(eval(a[0])),start=positive(eval(a[i.b?2:1]));
+    if (drawing->textDraw) {
+        if (!target) draw_text(count,start);
+        return;
+    }
+    const u32 instances=i.b?positive(eval(a[1])):1;
+    const u32 first=i.b?positive(eval(a[3])):0;
+    if (!count || count>65536 || !instances || count-1>UINT32_MAX-start || instances-1>UINT32_MAX-first) return;
+    auto &item=menu.emplace_back(drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start);
+    item.instances=instances;item.firstInstance=first;
+    item.target=std::move(target);item.style=pass;
+    auto bind=[&](DrawSlots::Stage stage,const auto &views) {
+        for (u32 n=0;n<views.size();++n) {
+            if (!views[n].data || (stage==DrawSlots::PixelViews && n==100)) continue;
+            item.textures.push_back({DrawSlots::source_slot(stage,n),views[n].record()});
+        }
+    };
+    bind(DrawSlots::VertexViews,slots.vs);
+    bind(DrawSlots::PixelViews,slots.ps);
+}
+
 void Machine::present_frame(const Frame &f) {
     frameScale=frame.time>0 && f.time>frame.time?(f.time-frame.time)*120.f:1.f;
     frame=f;
+    clearedLayers.clear();
     menu.clear();
     snapshots.clear();
     input=nullptr; out=nullptr;

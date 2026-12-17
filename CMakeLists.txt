@@ -233,6 +233,7 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
   src/vulkan/frame/overlay_bindings.cpp src/vulkan/frame/overlay_bindings.h
+  src/vulkan/frame/overlay_targets.cpp src/vulkan/frame/overlay_targets.h
   src/vulkan/frame/menu_shader.h
   src/vulkan/frame/memory_budget.cpp src/vulkan/frame/memory_budget.h
   src/vulkan/frame/metrics.cpp src/vulkan/frame/metrics.h
@@ -479,11 +480,13 @@ if(EF_GPU_TEST)
   if(DEFINED ENV{VULKAN_SDK})
     set_property(TEST ttl_compositor ttl_capture ttl_replay APPEND PROPERTY ENVIRONMENT "VK_LAYER_PATH=$ENV{VULKAN_SDK}/Bin")
   endif()
-  add_executable(present_tests tests/present.cpp tests/overlay_fixture.h)
+  add_executable(present_tests tests/present.cpp tests/overlay_fixture.h tests/present_layers.h)
   target_link_libraries(present_tests PRIVATE efruntime Vulkan::Vulkan user32)
   add_test(NAME present COMMAND present_tests)
   add_test(NAME native_present COMMAND present_tests --native)
   add_test(NAME layered_present COMMAND present_tests --layers)
   set_tests_properties(layered_present PROPERTIES PASS_REGULAR_EXPRESSION "Layered overlay textures=3 instances=2 firstVertex=7 firstInstance=3")
-  set_tests_properties(gpu retained_texture present native_present layered_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
+  add_test(NAME multipass_present COMMAND present_tests --passes)
+  set_tests_properties(multipass_present PROPERTIES PASS_REGULAR_EXPRESSION "Two private layers with feedback rejection and clear recovery")
+  set_tests_properties(gpu retained_texture present native_present layered_present multipass_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
 endif()

@@ -82,6 +82,7 @@ struct Machine {
     Slots slots;
     std::array<View,9> targets{};
     std::vector<OverlayItem> menu;
+    std::unordered_map<const Data *,uint16_t> clearedLayers;
     ef::menu::Focus menuFocus;
     void update_menus();
     const MaterialRule *material{};
@@ -193,6 +194,8 @@ struct Machine {
     void emit(const Instruction &cmd);
     void capture(Packet &packet);
     void draw_text(u32 count,u32 start);
+    bool clear_overlay(const View &view);
+    void draw_overlay(const Instruction &i);
     void check_texture(int i,unsigned depth,Id phase);
     void record_fault(const string &reason) {
         ++program.stats.errors;

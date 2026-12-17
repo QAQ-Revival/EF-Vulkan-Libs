@@ -134,6 +134,9 @@ struct OverlayItem {
     u32 instances=1,firstInstance{};
     struct Image {int16_t source;View view;};
     std::vector<Image> textures;
+    // An attachment without vertices clears the private layer.
+    View target;
+    std::shared_ptr<const GraphicsPass> style;
 };
 namespace script { struct Machine; }
 class Scripts {

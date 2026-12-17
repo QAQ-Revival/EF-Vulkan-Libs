@@ -35,13 +35,14 @@ bool factors(VkPipelineColorBlendAttachmentState &b,const std::string &value,boo
 }
 }
 
-bool CustomState::apply(VkGraphicsPipelineCreateInfo &info,const GraphicsPass &pass,const Interface &ps,bool independentBlend) {
+bool CustomState::apply(VkGraphicsPipelineCreateInfo &info,const GraphicsPass &pass,const Interface &ps,
+                        bool independentBlend,bool present) {
     auto dynamic=[&](VkDynamicState state) {
         const auto *d=info.pDynamicState;
         if (d) for (u32 i=0;i<d->dynamicStateCount;++i) if (d->pDynamicStates[i]==state) return true;
         return false;
     };
-    if (!info.pRasterizationState || pass.redirected || pass.unsupported) return false;
+    if (!info.pRasterizationState || (!present && pass.redirected) || pass.unsupported) return false;
     raster=*info.pRasterizationState;
     info.pRasterizationState=&raster;
     if (info.pDepthStencilState) {depth=*info.pDepthStencilState;info.pDepthStencilState=&depth;}
@@ -53,7 +54,15 @@ bool CustomState::apply(VkGraphicsPipelineCreateInfo &info,const GraphicsPass &p
         info.pColorBlendState=&blend;
     }
     for (const auto &[key,value]:pass.states) {
-        if (key=="cull") {
+        if (key=="topology") {
+            if (dynamic(VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY) || !info.pInputAssemblyState) return false;
+            assembly=*info.pInputAssemblyState;
+            const auto mode=value=="triangle_strip"?VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP:
+                            value=="triangle_list"?VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST:VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+            if (mode==VK_PRIMITIVE_TOPOLOGY_MAX_ENUM || (!present && mode!=assembly.topology)) return false;
+            assembly.topology=mode;
+            info.pInputAssemblyState=&assembly;
+        } else if (key=="cull") {
             if (dynamic(VK_DYNAMIC_STATE_CULL_MODE)) return false;
             if (value=="front") raster.cullMode=VK_CULL_MODE_FRONT_BIT;
             else if (value=="back") raster.cullMode=VK_CULL_MODE_BACK_BIT;
@@ -90,7 +99,9 @@ bool CustomState::apply(VkGraphicsPipelineCreateInfo &info,const GraphicsPass &p
         } else if (key=="blend" || key=="alpha") {
             if (dynamic(VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT) || dynamic(VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT) ||
                 blend.logicOpEnable) return false;
-            for (auto &color:colors) if (!factors(color,value,key=="alpha")) return false;
+            if (key=="blend" && value=="disable") {
+                for (auto &color:colors) color.blendEnable=false;
+            } else for (auto &color:colors) if (!factors(color,value,key=="alpha")) return false;
         } else if (key.starts_with("mask[") && key.size()==7 && key[6]==']') {
             if (dynamic(VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT) || key[5]<'0' || key[5]>'7') return false;
             const auto slot=size_t(key[5]-'0');
@@ -101,6 +112,7 @@ bool CustomState::apply(VkGraphicsPipelineCreateInfo &info,const GraphicsPass &p
             colors[slot].colorWriteMask=mask;
         } else return false;
     }
+    if (present && (depth.depthTestEnable || depth.stencilTestEnable)) return false;
     for (size_t i=0;i<colors.size();++i) {
         if (!independentBlend && colors[i].colorWriteMask!=colors[0].colorWriteMask) return false;
         if (pass.pixel.empty() || !colors[i].colorWriteMask) continue;

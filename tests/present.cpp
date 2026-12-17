@@ -10,6 +10,7 @@
 #include "vulkan/runtime.h"
 #include "vulkan/runtime_state.h"
 #include "overlay_fixture.h"
+#include "present_layers.h"
 namespace fs=std::filesystem;
 #define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
 #define VK(x) CHECK((x)==VK_SUCCESS)
@@ -18,7 +19,8 @@ using u32=uint32_t;
 int main(int argc,char **argv) {
     const bool native=argc==2 && std::string_view(argv[1])=="--native";
     const bool layers=argc==2 && std::string_view(argv[1])=="--layers";
-    fs::path root=native?"native-present-case":layers?"layered-present-case":"menu-case";
+    const bool passes=argc==2 && std::string_view(argv[1])=="--passes";
+    fs::path root=native?"native-present-case":layers?"layered-present-case":passes?"passes-present-case":"menu-case";
     fs::create_directories(root/"Mods");
     if (native) {
         std::ofstream(root/"Mods/ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-visuals\nentry=menu.ini\n";
@@ -32,6 +34,7 @@ clip=40,32,50,64
 filename=icon.dds
 )";
     } else if (layers) overlay_fixture::write(root/"Mods");
+    else if (passes) overlay_fixture::multipass(root/"Mods");
     else std::ofstream(root/"Mods/menu.ini")<<R"([Present]
 run=CustomShaderUI
 [CustomShaderUI]
@@ -43,7 +46,7 @@ draw=4,0
 [ResourceIcon]
 filename=icon.dds
 )";
-    if (!native && !layers) std::ofstream(root/"Mods/ui.hlsl")<<R"(
+    if (!native && !layers && !passes) std::ofstream(root/"Mods/ui.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
 struct V { float4 pos:SV_Position0; float2 uv:TEXCOORD1; };
 #ifdef VERTEX_SHADER
@@ -221,6 +224,9 @@ void main(V v,out float4 c:SV_Target0){
             if (native) {
                 const int red=format.format==VK_FORMAT_R8G8B8A8_UNORM?0:2;
                 CHECK(c[red]>=250 && c[1]<5 && c[2-red]<5);
+            } else if (passes) {
+                // High=2.0, Low=0.25, High+=Low, Low+=High/9, window=Low+0.125.
+                CHECK(c[1]>=158 && c[1]<=162 && !c[0] && !c[2]);
             } else CHECK(c[1]>=120 && c[1]<=128 && c[0]<24 && c[2]<24);
             ++checked;
         }
@@ -236,6 +242,14 @@ void main(V v,out float4 c:SV_Target0){
         } else shown[index]=true;
     }
     CHECK(checked);
+    if (passes) {
+        const auto &scripts=ef::vk::rt->scripts;
+        CHECK(!scripts.stats().errors && !scripts.stats().invalid && scripts.overlay().size()==11);
+        const auto &items=scripts.overlay();
+        CHECK(items[0].target.data==items[2].target.data && items[0].target.viewFormat==10);
+        CHECK(items[3].textures.size()==1 && items[3].textures[0].view.data==items[0].target.data);
+        CHECK(items[3].target.viewFormat==28);
+    }
     if (layers) {
         const auto &items=ef::vk::rt->scripts.overlay();
         CHECK(items.size()==1 && items[0].textures.size()==3 && items[0].count==4);
@@ -257,4 +271,5 @@ void main(V v,out float4 c:SV_Target0){
     vkDestroyInstance(instance,nullptr);
     DestroyWindow(window);
     if (layers) std::cout<<"Layered overlay textures=3 instances=2 firstVertex=7 firstInstance=3\n";
+    if (passes) std::cout<<"Two private layers with feedback rejection and clear recovery\n";
 }

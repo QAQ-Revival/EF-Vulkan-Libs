@@ -80,6 +80,7 @@ void close_surface(Surface &sc) {
         if (slot.pool) api.DestroyCommandPool(d,slot.pool,nullptr);
         if (slot.descriptorPool) api.DestroyDescriptorPool(d,slot.descriptorPool,nullptr);
         if (slot.command) reset_recording(slot.command,true);
+        slot.targets.reset();
         if (slot.ready) api.DestroySemaphore(d,slot.ready,nullptr);
         if (slot.complete) api.DestroyFence(d,slot.complete,nullptr);
         if (slot.framebuffer) api.DestroyFramebuffer(d,slot.framebuffer,nullptr);

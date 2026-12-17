@@ -5,11 +5,14 @@
 #include <filesystem>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <optional>
 #include <tuple>
 #include <vector>
 
+namespace ef {struct GraphicsPass;}
 namespace ef::vk {
+struct OverlayTargets;
 // A value snapshot can outlive the registry lock across QueuePresentKHR.
 // No Vulkan object or pointer into the application's present info escapes.
 struct SurfacePresent {
@@ -31,6 +34,7 @@ struct SurfaceSlot {
     VkFence complete{};
     VkDescriptorPool descriptorPool{};
     std::vector<VkDescriptorSet> sets;
+    std::shared_ptr<OverlayTargets> targets;
     uint32_t recordedFrame{};
     bool submitted{};
 };
@@ -49,7 +53,9 @@ struct Surface {
     VkPipelineLayout layout{};
     VkSampler sampler{};
     std::vector<SurfaceSlot> slots;
-    std::map<std::tuple<std::filesystem::path,std::filesystem::path,bool,bool>,OverlayPipeline> pipelines;
+    using PipelineKey=std::tuple<std::filesystem::path,std::filesystem::path,bool,bool,
+        std::shared_ptr<const GraphicsPass>,VkFormat,uint32_t,uint32_t>;
+    std::map<PipelineKey,OverlayPipeline> pipelines;
     uint32_t family=UINT32_MAX;
     bool failed{};
 

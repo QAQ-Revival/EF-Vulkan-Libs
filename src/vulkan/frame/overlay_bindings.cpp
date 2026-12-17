@@ -1,4 +1,5 @@
 #include "overlay_bindings.h"
+#include "overlay_targets.h"
 #include "vulkan/runtime_state.h"
 #include "vulkan/resources/images.h"
 #include <spirv/unified1/spirv.h>
@@ -52,7 +53,7 @@ bool link_overlay(OverlayPipeline &pipeline,const Interface &stage,std::vector<u
 }
 
 bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set,
-                  const OverlayPipeline &pipeline,const OverlayItem &item) {
+                  const OverlayPipeline &pipeline,const OverlayItem &item,const OverlayTargets *targets) {
     VkWriteDescriptorSet writes[2+OverlayPipeline::capacity]{};
     VkDescriptorImageInfo images[OverlayPipeline::capacity]{};
     std::array<std::shared_ptr<Texture>,OverlayPipeline::capacity> pins;
@@ -64,13 +65,21 @@ bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set
     };
     for (u32 i=0;i<pipeline.count;++i) {
         const auto *v=image(item,pipeline.sources[i]);
-        if (!v || !v->data || v->data->gamePixels) return false;
-        auto &texture=pins[i];
-        texture=rt->kernels.image(*v);
-        if (!texture) return false;
-        images[i].imageView=texture->sampled(v->viewFormat);
-        if (!images[i].imageView) return false;
-        images[i].imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+        if (!v || !v->data || v->data->gamePixels || v->data==item.target.data) return false;
+        if (const auto *b=targets?targets->find(v->data.get()):nullptr) {
+            if (!b->layer || !b->layer->ready) return false;
+            const auto &color=b->layer->color;
+            if (v->viewFormat && image_format(v->viewFormat)!=color.format) return false;
+            images[i].imageView=color.view;
+            images[i].imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        } else {
+            auto &texture=pins[i];
+            texture=rt->kernels.image(*v);
+            if (!texture) return false;
+            images[i].imageView=texture->sampled(v->viewFormat);
+            if (!images[i].imageView) return false;
+            images[i].imageLayout=VK_IMAGE_LAYOUT_GENERAL;
+        }
         init(2+i,pipeline.firstImage+i,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo=&images[i];
     }
     auto params=stream(cmd,{reinterpret_cast<const unsigned char*>(item.params.data()),sizeof(item.params)});
@@ -80,7 +89,7 @@ bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set
     init(0,15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo=&buf;
     init(1,224,VK_DESCRIPTOR_TYPE_SAMPLER).pImageInfo=&sampler;
     auto &owned=rt->recordings[cmd].pins;
-    for (u32 i=0;i<pipeline.count;++i) owned.push_back(std::move(pins[i]));
+    for (u32 i=0;i<pipeline.count;++i) if (pins[i]) owned.push_back(std::move(pins[i]));
     api.UpdateDescriptorSets(rt->device,2+pipeline.count,writes,0,nullptr);
     return true;
 }

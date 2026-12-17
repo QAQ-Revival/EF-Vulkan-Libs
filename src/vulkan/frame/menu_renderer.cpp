@@ -1,15 +1,19 @@
 #include "vulkan/runtime_state.h"
 #include "text_shader.h"
 #include "overlay_bindings.h"
+#include "overlay_targets.h"
 #include "menu_shader.h"
-#include "vulkan/resources/images.h"
+#include "vulkan/draw/custom_state.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
 
 namespace ef::vk {
-static const OverlayPipeline &menu_pipeline(Surface &sc,const ef::OverlayItem &item) {
-    auto [it,added]=sc.pipelines.try_emplace({item.vertex,item.pixel,item.widget,item.textInstances!=0});
+static const OverlayPipeline &menu_pipeline(Surface &sc,const OverlayItem &item,const OverlayLayer *layer) {
+    const auto extent=layer?VkExtent2D{layer->color.width,layer->color.height}:sc.extent;
+    const auto format=layer?layer->color.format:sc.format;
+    auto [it,added]=sc.pipelines.try_emplace({item.vertex,item.pixel,item.widget,item.textInstances!=0,
+        item.style,format,extent.width,extent.height});
     if (!added) return it->second;
     auto d=rt->device;
     Interface vsIO,psIO;
@@ -37,8 +41,8 @@ static const OverlayPipeline &menu_pipeline(Surface &sc,const ef::OverlayItem &i
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-        VkViewport viewport{0,float(sc.extent.height),float(sc.extent.width),-float(sc.extent.height),0,1};
-        VkRect2D scissor{{0,0},sc.extent};
+        VkViewport viewport{0,float(extent.height),float(extent.width),-float(extent.height),0,1};
+        VkRect2D scissor{{0,0},extent};
         VkPipelineViewportStateCreateInfo vs{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
         vs.viewportCount=1;vs.pViewports=&viewport;vs.scissorCount=1;vs.pScissors=&scissor;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -46,7 +50,7 @@ static const OverlayPipeline &menu_pipeline(Surface &sc,const ef::OverlayItem &i
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState blend{};
-        blend.blendEnable=VK_TRUE;
+        blend.blendEnable=!layer;
         blend.srcColorBlendFactor=item.textInstances?VK_BLEND_FACTOR_ONE:VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
@@ -56,11 +60,15 @@ static const OverlayPipeline &menu_pipeline(Surface &sc,const ef::OverlayItem &i
         cb.attachmentCount=1;cb.pAttachments=&blend;
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pi.stageCount=2;pi.pStages=stages;pi.pVertexInputState=&vi;pi.pInputAssemblyState=&ia;pi.pViewportState=&vs;
-        pi.pRasterizationState=&rs;pi.pMultisampleState=&ms;pi.pColorBlendState=&cb;pi.layout=sc.layout;pi.renderPass=sc.pass;
+        pi.pRasterizationState=&rs;pi.pMultisampleState=&ms;pi.pColorBlendState=&cb;pi.layout=sc.layout;
+        pi.renderPass=layer?layer->load:sc.pass;
         auto cache=rt->graphicsCache.handle;
-        if (api.CreateGraphicsPipelines(d,cache,1,&pi,nullptr,&it->second.handle)!=VK_SUCCESS)
-            it->second.handle=nullptr;
-        else rt->graphicsCache.recorded(cache);
+        CustomState state;
+        if (!item.style || state.apply(pi,*item.style,psIO,true,true)) {
+            if (api.CreateGraphicsPipelines(d,cache,1,&pi,nullptr,&it->second.handle)!=VK_SUCCESS)
+                it->second.handle=nullptr;
+            else rt->graphicsCache.recorded(cache);
+        }
     }
     for (auto &s:stages) if (s.module) api.DestroyShaderModule(d,s.module,nullptr);
     return it->second;
@@ -71,6 +79,10 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     auto cmd=slot.command;
     if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return false;
     reset_recording(cmd,false);
+    if (std::any_of(items.begin(),items.end(),[](const auto &item){return bool(item.target);})) {
+        if (!slot.targets) slot.targets=std::make_shared<OverlayTargets>();
+        slot.targets->prepare(items);
+    } else slot.targets.reset();
     constexpr VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,VK_DESCRIPTOR_TYPE_SAMPLER};
     if (slot.sets.size()<items.size()) {
         const auto n=std::bit_ceil(u32(items.size()));
@@ -93,23 +105,53 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     }
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     if (api.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS) return false;
-    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rp.renderPass=sc.pass;rp.framebuffer=slot.framebuffer;rp.renderArea.extent=sc.extent;
-    api.CmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+    bool window=false,visible=false;
+    auto start=[&](const OverlayLayer *layer,bool clear) {
+        if (window && !layer) return;
+        if (window) api.CmdEndRenderPass(cmd);
+        VkClearValue zero{};
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass=layer?(clear?layer->clear:layer->load):sc.pass;
+        rp.framebuffer=layer?layer->framebuffer:slot.framebuffer;
+        rp.renderArea.extent=layer?VkExtent2D{layer->color.width,layer->color.height}:sc.extent;
+        if (clear) {rp.clearValueCount=1;rp.pClearValues=&zero;}
+        api.CmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        window=!layer;
+    };
     VkPipeline bound{};
     size_t index=0;
     for(const auto &item:items) {
-        const auto &program=menu_pipeline(sc,item);
+        OverlayLayer *layer{};
+        if (item.target) {
+            const auto *entry=slot.targets->find(item.target.data.get());
+            if (!entry || !entry->layer) continue;
+            layer=entry->layer;
+            if (!item.count) {
+                start(layer,true);
+                api.CmdEndRenderPass(cmd);
+                layer->ready=true;
+                continue;
+            }
+            // A failed writer invalidates this layer until its next clear.
+            if (!layer->ready) continue;
+            layer->ready=false;
+        }
+        const auto &program=menu_pipeline(sc,item,layer);
         const auto pipeline=program.handle;
         if (!pipeline) continue;
         auto set=slot.sets[index++];
-        if (!bind_overlay(cmd,sc,set,program,item)) continue;
+        if (!bind_overlay(cmd,sc,set,program,item,slot.targets.get())) continue;
+        start(layer,false);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
         api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:item.instances,item.start,item.firstInstance);
+        if (layer) {
+            api.CmdEndRenderPass(cmd);
+            layer->ready=true;
+        } else visible=true;
     }
-    api.CmdEndRenderPass(cmd);
-    return api.EndCommandBuffer(cmd)==VK_SUCCESS && bound;
+    if (window) api.CmdEndRenderPass(cmd);
+    return api.EndCommandBuffer(cmd)==VK_SUCCESS && visible;
 }
 
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
@@ -127,6 +169,7 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
             for (auto &slot:target.slots) {
                 if (slot.submitted && api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX)!=VK_SUCCESS) return {};
                 slot.recordedFrame=0;
+                slot.targets.reset();
             }
             for (auto &[_,pipeline]:target.pipelines) if (pipeline.handle) api.DestroyPipeline(d,pipeline.handle,nullptr);
             target.pipelines.clear();

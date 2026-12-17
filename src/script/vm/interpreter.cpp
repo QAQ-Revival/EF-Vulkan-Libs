@@ -83,7 +83,8 @@ void Machine::run(Id id,unsigned depth) {
         if (!shader.executions.acquire(frameNo)) return;
         if (const auto &g=shader.graphics;g && (g->redirected || g->target.secondaryMask)) {
             if (g->redirected) {
-                if (!out && g->target.route!=TargetRoute::BackBuffer) return;
+                if (!out && g->target.route!=TargetRoute::BackBuffer &&
+                    (g->target.route!=TargetRoute::Resource || g->target.depth)) return;
                 if (out && (g->target.route!=TargetRoute::Resource || !input || !input->redirect))
                     throw KeepOriginal{};
             }
@@ -192,6 +193,7 @@ void Machine::run(Id id,unsigned depth) {
             break;
         }
         case Op::ClearZero:
+            if (!out && clear_overlay(view(i.a,i.b))) break;
             if (out && input) {
                 const auto &v=view(i.a,i.b);
                 if (v.data && v.data->image) {
@@ -235,26 +237,8 @@ void Machine::run(Id id,unsigned depth) {
             break;
         }
         case Op::Render:
-            if (out) {emit(i);break;}
-            if (drawing && !drawing->vertex.empty() && !drawing->pixel.empty() && menu.size()<4096) {
-                auto &a=program.args[i.a];
-                const auto count=positive(eval(a[0])),start=positive(eval(a[i.b?2:1]));
-                if (drawing->textDraw) {draw_text(count,start);break;}
-                const u32 instances=i.b?positive(eval(a[1])):1;
-                const u32 first=i.b?positive(eval(a[3])):0;
-                if (!count || count>65536 || !instances || count-1>UINT32_MAX-start ||
-                    instances-1>UINT32_MAX-first) break;
-                auto &item=menu.emplace_back(drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start);
-                item.instances=instances;item.firstInstance=first;
-                auto bind=[&](DrawSlots::Stage stage,const auto &views) {
-                    for (u32 n=0;n<views.size();++n) {
-                        if (!views[n].data || (stage==DrawSlots::PixelViews && n==100)) continue;
-                        item.textures.push_back({DrawSlots::source_slot(stage,n),views[n].record()});
-                    }
-                };
-                bind(DrawSlots::VertexViews,slots.vs);
-                bind(DrawSlots::PixelViews,slots.ps);
-            }
+            if (out) emit(i);
+            else draw_overlay(i);
             break;
         case Op::Invalid: throw Fault{program.symbols[i.a].name};
         }

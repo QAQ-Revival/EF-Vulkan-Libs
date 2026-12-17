@@ -125,3 +125,40 @@ The two offset expressions move the control in design pixels. The clip rectangle
 For a `CustomShader` called from `Present`, use `draw=vertices,firstVertex` or `drawinstanced=vertices,instances,firstVertex,firstInstance`. A zero count draws nothing. Vertex and pixel HLSL files can include relative headers. The vertex shader generates positions without a vertex buffer.
 
 Each draw can use up to eight floating-point 2D texture bindings across `vs-t0` through `vs-t127` and `ps-t0` through `ps-t127`. The same register number in the two stages can refer to different textures. Existing shaders can still read the pixel atlas at `t100` in both stages. The renderer provides `IniParams` and the `s0` sampler. A missing required image or an unsupported shader interface skips that draw. F10 reloads the shader files.
+
+## Private colour passes in Present
+
+Clear a private `Texture2D` before its first draw in each Present. Set `o0=set_viewport ResourceLayer` to use the image's dimensions, then reference it in a later shader. Multiple writes can blend into the layer. Use `o0=set_viewport bb` to draw the result onto the window.
+
+```ini
+[ResourceLayer]
+type=Texture2D
+format=R16G16B16A16_FLOAT
+width=512
+height=256
+
+[Present]
+clear=ResourceLayer
+run=CustomShaderFill
+run=CustomShaderDisplay
+
+[CustomShaderFill]
+vs=triangle.hlsl
+ps=fill.hlsl
+o0=set_viewport ResourceLayer
+blend=disable
+topology=triangle_list
+draw=3,0
+
+[CustomShaderDisplay]
+vs=triangle.hlsl
+ps=display.hlsl
+o0=set_viewport bb
+ps-t1=ref ResourceLayer
+blend=add src_alpha inv_src_alpha
+topology=triangle_list
+draw=3,0
+ps-t1=null
+```
+
+The renderer keeps up to eight private images and 96 MiB per swapchain image. Each pass writes one single-mip colour image. The device must support sampling, linear filtering and blending for its format. Files, imported game attachments, depth and compute-owned images cannot be private targets. A failed shader or a pass that samples its own destination makes that layer unavailable to dependent draws until the next clear. Other window draws continue.
