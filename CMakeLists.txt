@@ -109,6 +109,7 @@ add_library(efrules STATIC
   src/script/vm/skeleton.cpp
   src/script/vm/pose_links.cpp
   src/script/vm/identity.cpp
+  src/script/vm/instance_routes.cpp
   src/script/vm/shape.cpp
   src/script/vm/quantized_shape.cpp
   src/script/vm/proportions.cpp
@@ -276,7 +277,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

@@ -18,6 +18,34 @@ Identity one(IdentityPool &pool,Frame frame,Observation observation,float scale=
     return found;
 }
 
+bool read_only_batch() {
+    IdentityPool pool;
+    CHECK(pool.reset({.slots=2,.minComponents=2,.expiryFrames=2}));
+    auto peek=[&](Frame frame,Observation p,float scale=1) {
+        Identity id;
+        pool.lookup(frame,{&p,1},{&id,1},scale);
+        return id;
+    };
+    CHECK(!peek(0,point(1)).slot);
+    const auto original=one(pool,1,point(1));
+    CHECK(!peek(2,point(1,1)).slot);
+    CHECK(!one(pool,2,point(1)).slot);
+    CHECK(one(pool,2,point(1,1)).slot==0);
+    CHECK(peek(3,point(1.25f)).generation==original.generation);
+    CHECK(!peek(3,point(1.5f)).slot); // the lookup did not move the centre
+    CHECK(peek(3,point(1,0,2)).reason==OwnerConflict);
+    CHECK(peek(4,point(1)).slot==0);
+    CHECK(!peek(5,point(1)).slot); // or refresh the lifetime
+    CHECK(one(pool,5,point(1)).reason==Expired);
+    CHECK(!one(pool,5,point(2)).slot);
+    CHECK(one(pool,6,point(1,1)).slot==0 && one(pool,6,point(2,1)).slot==1);
+    CHECK(peek(6,point(1.5f),2).reason==Ambiguous);
+    std::array<Observation,2> inputs{point(1),point(1)};
+    std::array<Identity,2> outputs{};
+    CHECK(pool.lookup(6,inputs,outputs) && outputs[0].reason==Ambiguous && outputs[1].reason==Ambiguous);
+    return true;
+}
+
 bool threshold_and_expiry() {
     IdentityPool pool;
     CHECK(pool.reset({.minComponents=3}));
@@ -138,5 +166,5 @@ bool missing_and_timeout() {
 }
 }
 int main() {
-    return threshold_and_expiry() && movement_and_owner() && batch_order_and_conflicts() && live_capacity() && missing_and_timeout()?0:1;
+    return read_only_batch() && threshold_and_expiry() && movement_and_owner() && batch_order_and_conflicts() && live_capacity() && missing_and_timeout()?0:1;
 }

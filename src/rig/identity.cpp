@@ -37,6 +37,59 @@ struct Match {
     u64 nearest{};
     bool valid{},conflict{};
 };
+
+void locate(const IdentityConfig &config,const auto &tracks,u64 frame,std::span<const Observation> input,
+            u32 radius,std::span<Match> matches,bool lookup) {
+    // Resolve against the same pre-draw snapshot. A single-pass update would
+    // let an earlier observation move the centre or consume another's slot.
+    for (size_t i=0;i<input.size();++i) {
+        auto &m=matches[i];
+        if (!lookup && config.wide && (!input[i].component || *input[i].component>=config.component_bits())) continue;
+        if (!quantize(input[i],config.cellSize,m.cell)) continue;
+        m.valid=true;
+        u32 best=UINT32_MAX;
+        for (u32 j=0;j<config.slots;++j) {
+            const auto &t=tracks[j];
+            if (!t.active || frame-t.last>config.expiryFrames) continue;
+            const auto d=distance(m.cell,t.cell);
+            if (d>radius) continue;
+            if (d<best) {
+                best=d;
+                m.nearest=u64{1}<<j;
+                m.slot=j;
+            } else if (d==best) m.nearest|=u64{1}<<j;
+        }
+        m.conflict=std::popcount(m.nearest)>1;
+        for (size_t j=0;j<i;++j) {
+            auto &prior=matches[j];
+            if (!prior.valid) continue;
+            if ((m.nearest&prior.nearest) ||
+                (!m.nearest && !prior.nearest && distance(m.cell,prior.cell)<=radius))
+                prior.conflict=m.conflict=true;
+        }
+    }
+}
+}
+
+bool IdentityPool::lookup(u64 frame,std::span<const Observation> input,
+                          std::span<Identity> output,float frameScale) const noexcept {
+    using enum IdentityReason;
+    std::fill(output.begin(),output.end(),Identity{});
+    const auto scaled=std::ceil(float(config.radius)*frameScale);
+    if (!configured || frame<lastFrame || input.size()!=output.size() || input.size()>config.slot_limit() ||
+        !(scaled>0 && scaled<4294967296.f)) return false;
+    std::array<Match,limit> matches{};
+    locate(config,tracks,frame,input,u32(scaled),matches,true);
+    for (size_t i=0;i<input.size();++i) {
+        const auto &m=matches[i];
+        if (!m.valid || !input[i].owner) continue;
+        if (m.conflict) {output[i].reason=Ambiguous;continue;}
+        if (m.slot==limit) continue;
+        const auto &t=tracks[m.slot];
+        if (t.owner!=*input[i].owner) {output[i].reason=OwnerConflict;continue;}
+        if (t.confirmed) output[i]={m.slot,Reused,t.generation};
+    }
+    return true;
 }
 
 bool IdentityPool::reset(IdentityConfig next) noexcept {
@@ -70,35 +123,8 @@ bool IdentityPool::resolve(u64 frame,std::span<const Observation> input,
         if (!t.active) vacant[freeCount++]=i;
     }
 
-    // Resolve against the same pre-draw snapshot. A single-pass update would
-    // let an earlier observation move the centre or consume another's slot.
     std::array<Match,limit> matches{};
-    for (size_t i=0;i<input.size();++i) {
-        auto &m=matches[i];
-        if (config.wide && (!input[i].component || *input[i].component>=config.component_bits())) continue;
-        if (!quantize(input[i],config.cellSize,m.cell)) continue;
-        m.valid=true;
-        u32 best=UINT32_MAX;
-        for (u32 j=0;j<config.slots;++j) {
-            const auto &t=tracks[j];
-            if (!t.active) continue;
-            const auto d=distance(m.cell,t.cell);
-            if (d>radius) continue;
-            if (d<best) {
-                best=d;
-                m.nearest=u64{1}<<j;
-                m.slot=j;
-            } else if (d==best) m.nearest|=u64{1}<<j;
-        }
-        m.conflict=std::popcount(m.nearest)>1;
-        for (size_t j=0;j<i;++j) {
-            auto &prior=matches[j];
-            if (!prior.valid) continue;
-            if ((m.nearest&prior.nearest) ||
-                (!m.nearest && !prior.nearest && distance(m.cell,prior.cell)<=radius))
-                prior.conflict=m.conflict=true;
-        }
-    }
+    locate(config,tracks,frame,input,radius,matches,false);
 
     u32 pending=0;
     for (size_t i=0;i<input.size();++i) {

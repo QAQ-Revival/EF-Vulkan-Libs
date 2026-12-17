@@ -86,6 +86,10 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(load_proportions(key=="head",value));
             } else if (native && (key=="shape" || key=="shape.sparse" || key=="shape.quantized")) {
                 code.push_back(load_shape(value,key));
+            } else if (native && (key=="skeleton.lookup" || key=="skeleton.route")) {
+                if (section.name=="present" || section.name=="constants" || section.name.starts_with("key") ||
+                    (key=="skeleton.route" && after)) throw Fault{"identity query outside a draw"};
+                code.push_back(identity_query(value,key=="skeleton.route"));
             } else if (native && key=="skeleton.require") {
                 auto fields=split(value);
                 if (section.name=="present" || section.name=="constants" || section.name=="key" ||

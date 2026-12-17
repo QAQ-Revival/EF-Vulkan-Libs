@@ -49,6 +49,10 @@ public:
     // A false return rejects the whole batch and clears every output.
     bool resolve(std::uint64_t frame,std::span<const Observation> input,
                  std::span<Identity> output,float frameScale=1.f) noexcept;
+    // Auxiliary geometry supplies no evidence and cannot move a track or
+    // keep an expired actor alive. Match the whole original instance batch.
+    bool lookup(std::uint64_t frame,std::span<const Observation> input,
+                std::span<Identity> output,float frameScale=1.f) const noexcept;
 
 private:
     struct Track {

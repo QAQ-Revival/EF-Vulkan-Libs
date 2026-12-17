@@ -90,7 +90,8 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
             t.format=format_code(v);
         }
         else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
-        else if ((k=="handling" && v=="skip") || (native && k=="skeleton.observe")) t.indexRule=true;
+        else if ((k=="handling" && v=="skip") || (native &&
+                 (k=="skeleton.observe" || k=="skeleton.lookup" || k=="skeleton.route"))) t.indexRule=true;
         else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++program.stats.callbacks;
     }
     if (!hash && (!t.format || !t.filter)) return;

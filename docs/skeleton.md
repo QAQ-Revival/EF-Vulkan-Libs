@@ -72,6 +72,34 @@ With six pose components numbered 0 through 5, this adds independent identity ev
 
 Add `wide-identity` to the manifest and `identity_bits = 64` to a spatial skeleton section to support up to 64 slots and 64 independent component IDs (0 through 63). Keep the actual `instances` count. For example, a layout with 40 slots can use `instances = 40`. Both pose components and rigid-only components contribute distinct evidence, including IDs 0 and 16. The setting applies per layout. Without it, the original 32-slot limit and low-four-bit component counting remain in effect.
 
+### Auxiliary geometry and shared draws
+
+Add `identity-query` with `skeleton` and `spatial-identity`. These commands query an existing spatial layout. They always inspect the original vertex constant buffer, even after a script rebinds it. The second argument accepts a direct slot such as `vs-cb2` or a dynamic slot such as `vs-cb[$config]`.
+
+```ini
+skeleton.lookup = NativeSkeletonBody,vs-cb2,$record,$actor
+```
+
+The lookup takes a zero-based record index in the incoming instance array. It writes a confirmed slot or `-1` to a nonpersistent variable. It adds no evidence, does not move or refresh a track, and does not change the current pose or suppress a draw. It compares all records to reject overlapping claims.
+
+For one index range shared between packages, register one callback per eligible layout in the pre phase. Leave the original draw and skip decisions to the router. Use the same source slot in all participants.
+
+```ini
+[TextureOverrideShared]
+hash = 1234abcd
+match_index_count = 9
+if $enabled
+    skeleton.route = NativeSkeletonBody,vs-cb2,$record,$actor,CommandListPart
+endif
+
+[CommandListPart]
+draw = from_caller
+```
+
+After matching the pre lists, the runtime resolves ownership for each record. Only the unique owner gets its callback. The two temporary variables receive the record index and the confirmed slot, then recover their previous values. The callback starts with original draw bindings. `draw = from_caller` draws just that record with its original first-instance offset. Use a one-instance replacement for a private configuration or `handling = skip` in the callback to hide that record. An empty callback declines ownership.
+
+Unclaimed and conflicting records draw once each, before any replacements. If none are handled, the original batch remains intact. Existing explicit draws or skips outside the callbacks take precedence, so migrate all participants together. This mechanism applies to indexed draws and does not accept nested routes.
+
 Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
 
 ## Pose availability and hidden components

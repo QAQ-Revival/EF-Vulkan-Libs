@@ -34,6 +34,13 @@ struct Machine {
     struct KeepOriginal {};
     std::unordered_map<Id,IdentityState> identities;
     std::optional<u32> identify(const SkeletonImport &op,const rig::Input &event);
+    struct Route {Id query,config;};
+    std::vector<Route> routes;
+    bool collectingRoutes{};
+    std::optional<u32> routedInstance;
+    void query_identity(Id query);
+    void resolve_routes();
+    void lookup_records(Id layout,Id config,std::span<rig::Identity> result) const;
     std::optional<u32> poseSlot;
     Id poseLayout{};
     rig::Selection pose;

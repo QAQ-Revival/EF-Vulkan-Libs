@@ -132,7 +132,47 @@ Instruction Compiler::import_skeleton(SV value) {
     return {Op::ImportSkeleton,Id(program.imports.size()-1)};
 }
 
+Instruction Compiler::identity_query(SV value,bool route) {
+    auto fields=split(value);
+    if (fields.size()!=(route?5:4) || !fields[0].starts_with("nativeskeleton") ||
+        std::any_of(fields.begin(),fields.end(),[](const auto &s){return s.empty();}))
+        throw Fault{"invalid identity query"};
+    IdentityQuery q;
+    q.layout=resolve(fields[0]);
+    q.config=address(fields[1]);
+    const auto &name=program.symbols[q.config.name].name;
+    if ((q.config.index?name!="vs-cb":slot(name,"vs-cb",16)<0) || q.config.offset)
+        throw Fault{"expected original VS constant buffer"};
+    auto variable=[&](const string &field) {
+        if (field.size()<2 || field.front()!='$' || field.find_first_of(" \t[]()+*/=<>!")!=field.npos)
+            throw Fault{"expected identity result variable"};
+        return resolve(field);
+    };
+    q.slot=variable(fields[3]);
+    if (route) {
+        q.record=variable(fields[2]);
+        if (q.record==q.slot || !fields[4].starts_with("commandlist"))
+            throw Fault{"invalid actor callback"};
+        q.callback=resolve(fields[4]);
+    } else q.record=expression(fields[2]);
+    program.stats.features.identityQuery=true;
+    program.identityQueries.push_back(q);
+    return {Op::IdentityQuery,Id(program.identityQueries.size()-1)};
+}
+
 void Compiler::check_skeletons() const {
+    for (const auto &q:program.identityQueries) {
+        auto layout=program.skeletons.find(q.layout);
+        if (layout==program.skeletons.end() || !layout->second.identification)
+            throw Fault{"identity query requires a spatial skeleton"};
+        if (program.symbols[q.slot].persist || (q.callback && program.symbols[q.record].persist))
+            throw Fault{"persistent identity output"};
+        if (q.callback) {
+            auto call=program.lists.find(q.callback);
+            if (call==program.lists.end() || !call->second.nativeCommand || call->second.custom)
+                throw Fault{"missing or ambiguous actor callback"};
+        }
+    }
     for (const auto &op:program.imports) {
         auto found=program.skeletons.find(op.layout);
         if (found==program.skeletons.end()) throw Fault{"missing skeleton declaration"};

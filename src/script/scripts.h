@@ -99,7 +99,7 @@ struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
     bool sparseShape{},bindCorrection{},poseDependencies{},posePass{};
-    bool identityComponents{},menuState{},wideIdentity{},quantizedShape{};
+    bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};

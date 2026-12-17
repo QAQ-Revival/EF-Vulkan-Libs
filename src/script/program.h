@@ -28,7 +28,7 @@ enum class Op : unsigned char {
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
-    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer
+    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer, IdentityQuery
 };
 struct Instruction {
     Op op;
@@ -54,6 +54,10 @@ struct SkeletonImport {
     Id layout{},component{},lod{},slot{},instance{},scale{};
     Address config,matrices,identityConfig;
     bool identityOnly{},observe{};
+};
+struct IdentityQuery {
+    Id layout{},record{},slot{},callback{};
+    Address config;
 };
 struct Shape {
     struct Target {Id source,weight,indices;};
@@ -187,6 +191,7 @@ struct Program {
     std::vector<Iteration> iterations;
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;
+    std::vector<IdentityQuery> identityQueries;
     std::vector<Shape> shapes;
     std::vector<Proportions> proportions;
     std::unordered_set<uint64_t> computeExtents;

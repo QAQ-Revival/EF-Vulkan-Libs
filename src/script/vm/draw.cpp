@@ -45,6 +45,9 @@ void Machine::finish_values(bool failed) {
 }
 
 void Machine::finish_draw(bool failed) {
+    routes.clear();
+    collectingRoutes=false;
+    routedInstance.reset();
     finish_values(failed);
     if (!savedElements.empty()) finish_ranges(failed);
     for (auto &previous:savedBindings) {
@@ -115,6 +118,7 @@ void Machine::emit(const Instruction &cmd) {
     if (cmd.op==Op::Caller) {
         d=nonIndexed?Draw{input->vertices,u32(input->base),0}:Draw{input->count,input->first,input->base};
         instances=input->instances;start=input->start;
+        if (routedInstance) {instances=1;start+=*routedInstance;}
     } else if (cmd.op==Op::Render) {
         const auto &a=program.args[cmd.a];
         d={positive(eval(a[0])),positive(eval(a[cmd.b?2:1])),0};
@@ -124,7 +128,10 @@ void Machine::emit(const Instruction &cmd) {
         const auto width=ib.index_width();
         if (!width || ib.size()/width>UINT32_MAX) throw Fault{"automatic index count"};
         d.count=u32(ib.size()/width);
-        if (cmd.op==Op::AutoInstanced) {instances=input->instances;start=input->start;}
+        if (cmd.op==Op::AutoInstanced) {
+            instances=routedInstance?1:input->instances;
+            start=input->start+routedInstance.value_or(0);
+        }
     } else {
         const auto &a=program.args[cmd.a];
         const bool instanced=cmd.op==Op::Instanced;
@@ -240,12 +247,15 @@ Output Machine::execute(const Input &draw) {
             if (!result.nativeOnly) run(rule.before);
             break;
         }
+        collectingRoutes=true;
         for (const auto &t:it->second) {
             if (!t.accepts(draw.arguments())) continue;
             result.matched=true;
             ++program.stats.matches;
             run(t.command);
         }
+        collectingRoutes=false;
+        if (!routes.empty()) resolve_routes();
         if (result.matched && result.draws.empty() && !result.skip && !redirects.pending()) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
