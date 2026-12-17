@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/draw/packet.h"
+#include "shader/patch.h"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -54,6 +55,87 @@ filename=light.dds
     auto &misses=rt->metrics.glowMisses;
     auto report=[&] {std::ostringstream text;misses.append(text);return text.str();};
     CHECK(report().find("/no-uv0/1")!=std::string::npos && report().empty());
+    // The same mesh participates in a volume pass and a surface pass.
+    // A full bone CB or a missing texture role alone cannot distinguish them.
+    auto fragment=[&](const char *source) {
+        auto module=std::make_shared<GraphicsShader>();
+        std::string error;
+        module->original=ef::compile_hlsl(source,VK_SHADER_STAGE_FRAGMENT_BIT,error);
+        layout.pixelSource=module;
+        layout.ps=ef::reflect(module->original);
+        layout.vs.stage=VK_SHADER_STAGE_VERTEX_BIT;
+        layout.vs.outputFormat=layout.ps.inputFormat;
+        return layout.ps.outputs==3 && layout.ps.color0;
+    };
+    CHECK(fragment(R"(
+        Texture3D<float4> volume : register(t1);
+        SamplerState state : register(s0);
+        void main([[vk::location(4)]] float3 pos:TEXCOORD4, out float4 a:SV_Target0, out float4 b:SV_Target1) {
+            a=volume.SampleLevel(state,pos,0); b=1;
+        }
+    )"));
+    auto probe=[&] {
+        route_glow(layout,input);
+        result=rt->scripts.execute(input);
+        if (result.failed || !result.skip || result.draws.size()!=2 ||
+            result.draws.front().glow || result.draws.front().auxiliaryGlow) return std::string{};
+        const auto &last=result.draws[1];
+        if (last.glow && !last.auxiliaryGlow) prepare_fx(nullptr,layout,input,last,draw);
+        else if (last.auxiliaryGlow && !last.glow) misses.note_auxiliary(0x12);
+        else return std::string{};
+        return report();
+    };
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    input.vsSize[4]=4096;
+    CHECK(probe()==" glowAuxiliary=1 glowAuxPS=12/1" && report().empty() && !draw.pipeline && !draw.extra);
+    input.vsSize[4]=0;input.vsSize[3]=4096;
+    CHECK(probe()==" glowAuxiliary=1 glowAuxPS=12/1");
+    input.pixelFilter=14;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    input.pixelFilter=-1;
+    input.materials[0]=1;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    input.materials[0]=-1;
+    input.vertex.stride[0]=16;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    input.vertex.stride[0]=0;
+    layout.vs.outputFormat[4]=VK_FORMAT_UNDEFINED;
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    CHECK(fragment(R"(
+        Texture2D<float4> light : register(t2);
+        SamplerState state : register(s0);
+        void main([[vk::location(3)]] float2 uv:TEXCOORD3, out float4 a:SV_Target0, out float4 b:SV_Target1) {
+            a=light.Sample(state,uv); b=1;
+        }
+    )"));
+    auto alternate=probe();
+    CHECK(alternate.find("glowInputs=8/8")!=alternate.npos && alternate.find("glowOtherUV=1")!=alternate.npos);
+    for (int i=0;i<10;++i) {
+        input.hash=i;
+        misses.note(input,layout,false,false,CutoutError::Pipeline);
+    }
+    input.hash=0x12345678;
+    auto all=report();
+    CHECK(all.find("glowMissingUV=10 glowOtherUV=10")!=all.npos && all.find("glowOther=2")!=all.npos);
+    CHECK(fragment(R"(
+        Texture2D<float4> depth : register(t3);
+        void main(float4 screen:SV_Position, out float4 a:SV_Target0, out float4 b:SV_Target1) {
+            a=depth.Load(int3(screen.xy,0)); b=1;
+        }
+    )"));
+    CHECK(probe().find("no-uv0")!=std::string::npos);
+    CHECK(fragment(R"(
+        void main(float2 uv:TEXCOORD0, out float4 a:SV_Target0, out float4 b:SV_Target1) {
+            a=float4(uv,0,1); b=1;
+        }
+    )"));
+    CHECK(layout.ps.uv0 && !ef::glow_input(layout.pixelSource->original,layout.ps).noSurface);
+    route_glow(layout,input);
+    CHECK(input.allowImplicitGlow && !input.auxiliaryGlow);
+    result=rt->scripts.execute(input);
+    CHECK(result.draws.size()==2 && result.draws[1].glow && !result.draws[1].auxiliaryGlow);
+    std::string error;
+    CHECK(ef::material_fragment(layout.pixelSource->original,4,ef::FragmentMode::Glow,error).glow);
     input.start=2;input.pixelViews=1;input.materials[0]=0;
     result=rt->scripts.execute(input);
     CHECK(!result.failed && result.skip && result.draws.size()==1);
@@ -71,5 +153,5 @@ filename=light.dds
     misses.note(input,layout,false,false,CutoutError::Texture);
     summary=report();
     CHECK(summary.find("mask-only/1")!=summary.npos && summary.find("texture/1")!=summary.npos);
-    std::cout<<"implicit=original explicit=preserved secondary=tracked diffuse=preserved overflow=2\n";
+    std::cout<<"implicit=original explicit=preserved auxiliary=isolated alternate=tracked diffuse=preserved overflow=2\n";
 }

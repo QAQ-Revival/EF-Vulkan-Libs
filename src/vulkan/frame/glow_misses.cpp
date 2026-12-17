@@ -29,22 +29,44 @@ std::string_view cause(const GraphicsPipeline &g,bool maskOnly,CutoutError failu
     return "pipeline";
 }
 }
+void GlowMisses::note_auxiliary(U ps) noexcept {
+    ++auxiliary;
+    for (auto &r:auxiliaryPS) if (!r.count || r.ps==ps) {
+        r.ps=ps;++r.count;return;
+    }
+}
 void GlowMisses::note(const Input &in,const GraphicsPipeline &g,bool wide,bool maskOnly,CutoutError failure) noexcept {
+    const auto reason=cause(g,maskOnly,failure);
+    GlowInput usage;
+    if (reason=="no-uv0") {
+        ++withoutUV;
+        if (g.pixelSource && g.pixelSource->glowInput) usage=*g.pixelSource->glowInput;
+        if (usage.sampled) ++alternate;
+    }
     const Key key{in.hash,g.vs.fingerprint,g.ps.fingerprint,in.outputs,g.ps.outputs,
-        U(g.ps.inputFormat[0]),U(g.ps.outputFormat[0]),wide,maskOnly,in.singleRainSample,
-        in.materials[0]>=0,cause(g,maskOnly,failure)};
+        U(g.ps.inputFormat[0]),U(g.ps.outputFormat[0]),usage.varying,usage.sampled,
+        wide,maskOnly,in.singleRainSample,in.materials[0]>=0,reason};
     for (U i=0;i<used;++i) if (rows[i].key==key) {++rows[i].count;return;}
     if (used==rows.size()) {++other;return;}
     rows[used++]={key,1};
 }
 void GlowMisses::append(std::ostream &out) {
+    if (auxiliary) {
+        out<<" glowAuxiliary="<<auxiliary;
+        for (auto &r:auxiliaryPS) if (r.count) {
+            out<<" glowAuxPS="<<std::hex<<r.ps<<std::dec<<'/'<<r.count;
+            r={};
+        }
+    }
+    if (withoutUV) out<<" glowMissingUV="<<withoutUV<<" glowOtherUV="<<alternate;
     for (U i=0;i<used;++i) {
         const auto &[k,n]=rows[i];
         out<<" glowMiss="<<std::hex<<k.ib<<'/'<<k.vs<<'/'<<k.ps<<std::dec
            <<'/'<<k.attachments<<'.'<<k.outputs<<'.'<<k.uv<<'.'<<k.color
            <<'/'<<k.wide<<'.'<<k.maskOnly<<'.'<<k.singleRain<<'.'<<k.material<<'/'<<k.cause<<'/'<<n;
+        if (k.varying || k.sampled) out<<" glowInputs="<<k.varying<<'/'<<k.sampled;
     }
     if (other) out<<" glowOther="<<other;
-    used=0;other=0;
+    used=0;other=withoutUV=alternate=auxiliary=0;
 }
 }

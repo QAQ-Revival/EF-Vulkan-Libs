@@ -131,6 +131,7 @@ add_library(efruntime STATIC
   src/shader/fragment.cpp src/shader/fragment.h
   src/shader/graphics.cpp src/shader/graphics.h
   src/shader/glow.cpp
+  src/shader/glow_input.cpp src/shader/glow_input.h
   src/shader/hlsl.cpp
   src/shader/native_fragment.cpp
   src/shader/mask_patch.cpp src/shader/mask_patch.h

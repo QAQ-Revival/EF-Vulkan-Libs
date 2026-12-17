@@ -30,6 +30,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
 void material_bindings(const CommandState &state,GraphicsPipeline &layout,ef::Input &input);
 bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeline &layout,const ef::DrawSlots &slots,
                   BatchDraw &draw,PoseUploads *poses);
+void route_glow(const GraphicsPipeline &layout,ef::Input &input);
 void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &input,const ef::Packet &packet,BatchDraw &draw);
 bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Packet &packet,BatchDraw &draw,u32 used);
 bool prepare_packet(VkCommandBuffer cmd,const CommandState &s,GraphicsPipeline &layout,

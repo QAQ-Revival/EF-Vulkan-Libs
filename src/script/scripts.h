@@ -45,6 +45,7 @@ struct Input {
     // Unknown interfaces keep the offline VM behaviour. A known mismatch
     // cannot alone justify replaying an otherwise untouched game draw.
     bool allowImplicitGlow=true;
+    bool auxiliaryGlow{};
 };
 struct Glow {
     View texture;
@@ -79,7 +80,7 @@ struct Packet {
     std::shared_ptr<const Glow> glow;
     std::shared_ptr<const GraphicsPass> graphics;
     View cutout,rainSample;
-    bool namedMaterial{},noFade{};
+    bool namedMaterial{},noFade{},auxiliaryGlow{};
     std::shared_ptr<const Opacity> opacity;
     bool nonIndexed{};
     u32 maskRule{};

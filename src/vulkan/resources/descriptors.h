@@ -2,6 +2,7 @@
 #include "vulkan/api.h"
 #include "efmi/resources.h"
 #include "shader/shader.h"
+#include "shader/glow_input.h"
 #include "shader/rain.h"
 #include "shader/predicates.h"
 #include "vulkan/ttl/pass.h"
@@ -78,6 +79,7 @@ struct GraphicsShader {
     std::optional<bool> samplesUV;
     std::map<std::tuple<u32,FragmentMode,bool,bool>,VkShaderModule> variants;
     bool replayable{},effects{},visibilityEdit{};
+    std::optional<GlowInput> glowInput;
     ~GraphicsShader() {
         if (replica) api.DestroyShaderModule(device,replica,nullptr);
         for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);

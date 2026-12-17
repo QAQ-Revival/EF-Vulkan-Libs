@@ -14,7 +14,8 @@ VM_FIELDS = tuple(name for group in VM_TOTALS.values() for name in group.values(
 MATERIAL_COUNTS = {
     "custom graphics ": {"built": "custom_built", "rejected": "custom_rejected",
                          "recorded": "custom_draws", "retainedMesh": "retained_mesh_draws"},
-    "nativeDraws=": {"nativeDraws": "native_draws", "nativeGlow": "glow_draws", "unavailableGlow": "glow_failures"},
+    "nativeDraws=": {"nativeDraws": "native_draws", "nativeGlow": "glow_draws", "unavailableGlow": "glow_failures",
+                     "glowAuxiliary": "glow_auxiliary", "glowMissingUV": "glow_missing_uv", "glowOtherUV": "glow_other_uv"},
     "nativeNoFade=": {"nativeNoFade": "no_fade_draws"},
     "cutouts=": {"cutouts": "cutout_draws", "unavailableCutouts": "cutout_failures", "discardMaps": "discard_maps"},
     "rainMaps=": {"rainMaps": "rain_maps", "rainSamples": "rain_samples", "unavailableRain": "rain_failures"},

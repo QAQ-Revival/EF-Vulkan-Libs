@@ -50,7 +50,8 @@ void log_frame() {
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
         <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks
         <<" retained="<<script.poseKeeps<<'\n';
-    if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow) {
+    if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow ||
+        rt->metrics.glowMisses.has_auxiliary()) {
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)
                <<" nativeGlow="<<std::exchange(rt->metrics.emissions,0ull)
                <<" unavailableGlow="<<std::exchange(rt->metrics.unavailableGlow,0ull);

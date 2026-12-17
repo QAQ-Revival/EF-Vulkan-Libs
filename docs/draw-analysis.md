@@ -58,6 +58,12 @@ The `action` field distinguishes an original draw, an explicit skip, a manual su
 
 For ordinary two-frame samples, use `--all --custom-vs --html outlines.html` to inspect every explicit vertex decision. These samples preserve repeated `customVS` entries, script requests and planned packet counts. They cannot establish whole-draw outcomes or resource dependencies.
 
+### Emission and auxiliary passes
+
+`glowAuxiliary` counts explicit Mod packets whose shaders and bindings identify a non-material pass. The runtime keeps the mesh and skips copying unused emission parameters. A dual output or a particular bone buffer alone cannot identify such a pass. `glowAuxPS` lists up to four contributing fragment programs.
+
+`glowMissingUV` counts emission failures with no supported UV0, including failures that exceed the detailed log budget. `glowOtherUV` is the subset with a direct 2D sample at a different location. The `glowInputs` masks report candidate vector locations and direct samples. A sampled vector alone cannot determine which coordinates an emission texture should use.
+
 ## Redirected render targets
 
 Run `redirect_tests.exe` for the synthetic scope and rollback cases. Pass the directory containing the EFM TTL script as its only argument to verify the eight resource-target passes against the compiled VM. This optional probe uses a temporary caller, synthetic input pixels and a CPU reference compositor. It checks clear order, layer reuse, rejection, depth-view identity and retirement without changing the installed scripts.

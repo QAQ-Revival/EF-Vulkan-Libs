@@ -122,10 +122,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
         return v;
     };
-    // Keep any legacy material and fade callbacks. A dual attachment pass
-    // alone does not establish that its fragment shader can emit light.
-    if (in.outputs==3 && !in.fade && in.pixelFilter==-1 && layout.ps.stage==VK_SHADER_STAGE_FRAGMENT_BIT)
-        in.allowImplicitGlow=layout.ps.outputs==3 && layout.ps.uv0 && layout.ps.color0;
+    route_glow(layout,in);
     auto result=[&]{ Timing::Measure timer{rt->metrics.scriptCost};return rt->scripts.execute(in); }();
     if (!vertices && rt->metrics.sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->metrics.bindCost};
@@ -220,6 +217,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
             queue_layer(cmd,s,layout,result.draws[i],batch[i]);
         }
         record_packet(cmd,s,layout,batch[i]);
+        if (result.draws[i].auxiliaryGlow) rt->metrics.glowMisses.note_auxiliary(layout.ps.fingerprint);
         if (batch[i].noFade) ++rt->metrics.noFade;
         if (batch[i].keptMesh) ++rt->metrics.customKept;
         else if (result.draws[i].graphics) ++rt->metrics.customDraws;

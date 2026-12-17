@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/ttl/replay.h"
 #include "vulkan/resources/images.h"
+#include "shader/graphics.h"
 #include "packet.h"
 #include "depth_cutout.h"
 #include "variants.h"
@@ -8,6 +9,25 @@
 #include <cstring>
 
 namespace ef::vk {
+void route_glow(const GraphicsPipeline &g,Input &in) {
+    in.auxiliaryGlow=false;
+    in.allowImplicitGlow=true;
+    if (in.outputs!=3 || g.ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT) return;
+    // Retain the implicit caller if it might also run a legacy callback.
+    if (!in.fade && in.pixelFilter==-1)
+        in.allowImplicitGlow=g.ps.outputs==3 && g.ps.uv0 && g.ps.color0;
+    if (g.ps.outputs!=3 || !g.ps.color0 || g.ps.uv0 || g.ps.inputFormat[0] ||
+        g.glow.enabled[0] || !g.pixelSource || !graphics_varyings(g.vs,g.ps)) return;
+    auto &source=*g.pixelSource;
+    if (!source.glowInput) source.glowInput=glow_input(source.original,g.ps);
+    if (!source.glowInput->noSurface || in.allowImplicitGlow || in.singleRainSample || in.rainSlot>=0 ||
+        std::any_of(in.materials.begin(),in.materials.end(),[](int slot){return slot>=0;})) return;
+    // EFMI also draws the same mesh in effects passes whose bones are
+    // supplied via a full constant buffer. A material pass can use this
+    // layout too, so require the independent fragment evidence above.
+    in.auxiliaryGlow=!in.vertex.stride[0] && (in.vsSize[3]==4096 || in.vsSize[4]==4096);
+}
+
 namespace {
 bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::Variant &effect,const ef::Packet &packet,
                  BatchDraw &draw,bool rain,u32 customMask=0,CutoutError *failure=nullptr) {

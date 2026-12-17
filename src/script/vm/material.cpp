@@ -135,6 +135,12 @@ void Machine::AppliedMaterial::capture(const Input &input,Packet &packet) {
     if (!controls[EffectsEnabled]) return;
     packet.cutout=cutout.record();
     if (input.outputs!=3 || !emission.data) return;
+    if (input.auxiliaryGlow && !packet.graphics && !packet.params && !packet.cutout.data && !packet.rainSample.data) {
+        // Keep this mesh, its bindings and the applied material state. Only
+        // the emission snapshot is unnecessary on this auxiliary pass.
+        packet.auxiliaryGlow=true;
+        return;
+    }
     const auto texture=emission.record();
     const std::array<float,4> shift{controls[HueTurns],controls[SaturationOffset],controls[ValueOffset],controls[Intensity]};
     if (!effects || effects->texture!=texture || effects->shift!=shift)

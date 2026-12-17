@@ -30,6 +30,16 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_auxiliary_glow_and_alternate_uv_are_separate_from_bound_glow(self):
+        old = "nativeDraws=8 nativeGlow=4 unavailableGlow=3\n"
+        new = ("nativeDraws=8 nativeGlow=4 unavailableGlow=2 glowAuxiliary=1 "
+               "glowAuxPS=12/1 glowMissingUV=2 glowOtherUV=1 glowInputs=8/8\n")
+        session, = parse(HEADER + window(extra=old) + window(extra=new))
+        self.assertNotIn("glow_auxiliary", session.windows[0])
+        stats = report.summarize(session.windows)
+        self.assertEqual((stats["glow_draws"], stats["glow_failures"]), (8, 5))
+        self.assertEqual((stats["glow_auxiliary"], stats["glow_missing_uv"], stats["glow_other_uv"]), (1, 2, 1))
+
     def test_actor_deltas_and_listed_compute_times_do_not_double_count(self):
         def scene(n):
             return (f"native rig totals imports={n} reused={n} rejected=1 retained={n}\n"
