@@ -55,7 +55,9 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
                         if (b.binding==image.binding && b.set==image.set) {single={};break;}
                 }
             }
-            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples,single);
+            std::span<const u32> code;
+            if (layout.pixelSource) code=layout.pixelSource->original;
+            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples,single,code);
         }
         const auto &matched=*layout.shaderMatches;
         in.shaderCommands=matched.commands;
@@ -70,16 +72,17 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         if (matched.pixel && in.pixelFilter==-1.f) in.pixelFilter=*matched.pixel;
     }
     auto declare=[](auto &shader,auto &sizes,auto &stage) {
+        stage.declared=true;
         for(size_t i=0;i<shader.cb.size() && i<sizes.size();++i) {
             auto &r=shader.cb[i];
             sizes[i]=(r.used+15)/16;
-            stage.cbType[i]=r.used?(r.indexed?2:1):0;
+            stage.cbType[i]=r.size?(r.indexed?2:1):0;
         }
         for(size_t i=0;i<shader.t.size() && i<stage.type.size();++i) {
             auto &r=shader.t[i];
             const bool structured=r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             stage.type[i]=structured?2:1;
-            stage.dimension[i]=r.sampled2D?4:1;
+            stage.dimension[i]=r.dimension();
             stage.stride[i]=structured?r.stride:0;
         }
     };

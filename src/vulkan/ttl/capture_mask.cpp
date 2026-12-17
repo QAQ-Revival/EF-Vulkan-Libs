@@ -75,7 +75,7 @@ bool MaskCode::compile(std::uint32_t extraSet,unsigned uvComponents,std::string 
     for (std::uint32_t index=0;index<3;++index) {
         if (!std::any_of(io.bindings.begin(),io.bindings.end(),[&](const Register &r) {
             return r.set==extraSet && r.binding==index && r.descriptors==1 && (index?
-                r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.sampled2D && !r.uintImage:
+                r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.float2D():
                 r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size==sizeof(MaskParams));
         })) {
             error="Unexpected opacity binding "+std::to_string(index);return false;

@@ -163,6 +163,9 @@ Interface reflect(std::span<const u32> words) {
         }
         switch(words[pos]&65535) {
         case SpvOpTypeInt: if(n>=4) imageType[words[pos+1]]=words[pos+3]?2:1; break;
+        case SpvOpTypeSampledImage:
+        case SpvOpTypeArray:
+        case SpvOpTypeRuntimeArray:
         case SpvOpTypeImage: if(n>=3) imageType[words[pos+1]]=imageType[words[pos+2]]; break;
         case SpvOpTypePointer: if(n>=4) imageType[words[pos+1]]=imageType[words[pos+3]];break;
         case SpvOpVariable: if(n>=3) imageType[words[pos+2]]=imageType[words[pos+1]];break;
@@ -185,8 +188,20 @@ Interface reflect(std::span<const u32> words) {
                (b->block.members[0].decoration_flags&SPV_REFLECT_DECORATION_NON_WRITABLE))));
         r.uintImage=imageType[b->spirv_id]==1;
         r.sintImage=imageType[b->spirv_id]==2;
-        r.sampled2D=b->image.dim==SpvDim2D && !b->image.arrayed &&
-            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) r.imageKind=Register::TexelBuffer;
+        if (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            switch (b->image.dim) {
+            case SpvDim1D:r.imageKind=b->image.arrayed?Register::LineArray:Register::Line;break;
+            case SpvDim2D:
+                if (b->image.ms) r.imageKind=b->image.arrayed?Register::MultisampleArray:Register::Multisample;
+                else if (b->image.arrayed) r.imageKind=Register::PlaneArray;
+                else r.sampled2D=true;
+                break;
+            case SpvDim3D:if (!b->image.arrayed) r.imageKind=Register::Volume;break;
+            case SpvDimCube:r.imageKind=b->image.arrayed?Register::CubeArray:Register::Cube;break;
+            default:break;
+            }
+        }
         if (b->block.member_count) {
             const auto &member=b->block.members[b->block.member_count-1];
             r.stride=member.array.stride;

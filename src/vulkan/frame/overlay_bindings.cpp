@@ -29,7 +29,7 @@ bool link_overlay(OverlayPipeline &pipeline,const Interface &stage,std::vector<u
         if (r.set || r.descriptors!=1) return false;
         if (r.binding==15 && r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size<=4096) continue;
         if (r.binding==224 && r.type==VK_DESCRIPTOR_TYPE_SAMPLER) continue;
-        if (r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || !r.sampled2D || r.uintImage || r.sintImage ||
+        if (r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || !r.float2D() ||
             r.binding<32 || r.binding>=160) return false;
         const auto src=DrawSlots::source_slot(vertex && !builtin?DrawSlots::VertexViews:DrawSlots::PixelViews,r.binding-32);
         u32 index=0;
@@ -75,7 +75,7 @@ bool bind_overlay(VkCommandBuffer cmd,const Surface &surface,VkDescriptorSet set
         } else {
             auto &texture=pins[i];
             texture=rt->kernels.image(*v);
-            if (!texture) return false;
+            if (!texture || !texture->compatible()) return false;
             images[i].imageView=texture->sampled(v->viewFormat);
             if (!images[i].imageView) return false;
             images[i].imageLayout=VK_IMAGE_LAYOUT_GENERAL;

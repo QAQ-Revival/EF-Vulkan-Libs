@@ -63,7 +63,7 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
             legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
             i==2?packet.rainSample:i==1?packet.cutout:packet.glow?packet.glow->texture:rt->transparent;
         textures[i]=rt->kernels.image(view.data?view:((i && !custom)?rt->opaque:rt->transparent));
-        if (!textures[i]) return fail(CutoutError::Texture);
+        if (!textures[i] || !textures[i]->compatible()) return fail(CutoutError::Texture);
         if (!(views[i]=textures[i]->sampled(view.viewFormat))) return fail(CutoutError::View);
     }
     const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};

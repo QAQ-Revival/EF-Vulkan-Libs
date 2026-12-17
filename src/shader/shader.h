@@ -20,6 +20,17 @@ struct Register {
     u32 descriptors=1,id{};
     bool readOnly{};
     bool sintImage{};
+    // Values exposed by the DX11 srv_dimension() command-list operand.
+    enum ImageKind : unsigned char {
+        Other=0,TexelBuffer=1,Line=2,LineArray=3,Plane=4,PlaneArray=5,
+        Multisample=6,MultisampleArray=7,Volume=8,Cube=9,CubeArray=10
+    } imageKind{};
+    u32 dimension() const {
+        if (type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER)
+            return TexelBuffer;
+        return sampled2D?Plane:imageKind;
+    }
+    bool float2D() const {return sampled2D && !uintImage && !sintImage;}
 };
 struct Interface {
     u32 outputs{};

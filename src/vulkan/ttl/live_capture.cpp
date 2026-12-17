@@ -53,7 +53,7 @@ bool parameters(const Packet &p,const BatchDraw &draw,ttl::ReplayResources &r,tt
     const auto &data=*p.opacity;
     auto sample=[&](const View &v,ttl::Sample &output) {
         auto image=rt->kernels.image(v.data?v:rt->opaque);
-        if (!image) return false;
+        if (!image || !image->compatible()) return false;
         auto view=image->sampled(v.viewFormat);
         if (!view) return false;
         output={view,VK_IMAGE_LAYOUT_GENERAL};

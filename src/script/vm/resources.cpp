@@ -7,13 +7,13 @@
 namespace ef::script {
 uint16_t format_code(SV name) {
     static const std::map<SV,uint16_t> formats={
-        {"r32g32b32a32_float",2},{"r32g32b32a32_uint",3},{"r32g32b32_float",6},
+        {"r32g32b32a32_float",2},{"r32g32b32a32_uint",3},{"r32g32b32a32_sint",4},{"r32g32b32_float",6},
         {"r16g16b16a16_float",10},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
-        {"r32g32_float",16},{"r32g32_uint",17},
+        {"r32g32_float",16},{"r32g32_uint",17},{"r32g32_sint",18},
         {"r10g10b10a2_unorm",24},{"r11g11b10_float",26},{"r8g8b8a8_typeless",27},
         {"r8g8b8a8_unorm",28},{"r8g8b8a8_unorm_srgb",29},{"r32_float",41},{"r32_uint",42},
         {"r32_sint",43},{"d24_unorm_s8_uint",45},{"r8g8_unorm",49},{"d32_float",40},
-        {"r16_float",54},{"d16_unorm",55},{"r16_unorm",56},{"r16_uint",57},
+        {"r16_float",54},{"d16_unorm",55},{"r16_unorm",56},{"r16_uint",57},{"r16_sint",59},
         {"r8_unorm",61},{"r8_uint",62},{"r8_sint",64},{"bc1_unorm",71},{"bc1_unorm_srgb",72},
         {"bc2_unorm",74},{"bc2_unorm_srgb",75},{"bc3_unorm",77},{"bc3_unorm_srgb",78},
         {"bc4_unorm",80},{"bc4_snorm",81},{"bc5_unorm",83},{"bc5_snorm",84},

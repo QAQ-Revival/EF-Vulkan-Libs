@@ -28,6 +28,7 @@ struct Texture {
     PFN_vkDestroyImageView destroyView{};
     PFN_vkFreeMemory freeMemory{};
     ~Texture();
+    bool compatible(bool uintImage=false,bool sintImage=false) const;
     VkImageView sampled(uint16_t requested);
     VkImageView storage();
 };

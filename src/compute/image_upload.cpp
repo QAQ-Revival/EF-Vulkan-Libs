@@ -53,7 +53,8 @@ std::shared_ptr<Texture> Kernels::Impl::ensure_image(std::shared_ptr<Data> data,
     t->width=data->width;t->height=data->height;
     const auto maxLevels=u32(std::bit_width(std::max(t->width,t->height)));
     t->mips=old?old->mips:data->mips?std::min(data->mips,maxLevels):maxLevels;
-    t->format=old?old->format:(fromFile || fromGame)?pixels.format:data->format=="r32_uint"?VK_FORMAT_R32_UINT:VK_FORMAT_R8G8B8A8_UNORM;
+    t->format=old?old->format:(fromFile || fromGame)?pixels.format:
+        data->format=="r32_uint"?VK_FORMAT_R32_UINT:data->format=="r32_sint"?VK_FORMAT_R32_SINT:VK_FORMAT_R8G8B8A8_UNORM;
     t->components=old?old->components:pixels.components;
     if (write && t->format==VK_FORMAT_R8G8B8A8_SRGB) t->format=VK_FORMAT_R8G8B8A8_UNORM;
     const bool writable=!fromGame && t->format==VK_FORMAT_R8G8B8A8_UNORM;
@@ -147,18 +148,18 @@ bool Kernels::Impl::image_binding(const Register &r,Compute &cs,VkDescriptorImag
         return true;
     }
     bool write=r.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    if (write?(r.sintImage || r.uintImage):!r.sampled2D) return false;
     if (write?(r.binding<192 || r.binding>=208):(r.binding<32 || r.binding>=160)) return false;
     auto &v=write?cs.uav[r.binding-192]:cs.inputs[r.binding-32];
-    auto &dummy=write?discard:r.uintImage?blankUint:blank;
+    auto &dummy=write?discard:r.uintImage?blankUint:r.sintImage?blankSint:blank;
     if (!v.data && !dummy.data) {
         dummy.data=std::make_shared<Data>();dummy.data->image=true;
         if (r.uintImage) dummy.data->format="r32_uint";
+        if (r.sintImage) dummy.data->format="r32_sint";
         dummy.data->width=dummy.data->height=1;
     }
     auto t=ensure_image(v.data?v.data:dummy.data,write);
-    if (!t) return false;
-    if (r.uintImage!=(t->format==VK_FORMAT_R32_UINT || t->format==VK_FORMAT_R16_UINT ||
-        t->format==VK_FORMAT_R8_UINT)) return false;
+    if (!t || !t->compatible(r.uintImage,r.sintImage)) return false;
     image.imageView=write?t->storage():t->sampled(v.viewFormat);
     image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
     return image.imageView!=VK_NULL_HANDLE;

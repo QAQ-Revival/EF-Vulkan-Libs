@@ -68,7 +68,7 @@ Kernels::Impl::~Impl() {
     if (!d) return;
     cancel_prewarm();
     if (sampler) DestroySampler(d,sampler,nullptr);
-    blank={};blankUint={};discard={};
+    blank={};blankUint={};blankSint={};discard={};
     if (pool) DestroyCommandPool(d,pool,nullptr);
     if (fence) DestroyFence(d,fence,nullptr);
     if (timestamps) destroyQueries(d,timestamps,nullptr);

@@ -8,6 +8,7 @@ static constexpr PixelType pixelTypes[]{
     {2,VK_FORMAT_R32G32B32A32_SFLOAT,16}, {10,VK_FORMAT_R16G16B16A16_SFLOAT,8},
     {28,VK_FORMAT_R8G8B8A8_UNORM,4}, {29,VK_FORMAT_R8G8B8A8_SRGB,4},
     {42,VK_FORMAT_R32_UINT,4}, {57,VK_FORMAT_R16_UINT,2}, {62,VK_FORMAT_R8_UINT,1},
+    {43,VK_FORMAT_R32_SINT,4}, {59,VK_FORMAT_R16_SINT,2}, {64,VK_FORMAT_R8_SINT,1},
     {24,VK_FORMAT_A2B10G10R10_UNORM_PACK32,4}, {26,VK_FORMAT_B10G11R11_UFLOAT_PACK32,4},
     {41,VK_FORMAT_R32_SFLOAT,4}, {56,VK_FORMAT_R16_UNORM,2},
     {49,VK_FORMAT_R8G8_UNORM,2}, {61,VK_FORMAT_R8_UNORM,1}, {87,VK_FORMAT_B8G8R8A8_UNORM,4},
@@ -38,6 +39,11 @@ size_t image_bytes(VkFormat format,u32 w,u32 h) {
     for(auto &t:pixelTypes) if (t.dxgi==dxgi)
         return t.block?((size_t(w)+3)/4)*((size_t(h)+3)/4)*t.bytes:size_t(w)*h*t.bytes;
     return 0;
+}
+bool Texture::compatible(bool uintImage,bool sintImage) const {
+    const bool u=format==VK_FORMAT_R32_UINT || format==VK_FORMAT_R16_UINT || format==VK_FORMAT_R8_UINT;
+    const bool s=format==VK_FORMAT_R32_SINT || format==VK_FORMAT_R16_SINT || format==VK_FORMAT_R8_SINT;
+    return uintImage==u && sintImage==s;
 }
 Texture::~Texture() {
     if (base) destroyView(device,base,nullptr);

@@ -4,7 +4,8 @@
 #include "single_shadow.h"
 
 namespace ef {
-std::string shader_declarations(const Interface &stage,bool pixelInputs=false);
+std::optional<std::string> pixel_inputs(const Interface &stage,std::span<const u32> words);
+std::string shader_declarations(const Interface &stage,bool pixelInputs=false,std::span<const u32> code={});
 struct TextureSample {
     u32 slot{},channels{};
 };
@@ -20,5 +21,6 @@ struct ShaderMatches {
     bool compositePoint{};
 };
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
-                                 std::span<const TextureSample> samples={},ShadowSample single={});
+                                 std::span<const TextureSample> samples={},ShadowSample single={},
+                                 std::span<const u32> pixelCode={});
 } // namespace ef

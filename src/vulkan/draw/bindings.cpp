@@ -57,6 +57,7 @@ struct NewBinding {
     bool readOnly{};
     VkDescriptorBufferInfo gameBuffer{};
     VkBufferView texel{};
+    const Register *imageType{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
@@ -93,7 +94,8 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
                 entry.gameSerial=v.data->imageViewSerial;
             } else {
                 auto texture=rt->kernels.image(v);
-                if (!texture) return false;
+                const auto *r=change.imageType;
+                if (!texture || !r || !r->sampled2D || !texture->compatible(r->uintImage,r->sintImage)) return false;
                 entry.image.imageView=texture->sampled(v.viewFormat);
                 if (!entry.image.imageView) return false;
                 entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -233,6 +235,8 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             const auto &src=pixel?layout.ps.t:layout.vs.t;
             const int slot=v.original-ef::DrawSlots::source_slot(pixel?ef::DrawSlots::PixelViews:ef::DrawSlots::VertexViews,0);
             if (slot<0 || size_t(slot)>=src.size()) continue;
+            if (src[slot].dimension()!=r.dimension() || src[slot].uintImage!=r.uintImage ||
+                src[slot].sintImage!=r.sintImage) continue;
             u32 dynamicOffset=0;
             const auto *entry=descriptor(s,src[slot],dynamicOffset);
             if (!entry) continue;
@@ -241,6 +245,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             gameImage=&entry->image;
         }
         bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
+        if (v.data->image) bindings[r.binding].imageType=&r;
         if (v.data->bufferSerial && v.original>=0)
             bindings[r.binding].gameBuffer=buffer_ref(s,layout,stage,r,v);
     }

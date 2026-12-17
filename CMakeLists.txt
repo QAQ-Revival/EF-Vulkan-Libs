@@ -140,6 +140,7 @@ add_library(efruntime STATIC
   src/shader/mask_patch.cpp src/shader/mask_patch.h
   src/shader/patch.cpp src/shader/patch.h
   src/shader/predicates.cpp src/shader/predicates.h
+  src/shader/pixel_inputs.cpp
   src/shader/lod_copy.cpp
   src/shader/sample_usage.cpp
   src/shader/regex.cpp src/shader/regex.h
@@ -443,6 +444,9 @@ if(EF_GPU_TEST)
   find_package(Vulkan REQUIRED COMPONENTS glslangValidator)
   target_compile_definitions(ef_audit PRIVATE EF_GPU_TEST)
   target_link_libraries(ef_audit PRIVATE Vulkan::Vulkan)
+  add_executable(shader_declarations_tests tests/shader_declarations.cpp)
+  target_link_libraries(shader_declarations_tests PRIVATE efruntime d3dcompiler)
+  add_test(NAME shader_declarations COMMAND shader_declarations_tests)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
     tests/indirect_capture_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)

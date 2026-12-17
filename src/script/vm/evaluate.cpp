@@ -1,4 +1,5 @@
 #include "machine.h"
+#include "shader_query.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -131,32 +132,7 @@ float Machine::query(const Expr &e) {
         if (n=="clamp") return std::max(arg(1),std::min(v,arg(2)));
         throw Fault{"function "+n};
     }
-    if (n=="vs" || n=="ps") {
-        if (!input) return 0;
-        u32 index=positive(arg(0));
-        if (method=="cb_size") return index<16?float((n=="vs"?input->vsSize:input->psSize)[index]):0;
-        const auto &stage=n=="vs"?input->vertex:input->pixel;
-        if (method=="cb_type") return index<16?float(stage.cbType[index]):0;
-        if (method=="srv_stride" || method=="srv_type" || method=="srv_dimension") {
-            if (index>=128) return 0;
-            if (stage.type[index]) {
-                if (method=="srv_type") return float(stage.type[index]);
-                if (method=="srv_dimension") return float(stage.dimension[index]);
-                return float(stage.stride[index]);
-            }
-            auto &v=view(program.intern(n+"-t"+std::to_string(index)));
-            if (method=="srv_stride") return v.data?float(v.data->stride):0;
-            if (method=="srv_dimension") return v.data?(v.data->image?4.f:1.f):0.f;
-            return v ? 1.f : 0.f;
-        }
-        if (method=="srv_first_slot" || method=="srv_last_slot") {
-            for (int i=0;i<128;++i) {
-                int k=method=="srv_first_slot"?i:127-i;
-                if (view(program.intern(n+"-t"+std::to_string(k)))) return float(k);
-            }
-            return -1;
-        }
-    }
+    if (n=="vs" || n=="ps") return shader_query(*this,n,method,a[0]);
     if (method=="index") return float(pool_index(target(e.a),eval(Id(e.value))));
     auto &v=view(e.a,Id(e.value));
     // The command-list property API distinguishes missing resources,

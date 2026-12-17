@@ -67,7 +67,7 @@ inline int shader_report(const std::filesystem::path &mods) {
         if (!samples.empty() && !samples.back().channels) ++unknown;
         const Interface empty{};
         auto single=vm.stats().singleRules?single_shadow(words,reflected):ShadowSample{};
-        auto actions=match_declarations(vertex?reflected:empty,vertex?empty:reflected,vm.shader_predicates(),samples,single);
+        auto actions=match_declarations(vertex?reflected:empty,vertex?empty:reflected,vm.shader_predicates(),samples,single,words);
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         if (!actions.commands.empty() || actions.vertex || actions.pixel || actions.compositePoint || actions.fade) ++matched;
         if (actions.fade) ++fades;

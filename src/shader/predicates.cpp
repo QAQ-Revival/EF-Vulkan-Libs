@@ -52,7 +52,7 @@ static bool matches_fade(const Interface &ps,FadeRule::Scope guard) {
 
 // Expose only the declaration evidence available from reflection. A
 // missing declaration must never be inferred from a neighbouring slot.
-std::string shader_declarations(const Interface &s,bool pixelInputs) {
+std::string shader_declarations(const Interface &s,bool pixelInputs,std::span<const u32> code) {
     std::string text=s.stage==VK_SHADER_STAGE_VERTEX_BIT?"vs_5_0\n":"ps_5_0\n";
     for (u32 i=0;i<s.cb.size();++i) {
         auto &r=s.cb[i];
@@ -63,15 +63,27 @@ std::string shader_declarations(const Interface &s,bool pixelInputs) {
     for (u32 i=0;i<s.t.size();++i) {
         auto &r=s.t[i];
         if (r.descriptors!=1) continue;
-        if (r.sampled2D) {
-            text+="dcl_resource_texture2d ";
-            text+=r.uintImage?"(uint,uint,uint,uint) t":"(float,float,float,float) t";
-            text+=std::to_string(i)+"\n";
-        } else if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && r.stride) {
-            text+="dcl_resource_structured t"+std::to_string(i)+", "+std::to_string(r.stride)+"\n";
+        if (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            if (r.stride && r.readOnly)
+                text+="dcl_resource_structured t"+std::to_string(i)+", "+std::to_string(r.stride)+"\n";
+            continue;
         }
+        // A multisample declaration also requires the sample count. SPIR-V
+        // only distinguishes single-sample from multisample here.
+        static constexpr std::string_view resources[]={"","buffer","texture1d","texture1darray","texture2d",
+            "texture2darray","","","texture3d","texturecube","texturecubearray"};
+        const auto dim=r.dimension();
+        if (dim>=std::size(resources) || resources[dim].empty()) continue;
+        text+="dcl_resource_";
+        text+=resources[dim];
+        text+=r.uintImage?" (uint,uint,uint,uint) t":r.sintImage?" (sint,sint,sint,sint) t":" (float,float,float,float) t";
+        text+=std::to_string(i)+"\n";
     }
-    if (pixelInputs && s.stage==VK_SHADER_STAGE_FRAGMENT_BIT && !s.complexIO) {
+    if (pixelInputs && !code.empty()) {
+        auto declarations=pixel_inputs(s,code);
+        if (!declarations) return {};
+        text+=*declarations;
+    } else if (pixelInputs && s.stage==VK_SHADER_STAGE_FRAGMENT_BIT && !s.complexIO) {
         for (u32 i=0;i<s.inputFormat.size();++i) {
             auto f=s.inputFormat[i];
             if (f!=VK_FORMAT_R32G32_SFLOAT && f!=VK_FORMAT_R32G32B32A32_SFLOAT) continue;
@@ -102,12 +114,13 @@ static std::string vertex_declarations(const Interface &vs) {
 }
 
 ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::span<const ShaderPredicate> rules,
-                                 std::span<const TextureSample> samples,ShadowSample single) {
+                                 std::span<const TextureSample> samples,ShadowSample single,std::span<const u32> pixelCode) {
     ShaderMatches result;
     for (bool vertex:{true,false}) {
         const auto &shader=vertex?vs:ps;
         if (shader.stage!=(vertex?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT)) continue;
         std::string evidence,vertexHeader;
+        std::optional<std::string> inputHeader;
         auto &filter=vertex?result.vertex:result.pixel;
         for (const auto &rule:rules) {
             if (!(vertex?rule.vertex:rule.pixel)) continue;
@@ -135,10 +148,18 @@ ShaderMatches match_declarations(const Interface &vs,const Interface &ps,std::sp
                 }
                 return false;
             })) continue;
-            if (!rule.patterns.empty() && evidence.empty()) evidence=shader_declarations(shader);
-            if (!std::all_of(rule.patterns.begin(),rule.patterns.end(),[&](const auto &pattern) {
-                return apply_pattern(evidence,pattern,{});
-            })) continue;
+            if (!rule.patterns.empty()) {
+                auto *header=&evidence;
+                if (rule.inputs) {
+                    if (vertex || pixelCode.empty()) continue;
+                    if (!inputHeader) inputHeader=shader_declarations(shader,true,pixelCode);
+                    if (inputHeader->empty()) continue;
+                    header=&*inputHeader;
+                } else if (evidence.empty()) evidence=shader_declarations(shader);
+                if (!std::all_of(rule.patterns.begin(),rule.patterns.end(),[&](const auto &pattern) {
+                    return apply_pattern(*header,pattern,{});
+                })) continue;
+            }
             if (rule.filter && !filter) filter=rule.filter;
             if (rule.fade) result.fade=rule.fade;
             if (rule.single) {result.single=rule.single;result.shadowSlot=single.slot;}

@@ -97,7 +97,7 @@ struct Kernels::Impl {
     std::atomic_uint64_t precompiled{},backgroundNs{},reloadHits{};
     std::ostream *log{};
     std::vector<u32> families;
-    View blank,blankUint,discard;
+    View blank,blankUint,blankSint,discard;
     std::set<std::pair<std::filesystem::path,u32>> reported;
     VkSampler sampler{};
     bool lost{};

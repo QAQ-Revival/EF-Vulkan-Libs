@@ -203,9 +203,14 @@ void Compiler::load_shader_rules(const File &f) {
                 predicate.samples.push_back(*sample);
                 continue;
             }
+            const bool inputs=pattern.find("dcl_input")!=string::npos;
+            if (inputs && (vertex || !fragment || pattern.find("dcl_input_ps")==string::npos)) {rewrite=true;break;}
+            auto checked=pattern;
+            if (inputs) for (size_t i=0;(i=checked.find(" sample ",i))!=string::npos;)
+                checked.erase(i+1,6);
             if (pattern.empty() || pattern.find("dcl_")==string::npos ||
-                pattern.find("sample")!=string::npos || pattern.find("dcl_input")!=string::npos ||
-                pattern.find("dcl_temps")!=string::npos) {rewrite=true;break;}
+                checked.find("sample")!=string::npos || pattern.find("dcl_temps")!=string::npos) {rewrite=true;break;}
+            predicate.inputs|=inputs;
             predicate.patterns.emplace_back(std::move(pattern));
         }
         if (rewrite) {unsupported("DXBC predicate");continue;}

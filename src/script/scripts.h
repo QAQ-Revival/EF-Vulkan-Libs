@@ -20,6 +20,7 @@ struct Input {
     struct Stage {
         std::array<u32,128> type{},stride{},dimension{};
         std::array<u32,16> cbType{};
+        bool declared{};
     };
     Stage vertex,pixel;
     std::array<u32, 128> imageHashes{};

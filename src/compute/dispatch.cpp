@@ -1,4 +1,5 @@
 #include "context.h"
+#include "texel_format.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -19,19 +20,6 @@ void copy_records(unsigned char *dst,u32 dstStride,const unsigned char *src,u32 
         if (dstStride>width) memset(dst+width,0,dstStride-width);
         dst+=dstStride;src+=srcStride;
     }
-}
-VkFormat format(const Data &d) {
-    static const std::map<std::string,VkFormat> map={
-        {"r32_uint",VK_FORMAT_R32_UINT},{"r32_sint",VK_FORMAT_R32_SINT},{"r32_float",VK_FORMAT_R32_SFLOAT},
-        {"r16_uint",VK_FORMAT_R16_UINT},{"r16_float",VK_FORMAT_R16_SFLOAT},{"r8_uint",VK_FORMAT_R8_UINT},
-        {"r32g32_float",VK_FORMAT_R32G32_SFLOAT},{"r32g32_uint",VK_FORMAT_R32G32_UINT},
-        {"r32g32b32_float",VK_FORMAT_R32G32B32_SFLOAT},{"r32g32b32a32_float",VK_FORMAT_R32G32B32A32_SFLOAT},
-        {"r32g32b32a32_uint",VK_FORMAT_R32G32B32A32_UINT},{"r16g16b16a16_uint",VK_FORMAT_R16G16B16A16_UINT},
-        {"r16g16b16a16_unorm",VK_FORMAT_R16G16B16A16_UNORM},{"r8g8b8a8_unorm",VK_FORMAT_R8G8B8A8_UNORM},
-        {"r16g16b16a16_float",VK_FORMAT_R16G16B16A16_SFLOAT}
-    };
-    auto it=map.find(d.format);
-    return it==map.end()?VK_FORMAT_UNDEFINED:it->second;
 }
 static bool texture_type(VkDescriptorType type) {
     return type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
@@ -163,11 +151,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
             if (!v.data) return false;
             VkBufferViewCreateInfo vi{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
             vi.buffer=scratch;vi.offset=info.offset;vi.range=info.range;
-            vi.format=format(*v.data);
-            if (r.uintImage && vi.format==VK_FORMAT_R32_SFLOAT) vi.format=VK_FORMAT_R32_UINT;
-            if (r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_SFLOAT) vi.format=VK_FORMAT_R32G32B32A32_UINT;
-            if (!r.uintImage && vi.format==VK_FORMAT_R32_UINT) vi.format=VK_FORMAT_R32_SFLOAT;
-            if (!r.uintImage && vi.format==VK_FORMAT_R32G32B32A32_UINT) vi.format=VK_FORMAT_R32G32B32A32_SFLOAT;
+            vi.format=compute_texel_format(*v.data,r);
             if (vi.format==VK_FORMAT_UNDEFINED || CreateBufferView(d,&vi,nullptr,&views[i])!=VK_SUCCESS) return false;
             w.pTexelBufferView=&views[i];
         } else w.pBufferInfo=&info;

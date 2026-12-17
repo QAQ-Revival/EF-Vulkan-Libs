@@ -60,7 +60,7 @@ struct ShaderPredicate {
     std::optional<VertexSignature> signature;
     struct Factor {float begin,end;};
     std::optional<Factor> factor;
-    bool lodCopy{},compositePoint{};
+    bool lodCopy{},compositePoint{},inputs{};
     std::optional<FadeRule> fade;
     std::optional<SingleRule> single;
     std::optional<NormalGate> normal;

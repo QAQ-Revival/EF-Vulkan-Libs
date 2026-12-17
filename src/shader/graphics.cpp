@@ -59,7 +59,7 @@ GraphicsLink link_graphics(const GraphicsSource &shader,const Interface &base,u3
             slots[r.id]={extraSet,0};usesExtra|=1;continue;
         }
         if (iface.stage==VK_SHADER_STAGE_FRAGMENT_BIT && extraSet) {
-            if (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.sampled2D && !r.uintImage &&
+            if (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && r.float2D() &&
                 r.binding>=132 && r.binding<=134) {
                 slots[r.id]={extraSet,r.binding-131};usesExtra|=1u<<(r.binding-131);continue;
             }
@@ -67,9 +67,11 @@ GraphicsLink link_graphics(const GraphicsSource &shader,const Interface &base,u3
         auto original=match(r,base);
         if (!original) return {"missing-binding",r.binding};
         if (original->type!=r.type || original->descriptors!=1 ||
-            original->uintImage!=r.uintImage || original->sampled2D!=r.sampled2D ||
-            (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER && (!original->readOnly || original->sintImage!=r.sintImage)) ||
-            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && !r.sampled2D) ||
+            original->uintImage!=r.uintImage || original->sintImage!=r.sintImage ||
+            original->sampled2D!=r.sampled2D || original->imageKind!=r.imageKind ||
+            (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER && !original->readOnly) ||
+            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && (!r.dimension() || r.imageKind==Register::Multisample ||
+                                                        r.imageKind==Register::MultisampleArray)) ||
             (r.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (!r.stride || r.stride!=original->stride ||
                 (original->readOnly && !r.readOnly))) ||
             (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && r.size>original->size)) return {"binding-layout",r.binding};

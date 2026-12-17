@@ -115,7 +115,7 @@ bool ReplayResources::proves(const vk::GraphicsPipeline &g,const Set &set) {
             if (v.type!=reg.type || !v.sampler) return false;
             break;
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-            if (v.type!=reg.type || !reg.sampled2D || reg.uintImage) return false;
+            if (v.type!=reg.type || !reg.float2D()) return false;
             break;
         default: return false;
         }

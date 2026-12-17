@@ -37,7 +37,7 @@ struct CopyGraph : shader::SampleGraph {
 bool direct_lod_copy(std::span<const u32> words,const Interface &ps) {
     if (ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT || ps.complexIO || ps.outputs!=1 || !ps.color0 ||
         ps.t.size()!=1 || ps.cb.size()!=1 || ps.cb[0].indexed || ps.bindings.size()!=3 ||
-        !ps.t[0].sampled2D || ps.t[0].uintImage || ps.t[0].type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+        !ps.t[0].float2D() || ps.t[0].type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
         ps.inputFormat[0]!=VK_FORMAT_R32G32_SFLOAT || words.size()>4096) return false;
     for (size_t i=1;i<ps.inputFormat.size();++i) if (ps.inputFormat[i] || ps.outputFormat[i]) return false;
     u32 sampler=0;

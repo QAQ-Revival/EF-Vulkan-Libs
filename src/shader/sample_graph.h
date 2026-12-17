@@ -89,7 +89,7 @@ struct SampleGraph {
         for (size_t i=0;i<stage.t.size();++i) {
             const auto &r=stage.t[i];
             if (r.set!=image.set || r.binding!=image.binding) continue;
-            if (index>=0 || !r.sampled2D || r.uintImage || r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) return -1;
+            if (index>=0 || !r.float2D() || r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) return -1;
             index=int(i);
         }
         return index;

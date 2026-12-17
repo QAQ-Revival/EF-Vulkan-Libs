@@ -16,12 +16,14 @@ struct Format {
 constexpr Format formats[]{
     {"r32g32b32a32_float",2,VK_FORMAT_R32G32B32A32_SFLOAT,16},
     {"r32g32b32a32_uint",3,VK_FORMAT_R32G32B32A32_UINT,16,Scalar::Uint},
+    {"r32g32b32a32_sint",4,VK_FORMAT_R32G32B32A32_SINT,16,Scalar::Sint},
     {"r32g32b32_float",6,VK_FORMAT_R32G32B32_SFLOAT,12},
     {"r16g16b16a16_float",10,VK_FORMAT_R16G16B16A16_SFLOAT,8},
     {"r16g16b16a16_unorm",11,VK_FORMAT_R16G16B16A16_UNORM,8},
     {"r16g16b16a16_uint",12,VK_FORMAT_R16G16B16A16_UINT,8,Scalar::Uint},
     {"r32g32_float",16,VK_FORMAT_R32G32_SFLOAT,8},
     {"r32g32_uint",17,VK_FORMAT_R32G32_UINT,8,Scalar::Uint},
+    {"r32g32_sint",18,VK_FORMAT_R32G32_SINT,8,Scalar::Sint},
     {"r10g10b10a2_unorm",24,VK_FORMAT_A2B10G10R10_UNORM_PACK32,4},
     {"r11g11b10_float",26,VK_FORMAT_B10G11R11_UFLOAT_PACK32,4},
     {"r8g8b8a8_unorm",28,VK_FORMAT_R8G8B8A8_UNORM,4},
@@ -32,6 +34,7 @@ constexpr Format formats[]{
     {"r16_float",54,VK_FORMAT_R16_SFLOAT,2},
     {"r16_unorm",56,VK_FORMAT_R16_UNORM,2},
     {"r16_uint",57,VK_FORMAT_R16_UINT,2,Scalar::Uint},
+    {"r16_sint",59,VK_FORMAT_R16_SINT,2,Scalar::Sint},
     {"r8_unorm",61,VK_FORMAT_R8_UNORM,1},
     {"r8_uint",62,VK_FORMAT_R8_UINT,1,Scalar::Uint},
     {"r8_sint",64,VK_FORMAT_R8_SINT,1,Scalar::Sint}

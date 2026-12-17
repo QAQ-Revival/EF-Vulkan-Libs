@@ -8,6 +8,16 @@ A fragment group with explicit `SpirvPattern` sections uses those sections in or
 
 For direct 2D samples the compiler tracks which original components reach reads and output stores. Overwriting a lane removes it from later uses while preserving earlier reads. Multiplication and interpolation can forward channels from one sample. Branches must agree on both the sample and the surviving lanes. An unresolved consumer or an ambiguous combination of samples blocks a first-sample decision.
 
+## Resource and input declarations
+
+Declaration filters can distinguish signed, unsigned and floating-point views. The projected resource lines cover typed buffers, read-only structured buffers, 1D and 2D images and their arrays, volumes, cubes and cube arrays. Multisampled images expose their dimension to scripts. Their DXBC declaration is omitted because the SPIR-V image type alone does not establish the sample count.
+
+For a pixel input filter, the compiler inspects the original SPIR-V when it first matches the pipeline. It tracks the input lanes selected by loads, extracts, shuffles, basic arithmetic and direct texture coordinates. It preserves constant, nonperspective, centroid and sample interpolation. This mapping reserves v0 for fragment position and starts ordinary locations at v1. Packed inputs, unresolved aliases and unsupported uses prevent the match. An input declared as a four-component vector can therefore match a two-channel DXBC read without matching an unrelated four-channel filter.
+
+The script operands `srv_first_slot`, `srv_last_slot`, `srv_slot_count` and their `cb_` counterparts use shader declarations. Binding a different view or clearing a slot does not change the range. An empty range has a count of zero and endpoints of -1. For an undeclared slot, type queries return zero and size, stride and dimension queries return -1.
+
+The optional comparison test compiles one HLSL program with the Windows DX11 compiler and the Vulkan toolchain, then compares the resource, pixel input and output lines. The DX11 compiler is linked only into that test.
+
 ## DX11 conditional cutout
 
 The compiler recognises a guarded, point-sampled mask in a pixel shader replacement. The match is independent of the group name and temporary names. Declare a 1D parameter table at t120 and a 2D mask at a separate slot in t0 through t127.
