@@ -1,5 +1,6 @@
 #pragma once
 #include "efmi/rules.h"
+#include "temporary_capture.h"
 #include <atomic>
 #include <filesystem>
 #include <iosfwd>
@@ -14,7 +15,7 @@ struct DrawSelector {
     std::optional<int> base;
     std::optional<bool> indexed;
     bool enabled{};
-    bool readArguments{};
+    bool readArguments{},temporary{};
     unsigned frames=1;
     bool valid=true;
     bool specific() const {return (ib && count && first) || (vs && ps && count);}
@@ -45,6 +46,7 @@ struct HuntResult {
 // is read outside the runtime lock.
 class Hunting {
     DrawSelector filter;
+    TemporaryCapture request;
     bool previous{},suppress{};
     unsigned remaining{},seen{},recorded{},dropped{};
     std::string rows;

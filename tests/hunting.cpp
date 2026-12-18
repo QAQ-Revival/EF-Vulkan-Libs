@@ -81,6 +81,9 @@ int main() {
     set.shape->bindings.push_back({7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,0});
     set.values[0].image.imageView=view;
     p.ps.bindings.push_back({0,7,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE});
+    p.ps.bindings.back().sampled2D=true;
+    p.ps.bindings.push_back({0,11,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE});
+    p.ps.bindings.back().imageKind=ef::Register::Volume;
     DrawEvent draw{9,2,0,1,-3,true,0x100abc};
     h.advance(1,log,true,true,true);
     CHECK(h.active() && !h.nonindexed());
@@ -95,6 +98,8 @@ int main() {
     CHECK(text.find("target0=i55/64x32/10/1/2/a3")!=text.npos);
     CHECK(text.find("rgb0=direct")!=text.npos && text.find("filtered=1")!=text.npos);
     CHECK(text.find("pst0.7=i55/64x32/10/1/2/a3")!=text.npos);
+    CHECK(text.find("psdim0.7=4")!=text.npos);
+    CHECK(text.find("pst0.11=- psdim0.11=8")!=text.npos);
     CHECK(text.find("12121212")==text.npos && text.find("23232323")==text.npos);
     CHECK(text.find("suppressed=1")!=text.npos && text.find("suppressed=0")!=text.npos);
     std::ofstream(file)<<"[hunting]\nenabled=1\nvs=a1\nps=e2\ncount=3\n";
@@ -142,5 +147,51 @@ int main() {
     CHECK(text.find("action=replace game=4 variant=3 custom=1 retained=2")!=text.npos);
     CHECK(text.find("action=fallback failure=bindings packet=2")!=text.npos);
     CHECK(text.find("action=stale")==text.npos && text.find("action=duplicate")==text.npos);
+    CHECK(fs::is_regular_file(file)); // Ordinary capture files are persistent.
+
+    const std::string once="[hunting]\nenabled=1\nframes=1\ntemporary=1\n";
+    CHECK(DrawSelector::parse(once).valid);
+    for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct"})
+        CHECK(!DrawSelector::parse(once+extra).valid);
+    std::ofstream(file)<<once;
+    h.configure(root,log);
+    CHECK(h.enabled() && !h.active() && !h.reads_arguments());
+    h.advance(11,log,true,true,false);
+    CHECK(!h.active()); // Held through reload.
+    h.advance(12,log,true,false,false);
+    h.advance(13,log,true,true,true);
+    CHECK(h.active() && h.nonindexed() && !h.consider(s,draw));
+    h.advance(14,log,true,true,true);
+    CHECK(!h.enabled() && !h.active() && !h.nonindexed() && !fs::exists(file));
+    CHECK(log.str().find("hunt end frame=14")!=std::string::npos);
+    h.advance(15,log,true,false,false);h.advance(16,log,true,true,false);
+    CHECK(!h.active());
+
+    // A replacement, even byte-identical, belongs to its writer.
+    for (int mode=0;mode<3;++mode) {
+        std::ofstream(file)<<once;
+        h.configure(root,log);
+        h.advance(17,log,true,false,false);h.advance(18,log,true,true,false);
+        CHECK(h.active());
+        const auto saved=root/"old-request.ini";
+        if (!mode) std::ofstream(file,std::ios::app)<<"; edited\n";
+        if (mode==1) {fs::rename(file,saved);std::ofstream(file)<<once;}
+        if (mode==2) fs::create_hard_link(file,saved);
+        h.advance(19,log,true,false,false);
+        CHECK(!h.enabled() && fs::exists(file));
+        if (mode) fs::remove(saved);
+    }
+    std::ofstream(file)<<once;
+    h.configure(root,log);
+    h.advance(20,log,true,false,false);h.advance(21,log,true,true,false);
+    h.advance(22,log,false,false,false);
+    CHECK(h.enabled() && !h.active() && fs::exists(file));
+    h.advance(23,log,true,true,false);
+    CHECK(!h.active());
+    h.advance(24,log,true,false,false);h.advance(25,log,true,true,false);
+    std::ostringstream broken;
+    broken.setstate(std::ios::badbit);
+    h.advance(26,broken,true,true,false);
+    CHECK(!h.enabled() && fs::exists(file));
     return 0;
 }

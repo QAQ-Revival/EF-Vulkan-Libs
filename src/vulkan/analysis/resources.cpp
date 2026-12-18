@@ -41,12 +41,16 @@ void stage(std::ostream &out,const CommandState &s,const Interface &shader,const
     for (auto &slot:shader.bindings) {
         u32 dynamic{};
         auto value=descriptor(s,slot,dynamic);
-        if (!value) continue;
         if (slot.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || slot.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
             slot.type==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT || slot.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
             out<<' '<<name<<'t'<<slot.set<<'.'<<slot.binding<<'=';
-            image(out,value->image.imageView);
-        } else if (slot.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
+            if (value && slot.descriptors==1) image(out,value->image.imageView);
+            else out<<'-'; // One observed element cannot establish an entire descriptor array.
+            if (slot.dimension()) out<<' '<<name<<"dim"<<slot.set<<'.'<<slot.binding<<'='<<slot.dimension();
+            continue;
+        }
+        if (!value) continue;
+        if (slot.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
             out<<' '<<name<<'b'<<slot.set<<'.'<<slot.binding<<'=';
             if (const auto *view=live_texel(*value)) {
                 const auto &b=view->window;

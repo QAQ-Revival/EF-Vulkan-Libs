@@ -16,6 +16,21 @@ Press **Ctrl+F8** while the game has focus to record the next one to four game f
 
 To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC32C) and `count`, `first`, `start` (decimal). The last field is the first instance. An exact filter using either `ib` + `count` + `first` or `vs` + `ps` + `count` also enables a temporary skip. Hold **Ctrl+F9** to omit matching draws while focused. Release the keys to restore normal drawing on the next game frame. Set `enabled=0` or remove the file and press F10 to disable hunting.
 
+### Single-use metadata capture
+
+Image declarations with known dimensions also include `psdimS.B` or `vsdimS.B` for set S and binding B, using the script resource dimension numbers. For instance 4 denotes a 2D image and 8 a volume. Missing images and descriptor arrays that cannot be resolved to a single view use `-`. A missing input cannot prove a scene-colour dependency.
+
+To collect exactly one unfiltered frame, use the following file beside the native runtime. Release the shortcut after startup or F10, then press **Ctrl+F8** in the foreground. A held key cannot start a second capture.
+
+```ini
+[hunting]
+enabled=1
+frames=1
+temporary=1
+```
+
+The runtime disarms the request as soon as it finishes the frame. It removes the file only after flushing the log and checking that the same file is still present, unchanged and unlinked elsewhere. A cancelled frame on focus loss requires a fresh press. Filters, argument readback and draw suppression are unavailable in this mode. The log contains draw metadata and resource identifiers. It contains no image pixels, label text or buffer contents. Ordinary hunting files remain in place.
+
 ### GPU-generated argument samples
 
 For a manual capture, add `arguments=1` under `[hunting]` and use **Ctrl+F8**. The default is off. View the samples separately from draw decisions.

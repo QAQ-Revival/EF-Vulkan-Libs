@@ -37,6 +37,8 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         if (name=="enabled" && !enabled && (value=="0" || value=="1")) {
             result.enabled=value=="1";
             enabled=true;
+        } else if (name=="temporary" && !result.temporary && value=="1") {
+            result.temporary=true;
         } else if (name=="arguments" && !arguments && (value=="0" || value=="1")) {
             result.readArguments=value=="1";
             arguments=true;
@@ -60,6 +62,8 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         }
     }
     if (result.indexed==false && (result.ib || result.base)) return invalid;
+    if (result.temporary && (!result.enabled || !frames || result.frames!=1 ||
+        result.readArguments || result.filtered())) return invalid;
     if (result.instances==0 || result.width==0 || result.height==0 || result.outputs>255u) return invalid;
     return enabled?result:invalid;
 }
@@ -69,12 +73,20 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     sampled=0;
     filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
     inspected=unresolved=0;uninspected=0;
-    std::ifstream file(base/"ef-vulkan-hunting.ini",std::ios::binary);
+    request={};
+    const auto path=base/"ef-vulkan-hunting.ini";
+    std::ifstream file(path,std::ios::binary);
     if (!file) return;
     char bytes[4097];
     file.read(bytes,sizeof(bytes));
     if (file.eof() && !file.bad()) filter=DrawSelector::parse({bytes,size_t(file.gcount())});
     else filter.valid=false;
+    if (filter.temporary) {
+        const auto count=size_t(file.gcount());
+        file.close();
+        previous=true; // Wait for the first release after launch or F10.
+        if (!request.arm(path,{bytes,count})) {filter={};filter.valid=false;}
+    }
     snapshot.store(filter.valid && filter.enabled && filter.readArguments,std::memory_order_relaxed);
     if (!filter.valid) log<<"Hunting disabled, invalid settings\n";
     else if (filter.enabled) log<<"Hunting enabled frames="<<filter.frames<<" canSkip="<<filter.specific()<<'\n';
@@ -89,12 +101,21 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
                <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<" filtered="<<filter.filtered()<<'\n'
                <<rows<<"hunt end frame="<<frame<<std::endl;
             --remaining;
+            if (filter.temporary) {
+                filter.enabled=false;
+                plain.store(false,std::memory_order_relaxed);
+                rows.clear();
+                const bool removed=log.good() && request.consume();
+                request={};
+                log<<"Hunting single frame finished, temporary settings "<<(removed?"removed":"retained")<<std::endl;
+                return;
+            }
         } else remaining=0;
         rows.clear();seen=recorded=dropped=0;
         inspected=unresolved=sampled=0;uninspected=0;
     }
     if (focused && capture && !previous) remaining=filter.frames;
-    previous=focused && capture;
+    previous=filter.temporary?!focused || capture:focused && capture;
     suppress=focused && hide && filter.specific();
     plain.store(active() && !filter.ib && !filter.base && filter.indexed!=true,std::memory_order_relaxed);
 }
