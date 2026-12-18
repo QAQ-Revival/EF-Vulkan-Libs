@@ -9,22 +9,43 @@
 #include <regex>
 
 namespace ef {
+namespace {
+std::string lower_parameters(std::string src) {
+    if (src.find("t120")==src.npos && src.find("T120")==src.npos) return src;
+    // t120 identifies the EFMI parameter table independently of the
+    // author's choice of variable name. Preserve indexing and swizzles.
+    static const std::regex table(R"(\bTexture1D\s*<\s*float4\s*>\s*([A-Za-z_]\w*)\s*:\s*register\s*\(\s*t120\s*(?:,\s*space0\s*)?\)\s*;)",std::regex::icase);
+    std::vector<std::string> names;
+    for (std::sregex_iterator i(src.begin(),src.end(),table),end;i!=end;++i)
+        names.push_back((*i)[1].str());
+    if (names.empty()) return src;
+    src=std::regex_replace(src,table,"cbuffer EFParameters : register(b15) { float4 $1[256]; };");
+    if (src.find("Load")==src.npos) return src;
+    // Only translate literal rows in mip zero of these same tables.
+    // Other textures keep their coordinates and mip selection.
+    static const std::regex load(R"(\b([A-Za-z_]\w*)\s*\.\s*Load\s*\(\s*u?int2\s*\(\s*(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[uU]?\s*,\s*0[uU]?\s*\)\s*\))");
+    std::string result;
+    size_t copied=0;
+    for (std::sregex_iterator i(src.begin(),src.end(),load),end;i!=end;++i) {
+        const auto &hit=*i;
+        const auto name=hit[1].str();
+        if (std::find(names.begin(),names.end(),name)==names.end()) continue;
+        result.append(src,copied,hit.position()-copied);
+        result+=name+'['+hit[2].str()+']';
+        copied=hit.position()+hit.length();
+    }
+    if (!copied) return src;
+    result.append(src,copied);
+    return result;
+}
+}
+
 std::vector<u32> compile_hlsl(std::string_view source,VkShaderStageFlagBits stage,std::string &error,bool invertY) {
     static bool initialized=glslang::InitializeProcess();
     if (!initialized) return {};
     auto lang=stage==VK_SHADER_STAGE_COMPUTE_BIT?EShLangCompute:
         stage==VK_SHADER_STAGE_VERTEX_BIT?EShLangVertex:EShLangFragment;
-    // t120 in EFMI is a table of registers. A constant buffer has the
-    // same 16-byte layout and requires no extra image for each dispatch.
-    static const std::regex params(R"(Texture1D\s*<\s*float4\s*>\s*IniParams\s*:\s*register\s*\(\s*t120\s*\)\s*;)",std::regex::icase);
-    std::string src=std::regex_replace(std::string(source),params,
-        "cbuffer EFParameters : register(b15) { float4 IniParams[256]; };");
-    // Texture1D.Load takes a (row, mip) pair. The parameter table has only
-    // mip zero. Keep unsupported operands invalid rather than dropping a mip.
-    if (src.find("cbuffer EFParameters : register(b15)")!=src.npos && src.find("Load")!=src.npos) {
-        static const std::regex load(R"(\bIniParams\s*\.\s*Load\s*\(\s*u?int2\s*\(\s*(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[uU]?\s*,\s*0[uU]?\s*\)\s*\))");
-        src=std::regex_replace(src,load,"IniParams[$1]");
-    }
+    auto src=lower_parameters(std::string(source));
     // D3D accepts an explicit zero semantic index for position. glslang
     // otherwise assigns it an ordinary varying location, leaving the
     // vertex stage without a Position output. Match both sides of the link.

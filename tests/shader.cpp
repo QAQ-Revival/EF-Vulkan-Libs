@@ -173,6 +173,30 @@ int wmain(int argc,wchar_t **argv) {
         [numthreads(1,1,1)] void main(uint tid:SV_DispatchThreadID) { values[tid]+=IniParams[tid].x; }
     )",VK_SHADER_STAGE_COMPUTE_BIT,error);
     if (dynamic.empty() || !ef::parameter_reads(dynamic,ef::reflect(dynamic)).offsets.empty()) return 68;
+    auto named=ef::compile_hlsl(R"(
+        Texture1D<float4> Params : register(t120,space0);
+        Texture1D<float4> IniParams : register(t119);
+        RWStructuredBuffer<float> values : register(u2);
+        [numthreads(1,1,1)] void main() {
+            values[0]=Params[89].x+Params.Load(uint2(89u,0)).z+IniParams.Load(int2(0,1)).x;
+        }
+    )",VK_SHADER_STAGE_COMPUTE_BIT,error);
+    if (named.empty()) { std::cerr<<error;return 70; }
+    auto namedInfo=ef::reflect(named);
+    std::set<unsigned> namedSlots;
+    for (const auto &b:namedInfo.bindings) namedSlots.insert(b.binding);
+    if (namedSlots!=std::set<unsigned>{15,151,194} || namedInfo.replayable) return 71;
+    // The image above makes the dispatch non-replayable. Check parameter
+    // dependencies on a buffer-only shader, as required by the cache.
+    auto tableOnly=ef::compile_hlsl(R"(
+        Texture1D<float4> Profile : register(t120);
+        RWStructuredBuffer<float> values : register(u2);
+        [numthreads(1,1,1)] void main() {
+            values[0]=Profile[89].x+Profile.Load(int2(89,0)).z;
+        }
+    )",VK_SHADER_STAGE_COMPUTE_BIT,error);
+    if (tableOnly.empty() || ef::parameter_reads(tableOnly,ef::reflect(tableOnly)).offsets!=
+        std::vector<ef::u32>{1424,1432}) return 72;
     std::set<unsigned> slots;
     for (auto &b:info.bindings) slots.insert(b.binding);
     if(slots!=std::set<unsigned>{0,15,32,192}) {test(shader);return 1;}

@@ -195,13 +195,13 @@ $validPose=$first==1 && $second==1 && $last==0
         "[numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) { uint w,h; outputMask.GetDimensions(w,h);"
         "outputMask[id.xy] = float4(w==1 && h==1 ? IniParams[0].x : 1,1,0,1); }\n";
     std::ofstream("gpu-case/Mods/triangle.hlsl") << R"(
-        Texture1D<float4> IniParams : register(t120);
+        Texture1D<float4> Controls : register(t120);
         RWStructuredBuffer<float2> Out : register(u0);
         StructuredBuffer<float2> Base : register(t0);
         StructuredBuffer<float> Field : register(t2);
         cbuffer Config : register(b0) { float4 Scale; }
         [numthreads(1,1,1)]
-        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*IniParams[0].x*Field[131071]*Scale.x;}
+        void main(uint3 id:SV_DispatchThreadID) {Out[id.x]=Base[id.x]*Controls[0].x*Field[131071]*Scale.x;}
     )";
     std::ofstream("gpu-case/Mods/fx.vkini") << std::hex << std::setfill('0')
         << "[TextureOverrideFX]\nhash="<<std::setw(8)<<ef::crc32c(indices+27,6)
