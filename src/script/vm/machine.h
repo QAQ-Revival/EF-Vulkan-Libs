@@ -25,6 +25,8 @@ struct Machine {
     void update_keys();
     void update_presets();
     u32 frameNo=1,serial{},nextResource{};
+    u32 drawLod{}; // The routed LOD while a lod_alias trigger runs, else 0.
+    bool routes_lod(const Trigger &t,std::span<const Trigger> triggers,const DrawArgs &draw) const;
     bool aborted{};
     unsigned hiddenUidThisFrame{};
     std::unordered_map<Id,rig::Skeleton> rigs;

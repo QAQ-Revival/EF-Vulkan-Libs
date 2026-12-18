@@ -27,6 +27,8 @@ struct Entries {
 
     Path select(const Path &logical) const;
     bool native_package(std::wstring_view foldedPath) const;
+    // Folded folder of the nearest manifest, or empty.
+    std::wstring package_of(std::wstring_view foldedPath) const;
 };
 Entries scan_entries(const std::filesystem::path &directory,bool native=true);
 } // namespace ef::script

@@ -108,12 +108,12 @@ struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
     bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{},translucentDraws{},proportionControls{};
-    bool lodFill{};
+    bool lodFill{},lod0Lock{};
     bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{},identityConfirmed{},weightedBones{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
-    size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
+    size_t nativeEntries{},fallbackPacks{},graphicsPasses{},lodAliases{};
     size_t privatePasses{};
     size_t shaderOverrides{},shaderConflicts{};
     size_t vertexSelectors{};

@@ -94,6 +94,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.posePass && !features.posePass) return "missing pose-pass capability";
             if (candidate.stats.features.bindCorrection && !features.bindCorrection) return "missing bind-correction capability";
             if (candidate.stats.features.lodFill && !features.lodFill) return "missing lod-fill capability";
+            if (candidate.stats.features.lod0Lock && !features.lod0Lock) return "missing lod0-lock capability";
             if (candidate.stats.features.shape && !features.shape) return "missing shape-keys capability";
             if (candidate.stats.features.sparseShape && !features.sparseShape) return "missing sparse-shape-keys capability";
             if (candidate.stats.features.quantizedShape && !features.quantizedShape) return "missing quantized-shape-keys capability";

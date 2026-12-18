@@ -129,6 +129,10 @@ struct Trigger {
     Id command{}, post{};
     u32 count{};
     bool indexRule{},native{},vertexRule{};
+    // A lower-LOD draw routed to its pack's LOD0 section. Runs only while
+    // that pack's LOD0 lock is on and no section of the pack matches itself.
+    bool alias{};
+    u32 lod{},pack{};
     u32 format{};
     int priority{};
     DrawRange range;
@@ -229,6 +233,15 @@ struct Program {
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;
+    // Package folders relative to Mods, lower case with '/'. Index 0 is none.
+    std::vector<string> packages{string{}};
+    u32 package_id(const string &name) {
+        if (name.empty()) return 0;
+        const auto it=std::find(packages.begin(),packages.end(),name);
+        if (it!=packages.end()) return u32(it-packages.begin());
+        packages.push_back(name);
+        return u32(packages.size()-1);
+    }
     // Format-only filters can be numerous. Only actual commands need a
     // resource lookup during CheckTextureOverride.
     std::vector<Trigger> imageCommands;

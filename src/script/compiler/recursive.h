@@ -30,6 +30,7 @@ public:
     Path userConfig;
     std::vector<std::string> invalidConditions;
     explicit RecursiveIncludes(const Path &mods);
+    Path modsFolder; // Package names are relative to it.
     void add(const Path &base,const std::string &relative);
     void walk(const std::function<void(const File &)> &visit,std::stop_token stop={});
 };

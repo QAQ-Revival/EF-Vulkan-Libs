@@ -284,7 +284,33 @@ The table holds one entry per component bone in destination order, R16_UINT or R
 * A bone of another component is copied after this component's import, if that component was already imported for the same actor in the same frame with the same scale. Otherwise the bone keeps what its remap imported, and is copied once the other component arrives. Draws already recorded keep their own snapshot. The interval line `native rig totals` reports these waits as `lateFills=`.
 * A table is rejected if it points outside the skeleton, at the bone itself, at another filled bone of the same component, at a bone no component owns, or at an undeclared LOD. A weighted layout cannot use fills.
 
-With fill tables, an outfit can keep the LOD0 blend indices at every LOD. The separate `BlendLOD2/3` buffers that only substitute bone indices are no longer needed. Texture coordinates whose lower-LOD layout is a prefix of the LOD0 layout are already repacked automatically. Routing a lower-LOD draw to the LOD0 mesh is unchanged and still done by each pack's sections.
+With fill tables, an outfit can keep the LOD0 blend indices at every LOD. The separate `BlendLOD2/3` buffers that only substitute bone indices are no longer needed. Texture coordinates whose lower-LOD layout is a prefix of the LOD0 layout are already repacked automatically. ### Routing lower LODs to the LOD0 section
+
+Instead of one section per LOD, a pack can declare `lod0-lock` and list the game's lower-LOD draws of a part in its LOD0 section:
+
+```ini
+[TextureOverrideBody]
+hash=3a2b1c0d
+match_first_index=0
+match_index_count=60000
+lod_alias=1,4c5d6e7f,0,24000
+lod_alias=2,8a9b0c1d,0,9000
+handling=skip
+run=CommandListBody
+```
+
+Each `lod_alias=` gives the LOD, the index-buffer hash, the first index and the index count of one lower-LOD draw. That draw then runs the same commands and post commands, filters included. The read-only value `draw_lod` is that LOD while it runs, and 0 for the section's own draw, so `skeleton=` can import the matching remap and fill table. Write `$lod_level = draw_lod` where a section used to set a fixed LOD.
+
+A section of the same pack that matches the lower-LOD draw itself always wins, so converting one part at a time never draws a part twice. Sections of other packs are unaffected.
+
+This is the LOD0 lock. `lod0=off` in `ef-vulkan-options.ini` turns it off for every pack, and `ef-vulkan-lod0.ini` turns it off for single packs, named by their folder relative to `Mods`:
+
+```ini
+[lod0]
+汤汤/Tangtang_Modular=off
+```
+
+A pack that is off draws the game's own lower LODs, or its own explicit sections. The file follows the same 4 KB UTF-8 rules as the options file. Case and `\` or `/` do not matter. An invalid file keeps the previous selection. The startup line reports `lodAliases=`.
 
 ## Position shape keys
 

@@ -61,6 +61,7 @@ struct Manifest {
                     else if (feature=="pose-pass" && !features.posePass) features.posePass=true;
                     else if (feature=="bind-correction" && !features.bindCorrection) features.bindCorrection=true;
                     else if (feature=="lod-fill" && !features.lodFill) features.lodFill=true;
+                    else if (feature=="lod0-lock" && !features.lod0Lock) features.lod0Lock=true;
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="sparse-shape-keys" && !features.sparseShape) features.sparseShape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;
@@ -179,6 +180,16 @@ bool Entries::native_package(std::wstring_view path) const {
         const auto owner=packages.find(path);
         if (owner!=packages.end()) return owner->second;
     }
+}
+
+std::wstring Entries::package_of(std::wstring_view path) const {
+    while (!packages.empty()) {
+        const auto sep=path.find_last_of(L"\\/");
+        if (sep==path.npos) break;
+        path=path.substr(0,sep);
+        if (packages.contains(path)) return std::wstring(path);
+    }
+    return {};
 }
 
 Entries scan_directory(const fs::path &directory,bool native,const Exclusions &exclude) {

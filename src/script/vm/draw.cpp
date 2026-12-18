@@ -126,6 +126,14 @@ static bool changed_bindings(const Slots &slots) {
         || changed(slots.vs,DrawSlots::VertexViews) || changed(slots.ps,DrawSlots::PixelViews);
 }
 
+// A pack's own section for this draw always wins, so nothing is drawn twice.
+bool Machine::routes_lod(const Trigger &t,std::span<const Trigger> triggers,const DrawArgs &draw) const {
+    if (!options.lod0 || options.lod0Off.contains(program.packages[t.pack])) return false;
+    return std::none_of(triggers.begin(),triggers.end(),[&](const Trigger &other) {
+        return !other.alias && other.pack==t.pack && other.accepts(draw);
+    });
+}
+
 Output Machine::execute(const Input &draw) {
     Output result;
     const auto it=program.triggers.find(draw.hash);
@@ -199,12 +207,15 @@ Output Machine::execute(const Input &draw) {
             break;
         }
         collectingRoutes=true;
+        const auto args=draw.arguments();
         for (const auto &t:triggers) {
-            if (!t.accepts(draw.arguments())) continue;
+            if (!t.accepts(args) || (t.alias && !routes_lod(t,triggers,args))) continue;
             result.matched=true;
             ++program.stats.matches;
+            drawLod=t.alias?t.lod:0;
             run(t.command);
         }
+        drawLod=0;
         collectingRoutes=false;
         if (!routes.empty()) resolve_routes();
         if (result.matched && result.draws.empty() && !result.skip &&
@@ -217,7 +228,12 @@ Output Machine::execute(const Input &draw) {
                 result.skip=true;
             }
         }
-        for (const auto &t:triggers) if (t.post && t.accepts(draw.arguments())) run(t.post);
+        for (const auto &t:triggers) {
+            if (!t.post || !t.accepts(args) || (t.alias && !routes_lod(t,triggers,args))) continue;
+            drawLod=t.alias?t.lod:0;
+            run(t.post);
+        }
+        drawLod=0;
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
         for (auto hook:overrides) if (hook.after) run(hook.after);

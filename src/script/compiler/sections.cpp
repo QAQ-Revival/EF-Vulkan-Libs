@@ -77,6 +77,9 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     DrawTest bytes,stride;
     Trigger t{key};
     t.native=native;
+    t.pack=pack;
+    struct Alias {u32 lod,hash,first,count;};
+    std::vector<Alias> aliases;
     auto invalid=[&](const string &k) {
         ++program.stats.invalid;
         ++program.failures["invalid "+k+" in "+s.name];
@@ -112,6 +115,17 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
             t.image.required=true;
         } else if (k.starts_with("match_")) return invalid(k);
         else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
+        else if (k=="lod_alias") {
+            // lod, ib hash, first index, index count of the game's lower-LOD draw.
+            const auto fields=split(v);
+            Alias a{};
+            if (!native || fields.size()!=4 || number(fields[0],0)<1 || number(fields[0],0)>7 ||
+                fields[1].size()!=8 || std::from_chars(fields[1].data(),fields[1].data()+8,a.hash,16).ptr!=fields[1].data()+8 ||
+                number(fields[2],-1)<0 || number(fields[3],0)<1) return invalid(k);
+            a.lod=u32(number(fields[0],0));a.first=u32(number(fields[2],0));a.count=u32(number(fields[3],0));
+            aliases.push_back(a);
+            program.stats.features.lod0Lock=true;
+        }
         else if ((k=="handling" && v=="skip") || (native &&
                  (k=="skeleton.observe" || k=="skeleton.lookup" || k=="skeleton.route"))) t.indexRule=true;
         else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++program.stats.callbacks;
@@ -148,12 +162,29 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
         program.bufferRules.push_back({key,t.post,t.priority,t.range,bytes,stride,t.filter});
         if (t.post || !program.lists.at(key).code.empty()) program.bufferCommands=true;
     } else program.triggers[hash].push_back(t);
+    if (buffer) return;
+    for (const auto &a:aliases) {
+        auto route=t;
+        route.alias=true;
+        route.lod=a.lod;
+        route.vertexRule=false;
+        route.indexRule=true;
+        route.count=a.count;
+        route.range={};
+        route.range.indices={DrawTest::Equal,a.count};
+        route.range.first={DrawTest::Equal,a.first};
+        auto &options=program.ranges[a.count];
+        if (std::find(options.begin(),options.end(),route.range)==options.end()) options.push_back(route.range);
+        program.triggers[a.hash].push_back(route);
+        ++program.stats.lodAliases;
+    }
 }
 
 void Compiler::load_file(const File &f) {
     ++program.stats.files;
     space=f.ns;
     native=f.native;
+    pack=f.nativePackage?program.package_id(f.package):0;
     expandedDraw=native || f.nativePackage;
     if (native) ++program.stats.nativeEntries;
     const auto uidPlan=uid::classify_legacy(f);

@@ -100,6 +100,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
                <<" privatePasses="<<stats.privatePasses<<" privateGraphics="<<bool(rt->privateQueue)
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
+               <<" lodAliases="<<stats.lodAliases
                <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex
                <<" shaderOverrides="<<stats.shaderOverrides<<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
         if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
