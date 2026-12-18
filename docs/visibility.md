@@ -49,3 +49,5 @@ This control requires an active [Canvas Group](https://docs.unity3d.com/2022.3/D
 The other switches affect native commands. Turning off the menu also disables its shortcuts and palette. Glow and rain can be disabled independently. Turning off translucency keeps nonzero draws opaque and preserves material cutouts. Legacy material and menu scripts retain their own controls.
 
 Version 0.1.0.209 also accepts `proportions=on` (default) or `proportions=off`. Off selects [author-defined height and head defaults](skeleton.md#author-defaults) in participating packs without changing saved slider values.
+
+Version 0.1.0.212 accepts `no_fade=on` (default) or `no_fade=off`. It is the default for the [per-draw fade rule](materials.md#camera-fade) of native materials. Off restores the game's instance fade on Mod draws whose shaders the module-wide edit leaves alone. A pack's own `material.no_fade` value and a legacy switch still take precedence. Earlier versions reject a file containing this key.

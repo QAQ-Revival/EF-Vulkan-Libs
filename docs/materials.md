@@ -173,7 +173,9 @@ drawindexed = 300, 0, 0
 material = clear
 ```
 
-Zero leaves the module-wide behavior in effect. A nonzero value additionally suppresses the recognised instance-based dither test on compatible main and shadow passes. Both material save modes preserve this override. Clearing the material restores the default. An existing RabbitFX switch bound directly to the pass's `w172` is the default when available.
+Zero leaves the module-wide behavior in effect. A nonzero value additionally suppresses the recognised instance-based dither test on compatible main and shadow passes. Both material save modes preserve this override. Clearing the material restores the default.
+
+Without an explicit value the default comes from an existing RabbitFX switch bound directly to the pass's `w172`, when one is loaded. From 0.1.0.212 the [`no_fade` preference](visibility.md#native-feature-settings) supplies it otherwise, so native packs no longer need RabbitFX for this. The preference covers the same passes as the legacy rules. These are material passes with two or five colour targets, and depth or single-target passes in which the instance fade itself is recognised. Declaring `camera-fade` is only needed to set `material.no_fade`.
 
 The renderer checks the pixel coordinate source, noise calculation, instance parameters and consumers of each dither condition. A separate texture-driven coverage decision retains the zero-coverage test. The interval counter `nativeNoFade` counts additional per-draw variants.
 

@@ -13,6 +13,8 @@ std::vector<TextureSample> direct_samples(std::span<const u32> words,const Inter
 bool direct_lod_copy(std::span<const u32> words,const Interface &ps);
 bool translucent_lighting(const Interface &vs,const Interface &ps);
 bool translucent_shadow(const Interface &vs,const Interface &ps);
+// The depth and single-target passes of the legacy fade rules.
+bool fade_family(const Interface &ps);
 struct ShaderMatches {
     std::optional<float> vertex,pixel;
     std::optional<FadeRule> fade;

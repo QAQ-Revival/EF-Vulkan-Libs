@@ -48,6 +48,9 @@ struct Input {
     // cannot alone justify replaying an otherwise untouched game draw.
     bool allowImplicitGlow=true;
     bool auxiliaryGlow{};
+    // The renderer clears this for a pass outside the shader families that
+    // the camera fade preference covers.
+    bool fadeFamily=true;
     const ShaderHooks *overrides{};
     bool indirect{};
     bool knownTargets{},fullTargetViewport{},translucentLit{},translucentShadow{};

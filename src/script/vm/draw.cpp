@@ -104,8 +104,9 @@ void Machine::capture(Packet &packet) {
     }
     if (native && native->applied) {
         native->capture(*input,packet,options);
+        // An explicit value wins, then a legacy rule or switch, then the preference.
         packet.noFade=native->noFade.value_or(input->fade?cs.params[input->fade->parameter]!=0:
-            material && material->fadeSwitch && read(material->fadeSwitch)!=0);
+            material && material->fadeSwitch?read(material->fadeSwitch)!=0:options.noFade && input->fadeFamily);
         return;
     }
     if (out->nativeOnly) return;

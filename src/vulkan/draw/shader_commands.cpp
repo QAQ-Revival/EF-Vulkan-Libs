@@ -32,6 +32,20 @@ ShaderMatches evaluate(GraphicsPipeline &pipeline,std::span<const ShaderPredicat
     if (source) code=source->original;
     return match_declarations(pipeline.vs,ps,rules,samples,single,code);
 }
+
+// The same passes as the legacy switch. Material passes have two or five
+// colour targets. Other passes need the proven instance fade.
+bool fade_default(GraphicsPipeline &pipeline) {
+    auto &ps=pipeline.ps;
+    if (ps.outputs==3 || ps.outputs==31) return true;
+    const auto &source=pipeline.pixelSource;
+    if (!source || ps.outputs>1) return false;
+    if (!ps.cameraFade) {
+        if (!source->fadeOperand) source->fadeOperand=camera_fade_operand(source->original);
+        ps.cameraFade=*source->fadeOperand!=0;
+    }
+    return fade_family(ps);
+}
 }
 
 // Only a matching command list can request a draw without geometry
@@ -60,6 +74,7 @@ void Runtime::link_shaders(GraphicsPipeline &pipeline) {
 void bind_shader_commands(GraphicsPipeline &pipeline,Input &in) {
     in.translucentLit=pipeline.translucentLit;
     in.translucentShadow=pipeline.translucentShadow && in.knownTargets && !in.outputs && in.depth;
+    if (rt->scripts.options().noFade && rt->scripts.stats().nativeEntries) in.fadeFamily=fade_default(pipeline);
     if (!rt->scripts.stats().shaderPredicates) return;
     if (!pipeline.shaderMatches)
         pipeline.shaderMatches=evaluate(pipeline,rt->scripts.shader_predicates(),true);

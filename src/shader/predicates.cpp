@@ -68,6 +68,11 @@ static bool matches_fade(const Interface &ps,FadeRule::Scope guard) {
     });
 }
 
+bool fade_family(const Interface &ps) {
+    return matches_fade(ps,FadeRule::Depth) || matches_fade(ps,FadeRule::Flat) ||
+           matches_fade(ps,FadeRule::Structured);
+}
+
 // Expose only the declaration evidence available from reflection. A
 // missing declaration must never be inferred from a neighbouring slot.
 std::string shader_declarations(const Interface &s,bool pixelInputs,std::span<const u32> code) {

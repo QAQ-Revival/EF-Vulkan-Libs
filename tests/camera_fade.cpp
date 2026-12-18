@@ -1,6 +1,7 @@
 #include "camera_fixture.h"
 #include "shader/camera_fade.h"
 #include "shader/patch.h"
+#include "shader/predicates.h"
 #include "script/scripts.h"
 #include <fstream>
 #include <iostream>
@@ -118,6 +119,8 @@ int main() {
     namespace fs=std::filesystem;
     const fs::path mods="camera-case/Mods";
     fs::create_directories(mods);
+    const fs::path preference="camera-case/ef-vulkan-options.ini";
+    fs::remove(preference);
     const auto legacy=mods/"switch.ini";
     std::ofstream(legacy)<<R"(namespace=RabbitFX
 [Constants]
@@ -162,11 +165,37 @@ drawindexed=3,9,0
     auto &p=out.draws;
     CHECK(!out.failed && out.nativeOnly && p.size()==4 && p[0].noFade && !p[1].noFade && p[2].noFade && !p[3].noFade);
     CHECK(vm.value("$\\rabbitfx\\hits")==0);
-    // No external dependency. Restore the default and enable the independent expression.
+    // No external dependency. The preference now supplies the default. An
+    // explicit zero and the independent expression keep their own values.
     std::ofstream(legacy).close();
     vm.load(mods);
     input.start=1;
     out=vm.execute(input);
+    CHECK(!out.failed && p.size()==4 && p[0].noFade && !p[1].noFade && p[2].noFade && p[3].noFade);
+    input.fadeFamily=false;
+    out=vm.execute(input);
     CHECK(!out.failed && p.size()==4 && !p[0].noFade && !p[1].noFade && !p[2].noFade && p[3].noFade);
+    input.fadeFamily=true;
+    std::ofstream(preference)<<"[native]\nno_fade=off\n";
+    vm.load(mods);
+    CHECK(vm.options().valid && !vm.options().noFade);
+    out=vm.execute(input);
+    CHECK(!out.failed && p.size()==4 && !p[0].noFade && !p[1].noFade && !p[2].noFade && p[3].noFade);
+    fs::remove(preference);
+
+    // Only passes of the legacy rules' families take the default.
+    ef::Interface pass;
+    pass.stage=VK_SHADER_STAGE_FRAGMENT_BIT;
+    CHECK(!ef::fade_family(pass));
+    pass.cameraFade=true;
+    CHECK(ef::fade_family(pass));
+    pass.outputs=1;
+    CHECK(!ef::fade_family(pass));
+    pass.cb.push_back({});pass.color0=pass.flatInput=true;
+    CHECK(ef::fade_family(pass));
+    pass.complexIO=true;
+    CHECK(!ef::fade_family(pass));
+    pass.complexIO=false;pass.outputs=3;
+    CHECK(!ef::fade_family(pass));
     return 0;
 }

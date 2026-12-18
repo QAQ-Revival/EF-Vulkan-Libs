@@ -180,7 +180,8 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
     const auto &scripts=rt->scripts.stats();
     const bool canFade=(scripts.nativeEntries || scripts.materialRules) && layout.perVertex[2] &&
         (layout.ps.outputs==3 || layout.ps.outputs==31);
-    const bool legacyFade=scripts.fadeRules && layout.perVertex[2] && layout.ps.outputs<=1 && layout.pixelSource;
+    const bool legacyFade=(scripts.fadeRules || scripts.nativeEntries) && layout.perVertex[2] &&
+        layout.ps.outputs<=1 && layout.pixelSource;
     const bool depthMask=scripts.features.cutout && layout.perVertex[2] && !layout.ps.outputs &&
         !layout.ps.inputFormat[0] && (layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT ||
             (!layout.vs.outputFormat[0] && layout.vs.inputFormat[1]==VK_FORMAT_R32G32_SFLOAT));
