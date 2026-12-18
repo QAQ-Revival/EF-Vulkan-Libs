@@ -89,4 +89,7 @@ public:
     void resolve(uint64_t receipt,const HuntResult &result) noexcept;
 };
 void describe_image(std::ostream &out,VkImageView view);
+// The log is rewritten at every launch. While capture settings exist, a
+// log that holds a capture first moves to the next free numbered file.
+bool keep_capture_log(const std::filesystem::path &base) noexcept;
 } // namespace ef::vk

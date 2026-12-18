@@ -74,6 +74,27 @@ DrawSelector DrawSelector::parse(std::string_view text) {
     return enabled?result:invalid;
 }
 
+bool keep_capture_log(const std::filesystem::path &base) noexcept {
+    try {
+        namespace fs=std::filesystem;
+        std::error_code failed;
+        const auto current=base/"ef-vulkan.log";
+        if (!fs::is_regular_file(base/"ef-vulkan-hunting.ini",failed) || !fs::is_regular_file(current,failed)) return false;
+        std::ifstream file(current,std::ios::binary);
+        bool captured=false;
+        for (std::string line;!captured && std::getline(file,line);) captured=line.starts_with("hunt begin ");
+        file.close();
+        if (!captured) return false;
+        for (unsigned i=1;i<100;++i) {
+            const auto kept=base/("ef-vulkan-capture-"+std::to_string(i)+".log");
+            if (fs::exists(kept,failed) || failed) continue;
+            fs::rename(current,kept,failed);
+            return !failed;
+        }
+    } catch (...) {}
+    return false;
+}
+
 void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     snapshot.store(false,std::memory_order_relaxed);
     measure.store(false,std::memory_order_relaxed);

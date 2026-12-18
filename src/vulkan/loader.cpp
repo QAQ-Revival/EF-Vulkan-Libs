@@ -180,6 +180,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
     if (!loader) return false;
     rt = new Runtime();
     rt->base = base;
+    keep_capture_log(base);
     rt->log.open(base / "ef-vulkan.log", std::ios::trunc);
 #define GET(fn) api.fn = reinterpret_cast<PFN_vk##fn>(GetProcAddress(loader, "vk" #fn));
     EF_VULKAN_API(GET)

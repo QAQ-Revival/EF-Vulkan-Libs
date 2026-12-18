@@ -12,6 +12,8 @@ enabled=1
 frames=1
 ```
 
+The log is rewritten at every launch. From 0.1.0.215, while this file exists, a previous `ef-vulkan.log` that holds a capture first moves to the next free `ef-vulkan-capture-1.log` to `-99.log` beside it. Pass such a file to the tools in place of the live log. Remove the copies together with the settings file.
+
 Press **Ctrl+F8** while the game has focus to record the next one to four game frames. A frame has a limit of 4,096 records or approximately 4 MiB. Check `dropped` in the frame header before drawing conclusions. Opaque GPU-generated indirect commands remain on the original path. The capture describes the game's incoming draw bindings, before Mod substitutions. It contains no screen images, text strings, raw vertex data or GPU addresses.
 
 To narrow the capture, add any combination of `ib`, `vs`, `ps` (hexadecimal CRC32C) and `count`, `first`, `start` (decimal). The last field is the first instance. An exact filter using either `ib` + `count` + `first` or `vs` + `ps` + `count` also enables a temporary skip. Hold **Ctrl+F9** to omit matching draws while focused. Release the keys to restore normal drawing on the next game frame. Set `enabled=0` or remove the file and press F10 to disable hunting.

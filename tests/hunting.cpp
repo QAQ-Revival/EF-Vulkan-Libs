@@ -154,6 +154,23 @@ int main() {
     CHECK(text.find("action=stale")==text.npos && text.find("action=duplicate")==text.npos);
     CHECK(fs::is_regular_file(file)); // Ordinary capture files are persistent.
 
+    // A launch keeps the previous log only if it holds a capture and the
+    // capture settings still exist. Earlier copies are never replaced.
+    const auto record=root/"ef-vulkan.log";
+    for (unsigned i=1;i<4;++i) fs::remove(root/("ef-vulkan-capture-"+std::to_string(i)+".log"));
+    std::ofstream(record)<<"scripts=1\nframe 3\n";
+    CHECK(!keep_capture_log(root) && fs::exists(record));
+    std::ofstream(record)<<"scripts=1\nhunt begin frame=10 matches=2\nhunt end frame=10\n";
+    std::ofstream(root/"ef-vulkan-capture-1.log")<<"earlier";
+    CHECK(keep_capture_log(root) && !fs::exists(record));
+    CHECK(fs::file_size(root/"ef-vulkan-capture-1.log")==7 && fs::file_size(root/"ef-vulkan-capture-2.log")>50);
+    CHECK(!keep_capture_log(root));
+    std::ofstream(record)<<"hunt begin frame=11\n";
+    fs::rename(file,root/"parked.ini");
+    CHECK(!keep_capture_log(root) && fs::exists(record));
+    fs::rename(root/"parked.ini",file);
+    fs::remove(record);
+
     const std::string once="[hunting]\nenabled=1\nframes=1\ntemporary=1\n";
     CHECK(DrawSelector::parse(once).valid);
     for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct","luminance=1","shaders=1"})
