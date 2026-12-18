@@ -73,6 +73,22 @@ drawindexed=3,9,0
     std::ofstream(root/"ef-vulkan-lod0.ini")<<"[lod0]\nhero/hero_modular=maybe\n";
     vm.load(mods);
     CHECK(!vm.options().lod0Valid && run(0x22222222,9,6)==6);
-    std::cout<<"LOD alias: routed with draw_lod, own sections win, master and per-pack switches\n";
+    fs::remove(root/"ef-vulkan-lod0.ini");
+    // A first index of * matches any first index, like a section without match_first_index.
+    std::ofstream(pack/"model.efvk")<<R"([TextureOverrideBody]
+hash=11111111
+match_index_count=3
+lod_alias=1, 33333333, *, 12
+handling=skip
+if draw_lod == 1
+    drawindexed=3,1,0
+else
+    drawindexed=3,0,0
+endif
+)";
+    vm.load(mods);
+    CHECK(!vm.stats().invalid && vm.stats().lodAliases==1);
+    CHECK(run(0x33333333,12,0)==1 && run(0x33333333,12,40)==1 && run(0x33333333,11,0)==-1);
+    std::cout<<"LOD alias: routed with draw_lod, own sections win, master and per-pack switches, any first index\n";
     return 0;
 }

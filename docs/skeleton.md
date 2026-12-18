@@ -284,7 +284,9 @@ The table holds one entry per component bone in destination order, R16_UINT or R
 * A bone of another component is copied after this component's import, if that component was already imported for the same actor in the same frame with the same scale. Otherwise the bone keeps what its remap imported, and is copied once the other component arrives. Draws already recorded keep their own snapshot. The interval line `native rig totals` reports these waits as `lateFills=`.
 * A table is rejected if it points outside the skeleton, at the bone itself, at another filled bone of the same component, at a bone no component owns, or at an undeclared LOD. A weighted layout cannot use fills.
 
-With fill tables, an outfit can keep the LOD0 blend indices at every LOD. The separate `BlendLOD2/3` buffers that only substitute bone indices are no longer needed. Texture coordinates whose lower-LOD layout is a prefix of the LOD0 layout are already repacked automatically. ### Routing lower LODs to the LOD0 section
+With fill tables, an outfit can keep the LOD0 blend indices at every LOD. The separate `BlendLOD2/3` buffers that only substitute bone indices are no longer needed. Texture coordinates whose lower-LOD layout is a prefix of the LOD0 layout are already repacked automatically.
+
+### Routing lower LODs to the LOD0 section
 
 Instead of one section per LOD, a pack can declare `lod0-lock` and list the game's lower-LOD draws of a part in its LOD0 section:
 
@@ -299,7 +301,7 @@ handling=skip
 run=CommandListBody
 ```
 
-Each `lod_alias=` gives the LOD, the index-buffer hash, the first index and the index count of one lower-LOD draw. That draw then runs the same commands and post commands, filters included. The read-only value `draw_lod` is that LOD while it runs, and 0 for the section's own draw, so `skeleton=` can import the matching remap and fill table. Write `$lod_level = draw_lod` where a section used to set a fixed LOD.
+Each `lod_alias=` gives the LOD, the index-buffer hash, the first index and the index count of one lower-LOD draw. A first index of `*` matches any first index, as a section without `match_first_index` does, so a pack whose LODn sections matched only the hash and the index count converts without a capture. That draw then runs the same commands and post commands, filters included. The read-only value `draw_lod` is that LOD while it runs, and 0 for the section's own draw, so `skeleton=` can import the matching remap and fill table. Write `$lod_level = draw_lod` where a section used to set a fixed LOD.
 
 A section of the same pack that matches the lower-LOD draw itself always wins, so converting one part at a time never draws a part twice. Sections of other packs are unaffected.
 

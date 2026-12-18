@@ -78,7 +78,7 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     Trigger t{key};
     t.native=native;
     t.pack=pack;
-    struct Alias {u32 lod,hash,first,count;};
+    struct Alias {u32 lod,hash,first,count;bool anyFirst;};
     std::vector<Alias> aliases;
     auto invalid=[&](const string &k) {
         ++program.stats.invalid;
@@ -117,12 +117,14 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
         else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
         else if (k=="lod_alias") {
             // lod, ib hash, first index, index count of the game's lower-LOD draw.
+            // A first index of * matches any, like a section without match_first_index.
             const auto fields=split(v);
             Alias a{};
+            if (fields.size()==4) a.anyFirst=fields[2]=="*";
             if (!native || fields.size()!=4 || number(fields[0],0)<1 || number(fields[0],0)>7 ||
                 fields[1].size()!=8 || std::from_chars(fields[1].data(),fields[1].data()+8,a.hash,16).ptr!=fields[1].data()+8 ||
-                number(fields[2],-1)<0 || number(fields[3],0)<1) return invalid(k);
-            a.lod=u32(number(fields[0],0));a.first=u32(number(fields[2],0));a.count=u32(number(fields[3],0));
+                (!a.anyFirst && number(fields[2],-1)<0) || number(fields[3],0)<1) return invalid(k);
+            a.lod=u32(number(fields[0],0));a.first=a.anyFirst?0:u32(number(fields[2],0));a.count=u32(number(fields[3],0));
             aliases.push_back(a);
             program.stats.features.lod0Lock=true;
         }
@@ -172,7 +174,7 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
         route.count=a.count;
         route.range={};
         route.range.indices={DrawTest::Equal,a.count};
-        route.range.first={DrawTest::Equal,a.first};
+        if (!a.anyFirst) route.range.first={DrawTest::Equal,a.first};
         auto &options=program.ranges[a.count];
         if (std::find(options.begin(),options.end(),route.range)==options.end()) options.push_back(route.range);
         program.triggers[a.hash].push_back(route);
