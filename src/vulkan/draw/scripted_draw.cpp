@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "packet.h"
+#include "pipeline_recipe.h"
 #include "pose_sample.h"
 #include "shader/camera_fade.h"
 #include "uid/service.h"
@@ -29,9 +30,16 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     in.outputs=targets.known?targets.colors:layout.ps.outputs;
     in.depth=targets.depth;
     if (targets.known) {
+        in.knownTargets=true;
         const auto extent=s.dynamicTargets.known?s.dynamicExtent:s.framebuffer?s.framebuffer->extent:VkExtent2D{};
         in.targetWidth=(targets.colors&1)?int(extent.width):-1;
         in.targetHeight=(targets.colors&1)?int(extent.height):-1;
+        if (layout.recipe && extent.width && extent.height) {
+            const auto *v=layout.recipe->viewport(s.raster,layout.raster.viewport);
+            in.fullTargetViewport=v && v->x==0 && v->width==float(extent.width) && v->minDepth==0 &&
+                v->maxDepth==1 && ((v->y==0 && v->height==float(extent.height)) ||
+                (v->y==float(extent.height) && v->height==-v->y));
+        }
     }
     material_bindings(s,layout,in);
     if (rt->scripts.stats().shaderPredicates) {

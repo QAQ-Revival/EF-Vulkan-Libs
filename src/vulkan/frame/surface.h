@@ -59,6 +59,12 @@ struct Surface {
     uint32_t family=UINT32_MAX;
     bool failed{};
 
+    // Swapchain images are not created through vkCreateImage. Use only
+    // the complete image list returned to the application for live draws.
+    std::vector<VkImage> registered;
+    uint64_t firstSerial{};
+    uint64_t serial(VkImage image) const noexcept;
+
     // Borrowed images only. The menu may never initialise its slots.
     struct {
         std::vector<VkImage> images;

@@ -26,19 +26,25 @@ inline int check_overrides(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,
     VK(vkCreateQueryPool(d,&ci,nullptr,&queries));
     const auto skipped=rt->metrics.indirectMiss.shaderSkips;
     u32 base[3]{};
-    for (u32 mode=0;mode<4;++mode) {
+    for (u32 mode=0;mode<6;++mode) {
         std::ofstream settings(dir/"test.ini");
         if (mode!=3) {
             settings<<"[ShaderOverrideTest]\nhash="<<std::hex<<std::setw(16)<<std::setfill('0')<<(hash^(mode==0))<<"\n";
             if (mode==2) settings<<"if vertex_count == 3 || index_count == 3\n";
             settings<<"handling=skip\n";
             if (mode==2) settings<<"endif\n";
+            if (mode>=4) {
+                settings<<"ResourceA=ref o0\nResourceB=ref o1\nrun=CustomShaderRebind\n"
+                          "[CustomShaderRebind]\nrun=BuiltInCommandListUnbindAllRenderTargets\n"
+                          "o1=ref ResourceB\no0=set_viewport ref "<<(mode==4?"ResourceA":"ResourceB")
+                        <<"\ndraw=from_caller\ndraw=from_caller\n";
+            }
         }
         settings.close();
         rt->scripts.load(dir);
         CHECK(!rt->scripts.stats().invalid);
         reload_graphics(false);
-        CHECK(rt->pipelines.at(pipeline).shader_commands()==(mode==1 || mode==2));
+        CHECK(rt->pipelines.at(pipeline).shader_commands()==(mode!=0 && mode!=3));
         VkCommandBuffer cmd{};
         VK(AllocateCommandBuffers(d,&allocate,&cmd));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -66,7 +72,8 @@ inline int check_overrides(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,
         for (u32 i=0;i<3;++i) {
             if (mode==0) {base[i]=result[i];CHECK(base[i]);}
             const bool skip=mode==1 || (mode==2 && i!=2);
-            CHECK(result[i]==(skip?0:base[i]));
+            const auto repetitions=mode==4 && i!=2?2u:1u;
+            CHECK(result[i]==(skip?0:base[i]*repetitions));
         }
     }
     CHECK(rt->metrics.indirectMiss.shaderSkips==skipped+1);

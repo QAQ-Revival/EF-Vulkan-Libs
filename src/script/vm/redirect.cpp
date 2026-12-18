@@ -75,7 +75,8 @@ bool RedirectBatch::zero(size_t before,const View &image) {
 bool RedirectBatch::stage(size_t before,const std::array<View,9> &targets,std::unique_ptr<Packet> packet) {
     if (!active || before+commands.size()>=1024 || !packet || !packet->graphics) return false;
     const auto &pass=*packet->graphics;
-    if (pass.unsupported || pass.target.route!=TargetRoute::Resource) return false;
+    if (pass.unsupported || pass.target.route!=TargetRoute::Resource ||
+        pass.target.secondaryMask || (pass.target.references&0xfeu)) return false;
     // UnbindAllRenderTargets must have really removed the other outputs.
     // An unmaterialized caller slot (-1) is not proof of unbinding (-2).
     for (unsigned i=1;i<8;++i) if (targets[i] || targets[i].original!=-2) return false;

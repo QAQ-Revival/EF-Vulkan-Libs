@@ -3,6 +3,29 @@
 #include <algorithm>
 
 namespace ef::vk {
+uint64_t Surface::serial(VkImage image) const noexcept {
+    if (!firstSerial || !image) return 0;
+    const auto it=std::find(registered.begin(),registered.end(),image);
+    return it==registered.end()?0:firstSerial+size_t(it-registered.begin());
+}
+
+VkResult VKAPI_CALL onGetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR chain,u32 *count,VkImage *images) {
+    auto result=api.GetSwapchainImagesKHR(device,chain,count,images);
+    if (result!=VK_SUCCESS || !images || !count || !*count || active.load()!=device) return result;
+    try {
+        std::unique_lock lock(rt->guard);
+        auto it=rt->surfaces.find(chain);
+        if (it==rt->surfaces.end()) return result;
+        auto &surface=it->second;
+        if (surface.firstSerial) return result;
+        if (std::any_of(images,images+*count,[](auto image){return !image;})) return result;
+        surface.registered.assign(images,images+*count);
+        surface.firstSerial=rt->nextResource+1;
+        rt->nextResource+=*count;
+    } catch (...) { /* A failed registration leaves the game images untouched. */ }
+    return result;
+}
+
 void Surface::capture_images(uint32_t frame,VkDevice device,VkSwapchainKHR chain,PFN_vkGetSwapchainImagesKHR get) noexcept {
     if (trace.frame==frame) return;
     trace.frame=frame;
@@ -74,6 +97,8 @@ VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoK
 }
 void close_surface(Surface &sc) {
     auto d=rt->device;
+    sc.registered.clear();
+    sc.firstSerial=0;
     sc.trace={};
     for (auto &slot:sc.slots) {
         if (slot.submitted) api.WaitForFences(d,1,&slot.complete,VK_TRUE,UINT64_MAX);

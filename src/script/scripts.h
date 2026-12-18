@@ -49,6 +49,7 @@ struct Input {
     bool auxiliaryGlow{};
     const ShaderHooks *overrides{};
     bool indirect{};
+    bool knownTargets{},fullTargetViewport{};
 };
 struct Glow {
     View texture;
@@ -58,6 +59,7 @@ enum class TargetRoute { Inherit, BackBuffer, Resource, Unsupported };
 struct TargetBinding {
     TargetRoute route{};
     bool viewport{},uncached{},depth{},secondaryMask{};
+    u32 references{},unbound{};
 };
 struct GraphicsPass {
     std::filesystem::path vertex,pixel;

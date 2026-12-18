@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "script/attachment_state.h"
 #include "target.h"
 #include <sstream>
 
@@ -50,25 +51,35 @@ void Compiler::graphics_pass(List &list,const Section &section,const fs::path &d
             if (path.empty() || value=="null") pass->unsupported=true;
         } else if (key=="hs" || key=="ds" || key=="gs") {
             if (value!="null") pass->unsupported=true;
-        } else if (key=="o1" && value=="null") {
-            pass->states.emplace_back("mask[1]","0");
-            pass->target.secondaryMask=true;
-        } else if (key=="od" || key=="o0" || key=="o1" || key.starts_with("o[")) {
+        } else if (key.starts_with("o[")) {
+            pass->redirected=true;
+            unknown=true;
+        } else if (const int i=key=="od"?8:slot(key,"o",8);i>=0) {
+            const auto bit=1u<<i;
+            auto &target=pass->target;
+            if ((target.references|target.unbound)&bit) unknown=true;
+            if (value=="null" && i>0) {
+                target.unbound|=bit;
+                target.secondaryMask=true;
+                continue;
+            }
             pass->redirected=true;
             auto parsed=target_operand(value);
-            if (key=="o0" && pass->target.route==TargetRoute::Inherit) {
-                parsed.depth=pass->target.depth;
-                parsed.secondaryMask=pass->target.secondaryMask;
-                pass->target=parsed;
-            } else if (key=="od" && !pass->target.depth && parsed.route==TargetRoute::Resource &&
-                       !parsed.viewport && !parsed.uncached) pass->target.depth=true;
-            else unknown=true;
+            if (i==0 && target.route==TargetRoute::Inherit) {
+                target.route=parsed.route;
+                target.viewport=parsed.viewport;
+                target.uncached=parsed.uncached;
+            } else if (parsed.route!=TargetRoute::Resource || parsed.viewport || parsed.uncached) unknown=true;
+            if (i==8) target.depth=true;
+            if (parsed.route==TargetRoute::Resource) target.references|=bit;
         } else if (graphics_state(key)) pass->states.emplace_back(key,value);
     }
     pass->vertex=list.vertex;pass->pixel=list.pixel;
-    if (pass->redirected && (unknown || pass->target.secondaryMask ||
-        (pass->target.depth && pass->target.route!=TargetRoute::Resource)))
+    if (pass->redirected && (unknown || (pass->target.route!=TargetRoute::Resource &&
+        (pass->target.route!=TargetRoute::BackBuffer || pass->target.references))))
         pass->target.route=TargetRoute::Unsupported;
+    if (!pass->redirected && pass->target.unbound)
+        disable_outputs(*pass,pass->target.unbound);
     std::array<SV,4> values{};
     if (constant_blend(*pass,values)) {
         try {

@@ -120,6 +120,7 @@ void main(V v,out float4 c:SV_Target0){
     VK(create(gpu,&di,nullptr,&device));
     auto get=reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
     API(GetDeviceQueue);API(CreateSwapchainKHR);API(QueuePresentKHR);API(DestroySwapchainKHR);API(DestroyDevice);
+    API(GetSwapchainImagesKHR);
     VkQueue q;
     GetDeviceQueue(device,family,0,&q);
     VkSurfaceCapabilitiesKHR caps{};
@@ -141,9 +142,20 @@ void main(V v,out float4 c:SV_Target0){
     si.presentMode=VK_PRESENT_MODE_FIFO_KHR;si.clipped=VK_FALSE;
     VkSwapchainKHR swap;
     VK(CreateSwapchainKHR(device,&si,nullptr,&swap));
-    VK(vkGetSwapchainImagesKHR(device,swap,&n,nullptr));
+    VK(GetSwapchainImagesKHR(device,swap,&n,nullptr));
     std::vector<VkImage> images(n);
-    VK(vkGetSwapchainImagesKHR(device,swap,&n,images.data()));
+    const auto &registered=ef::vk::rt->surfaces.at(swap);
+    CHECK(!registered.firstSerial);
+    if (n>1) {
+        u32 partial=n-1;
+        CHECK(GetSwapchainImagesKHR(device,swap,&partial,images.data())==VK_INCOMPLETE);
+        CHECK(!registered.firstSerial);
+    }
+    VK(GetSwapchainImagesKHR(device,swap,&n,images.data()));
+    const auto first=registered.serial(images.front());
+    CHECK(first && registered.serial(images.back())==first+n-1 && !registered.trace.first);
+    VK(GetSwapchainImagesKHR(device,swap,&n,images.data()));
+    CHECK(registered.serial(images.front())==first);
     VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pc.queueFamilyIndex=family;
     VkCommandPool pool;
@@ -266,6 +278,7 @@ void main(V v,out float4 c:SV_Target0){
     vkDestroySemaphore(device,acquire,nullptr);vkDestroySemaphore(device,ready,nullptr);
     vkDestroyCommandPool(device,pool,nullptr);
     DestroySwapchainKHR(device,swap,nullptr);
+    CHECK(!ef::vk::rt->surfaces.contains(swap));
     DestroyDevice(device,nullptr);
     vkDestroySurfaceKHR(instance,surface,nullptr);
     vkDestroyInstance(instance,nullptr);

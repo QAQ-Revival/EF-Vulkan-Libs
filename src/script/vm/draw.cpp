@@ -82,9 +82,10 @@ void Machine::capture(Packet &packet) {
     if (!input->normalChecks.empty() && !out->nativeOnly && smooth_normal_enabled())
         packet.smoothNormal=true;
     if (drawing && drawing->graphics) {
-        if (drawing->graphics->redirected) throw Fault{"custom render target"};
         if (drawing->graphics->unsupported) throw Fault{"unsupported graphics stage"};
-        packet.graphics=drawing->graphics;
+        packet.graphics=drawing->graphics->redirected?active_graphics(*drawing->graphics,packet.slots):drawing->graphics;
+    }
+    if (packet.graphics) {
         if (auto &ids=packet.graphics->blendExpressions;ids) {
             // The VM can update a variable before the next draw in this batch.
             auto &color=packet.blendConstants.emplace();

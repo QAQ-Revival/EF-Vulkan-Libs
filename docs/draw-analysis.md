@@ -104,6 +104,26 @@ The runtime checks element size, device limits, format support and the shader's 
 
 ## Redirected render targets
 
+A custom pass can save and rebind the game's current colour and depth views without ending the render pass. The following draw keeps colour slot 0, temporarily disables the other outputs and restores the original bindings when the custom pass returns.
+
+```ini
+[TextureOverrideExample]
+hash=1234abcd
+match_index_count=6
+ResourceSavedColour=ref o0
+handling=skip
+run=CustomShaderColour
+
+[ResourceSavedColour]
+
+[CustomShaderColour]
+run=BuiltInCommandListUnbindAllRenderTargets
+o0=ref ResourceSavedColour
+draw=from_caller
+```
+
+To keep more outputs, save each view and bind it to the same slot. The renderer compares the slot, view generation, format and extent. `set_viewport` requires a verified full-size viewport. The runtime can use zero write masks for unbound colour slots and disable depth and stencil tests for an unbound depth slot. A stale view, a sampled alias of an attachment, a different destination or an unsupported pipeline state keeps the original draw. This path never reads the contents of the attachments on the CPU.
+
 Run `redirect_tests.exe` for the synthetic scope and rollback cases. Pass the directory containing the EFM TTL script as its only argument to verify the eight resource-target passes against the compiled VM. This optional probe uses a temporary caller, synthetic input pixels and a CPU reference compositor. It checks clear order, layer reuse, rejection, depth-view identity and retirement without changing the installed scripts.
 
 A recording owner can supply an `ef::RedirectBatch` for a synchronous transaction. The ordered commands use `beforeDraw` to preserve their position among normal draws. The receiver must reserve the complete batch before accepting it. The post-copy entry additionally checks the frame, dimensions and exact attachment view generations. A rejected transaction restores the previous bindings and keeps the original draw available.

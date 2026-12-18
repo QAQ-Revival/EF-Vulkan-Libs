@@ -65,13 +65,16 @@ void Machine::run(Id id,unsigned depth) {
         ~Restore(){if (saved) outputs=std::move(*saved);target=before;}
     } restore{drawing,drawing,targets};
     if (list->second.custom) {
+        // A nested custom pass cannot inherit an unverified attachment change.
+        if (out && drawing && drawing->graphics && drawing->graphics->redirected) throw KeepOriginal{};
         auto &shader=list->second;
         if (!shader.executions.acquire(frameNo)) return;
         if (const auto &g=shader.graphics;g && (g->redirected || g->target.secondaryMask)) {
             if (g->redirected) {
                 if (!out && g->target.route!=TargetRoute::BackBuffer &&
-                    (g->target.route!=TargetRoute::Resource || g->target.depth)) return;
-                if (out && (g->target.route!=TargetRoute::Resource || !input || !input->redirect))
+                    (g->target.route!=TargetRoute::Resource || g->target.depth || (g->target.references&0xfeu))) return;
+                if (out && (g->target.route!=TargetRoute::Resource || !input ||
+                            (!input->redirect && !input->knownTargets)))
                     throw KeepOriginal{};
             }
             restore.saved=targets;

@@ -143,6 +143,7 @@ void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapch
 void VKAPI_CALL onGetDeviceQueue(VkDevice d,u32 family,u32 index,VkQueue *q);
 void VKAPI_CALL onGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2 *info,VkQueue *q);
 VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *a,VkSwapchainKHR *out);
+VkResult VKAPI_CALL onGetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR chain,u32 *count,VkImage *images);
 void VKAPI_CALL onDestroySwapchainKHR(VkDevice d,VkSwapchainKHR chain,const VkAllocationCallbacks *a);
 
 // submission.cpp

@@ -196,8 +196,9 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back({dst.last?Op::FillPool:dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
-                       key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || key=="o0" || key=="o1" || key=="od") {
-                if (list.custom && (key=="o0" || key=="od") && list.graphics && list.graphics->redirected) {
+                       key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || slot(key,"o",8)>=0 || key=="od") {
+                if (list.custom && value!="null" && (slot(key,"o",8)>=0 || key=="od") &&
+                    list.graphics && list.graphics->redirected) {
                     auto operand=target_operand(value);
                     if (operand.route==TargetRoute::BackBuffer) {
                         code.push_back({Op::BindBackBuffer});

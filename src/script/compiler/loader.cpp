@@ -170,6 +170,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
         [](const auto &a,const auto &b){return a.name<b.name;});
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
+    program.imageCommands.clear();
     if (auto it=program.triggers.find(0);it!=program.triggers.end())
         for (const auto &t:it->second)
             if (t.post || !program.lists.at(t.command).code.empty()) program.imageCommands.push_back(t);

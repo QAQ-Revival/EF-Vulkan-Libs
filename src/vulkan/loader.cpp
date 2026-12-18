@@ -137,6 +137,7 @@ PFN_vkVoidFunction intercept(const char *name, PFN_vkVoidFunction real) {
     ENTRY(QueuePresentKHR)
     ENTRY(QueueSubmit)
     ENTRY(CreateSwapchainKHR)
+    ENTRY(GetSwapchainImagesKHR)
     ENTRY(DestroySwapchainKHR)
     ENTRY(GetDeviceQueue)
     ENTRY(GetDeviceQueue2)

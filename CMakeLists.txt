@@ -102,6 +102,7 @@ add_library(efrules STATIC
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
   src/script/vm/emit.cpp
+  src/script/vm/active_graphics.cpp
   src/script/vm/evaluate.cpp
   src/script/vm/interpreter.cpp
   src/script/vm/texture_checks.cpp
@@ -330,6 +331,9 @@ add_test(NAME shader_override COMMAND shader_override_tests)
 add_executable(texture_check_tests tests/texture_checks.cpp)
 target_link_libraries(texture_check_tests PRIVATE efrules)
 add_test(NAME texture_checks COMMAND texture_check_tests)
+add_executable(active_graphics_tests tests/active_graphics.cpp)
+target_link_libraries(active_graphics_tests PRIVATE efrules)
+add_test(NAME active_graphics COMMAND active_graphics_tests)
 add_executable(ttl_reserve_tests tests/ttl_reserve.cpp tests/reserve_dispatch.h tests/restore_fixture.h)
 target_compile_definitions(ttl_reserve_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(ttl_reserve_tests PRIVATE efruntime user32)
@@ -458,6 +462,7 @@ if(EF_GPU_TEST)
   add_test(NAME shader_declarations COMMAND shader_declarations_tests)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
     tests/indirect_capture_fixture.h tests/shader_override_fixture.h
+    tests/target_binding_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)

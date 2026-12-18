@@ -275,6 +275,7 @@ ${end} = OpLabel\n
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     VkPhysicalDeviceFeatures features{};
     features.multiDrawIndirect=VK_TRUE;
+    features.independentBlend=VK_TRUE;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     v12.drawIndirectCount=VK_TRUE;
     di.pNext=&v12;
@@ -816,7 +817,7 @@ ${end} = OpLabel\n
     std::cout<<"Mixed indirect samples="<<samples[mixedQuery]<<" regular="<<samples[0]<<'\n';
     CHECK(ef::vk::rt->pipelines.at(orientation.dynamic).custom.size()==2);
     CHECK(metrics.customBuilt==6 && metrics.customRejected==2 && metrics.customDraws==8 && metrics.customKept==1);
-    if (!retain) CHECK(!arguments_fixture::run(d,get,queue,ca,rbi,qp,pipeline,[&](VkCommandBuffer probe) {
+    if (!retain) CHECK(!arguments_fixture::run(d,get,queue,ca,rbi,qp,pipeline,targets,[&](VkCommandBuffer probe) {
         CmdBindPipeline(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         CmdBindDescriptorSets(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,sets,1,&dynamic);
         CmdBindVertexBuffers(probe,0,1,&b,&offset);

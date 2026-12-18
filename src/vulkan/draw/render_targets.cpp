@@ -179,10 +179,19 @@ ef::View target_view(const CommandState &s,const PassTargets &targets,u32 slot) 
     image->format="dxgi"+std::to_string(ref.format);
     auto found=rt->desc.imageViews.find(attachment_view(s,targets,slot));
     if (found!=rt->desc.imageViews.end()) {
-        auto meta=rt->desc.images.find(found->second.image);
-        if (meta!=rt->desc.images.end()) {
-            image->identify_game_view(meta->second.serial);
-            image->imageViewSerial=found->second.serial;
+        const auto &view=found->second;
+        auto meta=rt->desc.images.find(view.image);
+        uint64_t serial=meta!=rt->desc.images.end()?meta->second.serial:0;
+        if (!serial && slot<8 && !view.level && !view.layer && ref.format && ref.format==view.format) {
+            for (const auto &[_,surface]:rt->surfaces) {
+                if (surface.extent.width!=extent.width || surface.extent.height!=extent.height ||
+                    (ref.native?surface.format!=ref.native:ef::dxgi_format(surface.format)!=ref.format)) continue;
+                if ((serial=surface.serial(view.image))) break;
+            }
+        }
+        if (serial) {
+            image->identify_game_view(serial);
+            image->imageViewSerial=view.serial;
         }
     }
     return {image,0,0,int16_t(400+slot)};
