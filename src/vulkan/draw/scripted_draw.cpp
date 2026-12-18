@@ -145,6 +145,9 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
             msg<<" wide="<<result.draws[i].slots.wideBlend<<" variant="<<bool(layout.wide)
                <<" step="<<batch[i].step<<" outputs="<<in.outputs<<" custom="<<bool(result.draws[i].graphics)
                <<" vs="<<std::hex<<layout.vs.fingerprint<<" ps="<<layout.ps.fingerprint;
+            if (const auto *r=batch[i].rejectedSlot)
+                msg<<std::dec<<" set="<<r->set<<" binding="<<r->binding<<" descriptor="<<u32(r->type)
+                   <<" dimension="<<r->dimension()<<" descriptors="<<r->descriptors;
             ++rt->metrics.reasons[msg.str()];
         }
         ++rt->metrics.fallback;

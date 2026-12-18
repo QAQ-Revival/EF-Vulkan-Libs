@@ -58,12 +58,12 @@ struct NewBinding {
     bool readOnly{};
     VkDescriptorBufferInfo gameBuffer{};
     VkBufferView texel{};
-    const Register *imageType{};
+    const Register *reg{};
 };
 using SetChanges=std::map<u32,std::map<u32,NewBinding>>;
 
 static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const std::map<u32,NewBinding> &changes,
-                     BatchDraw::Set &made,VkPipelineLayout extended,PoseUploads *poses) {
+                     BatchDraw &draw,VkPipelineLayout extended,PoseUploads *poses) {
     if (index>=s.sets.size()) return false;
     auto &use=s.sets[index];
     auto it=rt->desc.sets.find(use.set);
@@ -75,42 +75,44 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
     auto &bank=recording.setPools[set.shape->replica];
     auto &resolved=recording.scratch;
     resolved.clear();
+    auto &made=draw.sets.emplace_back();
     made.slot=index;made.original=use.set;made.offsets=use.offsets;
     for (auto &[slot,change]:changes) {
+        auto reject=[&] {draw.rejectedSlot=change.reg;return false;};
         auto b=set.shape->find(slot);
-        if (!b || b->descriptorCount!=1) return false;
+        if (!b || b->descriptorCount!=1) return reject();
         auto v=*change.view;
         auto &entry=resolved.emplace_back(slot,b->descriptorType);
         if (change.texel) {
-            if (b->descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) return false;
+            if (b->descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) return reject();
             entry.texel=change.texel;
             entry.gameSerial=v.data->texelViewSerial;
             continue;
         }
         if (b->descriptorType==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
             auto donor=set.values.find(b->first);
-            if (donor==set.values.end()) return false;
+            if (donor==set.values.end()) return reject();
             if (change.gameImage) {
                 entry.image=*change.gameImage;
                 entry.gameSerial=v.data->imageViewSerial;
             } else {
                 auto texture=rt->kernels.image(v);
-                const auto *r=change.imageType;
-                if (!texture || !r || !r->sampled2D || !texture->compatible(r->uintImage,r->sintImage)) return false;
+                const auto *r=change.reg;
+                if (!texture || !r || !r->sampled2D || !texture->compatible(r->uintImage,r->sintImage)) return reject();
                 entry.image.imageView=texture->sampled(v.viewFormat);
-                if (!entry.image.imageView) return false;
+                if (!entry.image.imageView) return reject();
                 entry.image.imageLayout=VK_IMAGE_LAYOUT_GENERAL;
                 if (replay) replay->images.try_emplace(entry.image.imageView,texture);
             }
             entry.image.sampler=b->descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER?donor->second.image.sampler:nullptr;
             continue;
         }
-        if (!buffer_type(b->descriptorType)) return false;
+        if (!buffer_type(b->descriptorType)) return reject();
         const bool uniform=b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
             b->descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         if (uniform && change.minimum && v.size()>change.minimum) v.length=change.minimum;
         const auto bytes=v.size();
-        if (!bytes) return false;
+        if (!bytes) return reject();
         if (change.gameBuffer.buffer && bytes>=change.minimum && bytes<=change.gameBuffer.range) {
             entry.buffer=change.gameBuffer;
             entry.buffer.range=bytes;
@@ -123,7 +125,7 @@ static bool make_set(VkCommandBuffer cmd,const CommandState &s,u32 index,const s
         const auto before=rt->metrics.streamBytes;
         auto special=poses?poses->bind(cmd,v,change.minimum,uniform || change.readOnly):std::nullopt;
         auto buffer=special?*special:snapshot(cmd,v,change.minimum,change.readOnly);
-        if (!buffer.buffer) return false;
+        if (!buffer.buffer) return reject();
         (uniform?rt->metrics.constantBytes:rt->metrics.storageBytes)+=rt->metrics.streamBytes-before;
         entry.buffer={buffer.buffer,buffer.offset,std::max<size_t>(change.minimum,bytes)};
         if (replay && !uniform && change.readOnly && !special)
@@ -204,15 +206,23 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
         if (r.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) {
             if (!v.data || v.data->image) continue;
             const auto handle=bind_texel(cmd,s,layout,stage,r,v);
-            if (!handle) return false;
+            if (!handle) {draw.rejectedSlot=&r;return false;}
             auto &entry=changes[r.set][r.binding];
-            if (entry.texel && entry.texel!=handle) return false;
+            if (entry.texel && entry.texel!=handle) {draw.rejectedSlot=&r;return false;}
             entry={0,&v};
+            entry.reg=&r;
             entry.texel=handle;
             continue;
         }
-        if (!buffer_type(r.type) && !(v.data->image &&
-            (r.type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || r.type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))) continue;
+        if (!buffer_type(r.type)) {
+            if (!v.data->image || (r.type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
+                r.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)) continue;
+            // Mod uploads create single-sample 2D views. Another pass can
+            // use the same register for a volume or array. Leave that slot
+            // unchanged, just as for incompatible game view references below.
+            if (v.original<0 && !v.data->imageViewSerial && !v.data->gamePixels &&
+                r.descriptors==1 && !r.sampled2D && r.imageKind!=Register::Other) continue;
+        }
         auto &bindings=changes[r.set];
         if (stage==ef::DrawSlots::PixelConstants) {
             // D3D has independent stage slots. Vulkan can share a single
@@ -246,7 +256,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
             gameImage=&entry->image;
         }
         bindings[r.binding]={r.size,&v,gameImage,r.readOnly};
-        if (v.data->image) bindings[r.binding].imageType=&r;
+        bindings[r.binding].reg=&r;
         if (v.data->bufferSerial && v.original>=0)
             bindings[r.binding].gameBuffer=buffer_ref(s,layout,stage,r,v);
     }
@@ -254,7 +264,7 @@ bool prepare_sets(VkCommandBuffer cmd,const CommandState &s,const GraphicsPipeli
     if (!layout.layout) return false;
     rt->recordings[cmd].pins.push_back(layout.layout);
     for(auto &[index,bindings]:changes)
-        if (!make_set(cmd,s,index,bindings,draw.sets.emplace_back(),layout.layout->extended,poses)) return false;
+        if (!make_set(cmd,s,index,bindings,draw,layout.layout->extended,poses)) return false;
     return true;
 }
 } // namespace ef::vk

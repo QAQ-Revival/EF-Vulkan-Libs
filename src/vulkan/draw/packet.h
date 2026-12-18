@@ -18,6 +18,8 @@ struct BatchDraw {
     VkPipeline pipeline{};
     bool wide{},noFade{},keptMesh{},nonIndexed{};
     const char *step="index";
+    // On failure only, consumed under the same graphics pipeline lock.
+    const Register *rejectedSlot{};
     VkDescriptorSet extra{};
     ef::Draw draw{};
     u32 instances{},start{};
