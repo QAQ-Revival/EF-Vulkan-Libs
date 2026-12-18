@@ -37,10 +37,18 @@ struct Machine {
     struct Route {Id query,config;};
     std::vector<Route> routes;
     bool collectingRoutes{};
-    std::optional<u32> routedInstance;
+    struct RoutedInstance {
+        Id layout,config;
+        u32 ordinal,slot;
+        uint64_t generation,revision;
+        View original;
+        std::array<float,3> position;
+    };
+    std::optional<RoutedInstance> routedInstance;
+    View identity_source(const Address &a);
     void query_identity(Id query);
     void resolve_routes();
-    void lookup_records(Id layout,Id config,std::span<rig::Identity> result) const;
+    void lookup_records(Id layout,std::span<rig::Observation> records,std::span<rig::Identity> result) const;
     std::optional<u32> poseSlot;
     Id poseLayout{};
     rig::Selection pose;

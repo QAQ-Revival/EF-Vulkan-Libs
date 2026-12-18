@@ -46,7 +46,7 @@ void Machine::import_skeleton(Id command) {
     }
     event.drawIndex=index(op.instance);
     event.scale=eval(op.scale);
-    event.config=source(op.config);
+    event.config=op.slot?source(op.config):identity_source(op.config);
     event.source=(op.matrices.name || op.identityOnly)?rig::Source::Rolling:rig::Source::Constant;
     if (!op.slot) {
         event.slot=identify(op,event);

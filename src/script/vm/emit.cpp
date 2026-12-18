@@ -13,7 +13,7 @@ void Machine::emit(const Instruction &cmd) {
     if (cmd.op==Op::Caller) {
         d=nonIndexed?Draw{input->vertices,u32(input->base),0}:Draw{input->count,input->first,input->base};
         instances=input->instances;start=input->start;
-        if (routedInstance) {instances=1;start+=*routedInstance;}
+        if (routedInstance) {instances=1;start+=routedInstance->ordinal;}
     } else if (cmd.op==Op::AutoVertices) {
         // Use the current VB0 window, not the caller's draw range. A range
         // bound from device-only storage already has an exact byte length.
@@ -34,7 +34,7 @@ void Machine::emit(const Instruction &cmd) {
         d.count=u32(ib.size()/width);
         if (cmd.op==Op::AutoInstanced) {
             instances=routedInstance?1:input->instances;
-            start=input->start+routedInstance.value_or(0);
+            start=input->start+(routedInstance?routedInstance->ordinal:0);
         }
     } else {
         const auto &a=program.args[cmd.a];

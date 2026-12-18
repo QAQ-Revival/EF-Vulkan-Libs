@@ -100,7 +100,19 @@ After matching the pre lists, the runtime resolves ownership for each record. On
 
 Unclaimed and conflicting records draw once each, before any replacements. If none are handled, the original batch remains intact. Existing explicit draws or skips outside the callbacks take precedence, so migrate all participants together. This mechanism applies to indexed draws and does not accept nested routes.
 
-Only `skeleton.slot` is available after this command. The lookup clears the current pose bindings, preserves the original draw on uncertain identity and leaves stored matrices unchanged until a slot is recycled.
+An owner callback can import the pose of its own record. Keep `auto` and pass the callback's record index and the original VS constant buffer.
+
+```ini
+[CommandListPart]
+skeleton=NativeSkeletonBody,0,0,auto,$record,vs-cb2,vs-t0
+vs-cb2=ref skeleton.config
+vs-t0=ref skeleton.palette
+drawindexed=6,0,0
+```
+
+The route supplies the confirmed slot and its generation for the duration of this callback. An import must agree on layout, record, original buffer window and root position. A direct reference with the original source identity is valid. A copy, subrange or different slot cannot borrow the claim. Editing the script's slot variable cannot redirect the import. The import adds no identity evidence and does not refresh any track. Outside the callback, normal automatic imports still require the whole batch to resolve.
+
+`skeleton.lookup` only writes its result variable. It leaves the current pose and stored matrices untouched.
 
 ## Pose availability and hidden components
 

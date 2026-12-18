@@ -3,25 +3,26 @@
 #include <cmath>
 
 namespace ef::script {
-void Machine::lookup_records(Id layout,Id config,std::span<rig::Identity> result) const {
-    const auto pool=identities.find(layout);
-    if (!config || pool==identities.end() || !input->resolve || result.empty() ||
-        result.size()>rig::IdentityPool::limit) return;
-    // Always read the incoming descriptor, never a previous override's
-    // constant window. Only the first 3 coordinates in row 3 are needed.
-    const auto view=input->resolve(program.symbols[config].name);
-    if (!view.data || view.data->image) return;
+namespace {
+bool read_records(const View &view,std::span<rig::Observation> records) {
+    if (!view.data || view.data->image || records.empty()) return false;
     const auto bytes=view.read();
     constexpr auto stride=InstanceWindow::size;
-    if (bytes.size()<(result.size()-1)*stride+15*sizeof(float)) return;
-    std::array<rig::Observation,rig::IdentityPool::limit> records{};
-    for (size_t i=0;i<result.size();++i) {
+    if (bytes.size()<(records.size()-1)*stride+15*sizeof(float)) return false;
+    for (size_t i=0;i<records.size();++i) {
         auto &position=records[i].position.emplace();
         copy_mapped(position.data(),bytes.data()+i*stride+12*sizeof(float),3*sizeof(float));
-        records[i].owner=layout;
     }
+    return true;
+}
+}
+
+void Machine::lookup_records(Id layout,std::span<rig::Observation> records,std::span<rig::Identity> result) const {
+    const auto pool=identities.find(layout);
+    if (pool==identities.end()) return;
+    for (auto &record:records) record.owner=layout;
     const auto &state=pool->second;
-    if (!state.pool.lookup(frameNo,std::span(records).first(result.size()),result,frameScale)) return;
+    if (!state.pool.lookup(frameNo,records,result,frameScale)) return;
     for (auto &item:result) if (item.slot && state.generations[*item.slot]!=item.generation)
         item={};
 }
@@ -41,10 +42,13 @@ void Machine::query_identity(Id id) {
 
     const auto record=eval(q.record);
     int slot=-1;
-    if (record>=0 && record<input->instances && std::trunc(record)==record &&
+    if (config && input->resolve && record>=0 && record<input->instances && std::trunc(record)==record &&
         input->instances<=rig::IdentityPool::limit) {
+        std::array<rig::Observation,rig::IdentityPool::limit> positions{};
+        auto observations=std::span(positions).first(input->instances);
         std::array<rig::Identity,rig::IdentityPool::limit> result{};
-        lookup_records(q.layout,config,std::span(result).first(input->instances));
+        if (read_records(input->resolve(program.symbols[config].name),observations))
+            lookup_records(q.layout,observations,std::span(result).first(input->instances));
         if (auto index=result[u32(record)].slot) slot=int(*index);
     }
     set(q.slot,float(slot));
@@ -56,13 +60,22 @@ void Machine::resolve_routes() {
     const auto count=input->instances;
     if (!count || count>rig::IdentityPool::limit || count-1>UINT32_MAX-input->start ||
         !materialStack.empty() || !snapshots.empty() || input->redirect) return;
-    struct Claim {const IdentityQuery *actor{};u32 slot{};bool conflict{},handled{};};
+    // Every layout must decide ownership from the same incoming window,
+    // even if another participant already changed its script bindings.
+    if (!input->resolve || routes.empty()) return;
+    const auto sourceId=routes.front().config;
+    const auto original=input->resolve(program.symbols[sourceId].name);
+    std::array<rig::Observation,rig::IdentityPool::limit> positions{};
+    auto observations=std::span(positions).first(count);
+    if (!read_records(original,observations)) return;
+    const auto revision=original.data->revision;
+    struct Claim {const IdentityQuery *actor{};u32 slot{};uint64_t generation{};bool conflict{},handled{};};
     std::array<Claim,rig::IdentityPool::limit> claims{};
     for (auto [id,config]:routes) {
-        if (config!=routes.front().config) return;
+        if (config!=sourceId) return;
         const auto &q=program.identityQueries[id];
         std::array<rig::Identity,rig::IdentityPool::limit> records{};
-        lookup_records(q.layout,config,std::span(records).first(count));
+        lookup_records(q.layout,observations,std::span(records).first(count));
         for (u32 i=0;i<count;++i) {
             const auto &item=records[i];
             auto &claim=claims[i];
@@ -70,8 +83,8 @@ void Machine::resolve_routes() {
                 claim.conflict=true;
             if (!item.slot) continue;
             if (claim.actor && (claim.actor->layout!=q.layout || claim.actor->callback!=q.callback ||
-                                claim.slot!=*item.slot)) claim.conflict=true;
-            else {claim.actor=&q;claim.slot=*item.slot;}
+                                claim.slot!=*item.slot || claim.generation!=item.generation)) claim.conflict=true;
+            else {claim.actor=&q;claim.slot=*item.slot;claim.generation=item.generation;}
         }
     }
     if (std::none_of(claims.begin(),claims.begin()+count,[](const auto &c){return c.actor && !c.conflict;})) return;
@@ -97,7 +110,7 @@ void Machine::resolve_routes() {
         out->skip=false;
         const float oldRecord=read(q.record),oldSlot=read(q.slot);
         set(q.record,float(i));set(q.slot,float(claim.slot));
-        routedInstance=i;
+        routedInstance=RoutedInstance{q.layout,sourceId,i,claim.slot,claim.generation,revision,original,*positions[i].position};
         run(q.callback);
         if (aborted) throw KeepOriginal{};
         if (auto post=program.lists.at(q.callback).post) run(post);

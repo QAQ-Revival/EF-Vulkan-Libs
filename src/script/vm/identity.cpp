@@ -2,6 +2,34 @@
 #include <algorithm>
 
 namespace ef::script {
+// A callback may read its original VS slot directly or through a true
+// reference. A copied resource or a different window is not that slot.
+View Machine::identity_source(const Address &a) {
+    if (!routedInstance) return source(a);
+    if (a.offset || a.last) return {};
+    const auto &route=*routedInstance;
+    const auto &name=program.symbols[a.name].name;
+    if (name.starts_with("vs-cb")) {
+        if (indexed_slot(a.name,a.index)!=route.config) return {};
+        return view(route.config);
+    }
+    if (!name.starts_with("resource") || a.index || route.original.original<0) return {};
+    return source(a);
+}
+
+namespace {
+bool same_window(const View &v,const View &original,uint64_t revision) {
+    if (!v.data || v.data->image || v.data->revision!=revision || v.original!=original.original ||
+        v.offset!=original.offset || v.length!=original.length || v.viewFormat!=original.viewFormat) return false;
+    if (v.data==original.data) return true;
+    // Vulkan resolves a new Data wrapper for each read of a live descriptor.
+    // Only the full buffer generation and byte window can establish equality.
+    return v.data->bufferSerial && v.data->bufferSerial==original.data->bufferSerial &&
+           v.data->bindingOffset==original.data->bindingOffset &&
+           v.data->bindingLength==original.data->bindingLength;
+}
+}
+
 std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event) {
     const auto id=op.layout;
     const auto &layout=program.skeletons.at(id);
@@ -14,11 +42,27 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
                event.lod>=layout.identityLods[event.component]) return {};
     // An inline palette can have its own 64-byte header. Read world positions
     // from the original instance view without changing the palette source.
-    const auto separate=op.identityConfig.name?source(op.identityConfig):View{};
+    const auto separate=op.identityConfig.name?identity_source(op.identityConfig):View{};
     const auto &positions=op.identityConfig.name?separate:event.config;
     if (!positions.data || positions.data->image) return {};
     auto config=positions.read();
     constexpr size_t stride=InstanceWindow::size,position=12*sizeof(float);
+    if (routedInstance) {
+        const auto &route=*routedInstance;
+        auto it=identities.find(id);
+        if (route.layout!=id || event.drawIndex!=route.ordinal || it==identities.end() ||
+            it->second.generations[route.slot]!=route.generation ||
+            !same_window(event.config,route.original,route.revision) ||
+            !same_window(positions,route.original,route.revision)) return {};
+        const auto at=route.ordinal*stride+position;
+        if (config.size()<at+sizeof(route.position)) return {};
+        std::array<float,3> root{};
+        copy_mapped(root.data(),config.data()+at,sizeof(root));
+        if (root!=route.position) return {};
+        // Ownership was proved for this record. Do not resolve the batch
+        // again, add evidence, move a track or refresh its lifetime.
+        return route.slot;
+    }
     const auto needed=(count-1)*stride+position+3*sizeof(float);
     if (config.size()<needed) return {};
     std::array<rig::Observation,rig::IdentityPool::limit> observations{};
