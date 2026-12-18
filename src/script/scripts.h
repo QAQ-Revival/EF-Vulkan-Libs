@@ -1,6 +1,7 @@
 #pragma once
 #include "efmi/resources.h"
 #include "efmi/shader_rule.h"
+#include "options.h"
 
 namespace ef {
 namespace rig {struct PoseLinks;}
@@ -158,6 +159,8 @@ public:
     Scripts &operator=(Scripts &&) noexcept;
     void load(const std::filesystem::path &mods);
     void set_dispatch(Dispatch run);
+    const NativeOptions &options() const;
+    bool uses_single_key(std::string_view name) const;
     std::vector<std::filesystem::path> compute_files() const;
     bool reads_game_texture(u32 width,u32 height) const;
     void present(const Frame &frame = {});

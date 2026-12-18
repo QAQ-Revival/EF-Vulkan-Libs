@@ -106,15 +106,15 @@ void Machine::set_material(const Instruction &i) {
     }
 }
 
-bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
-    const bool canEmit=emission.data && input.outputs==3 && input.allowImplicitGlow;
+bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots,const NativeOptions &options) const {
+    const bool canEmit=options.glow && emission.data && input.outputs==3 && input.allowImplicitGlow;
     bool changed=noFade.value_or(false) || (controls[EffectsEnabled] && (cutout.data || canEmit));
     if (!controls[TexturesEnabled]) return changed;
     if (discard.data && input.discardSlot>=0 && u32(input.discardSlot)<input.pixelViews && input.discardSlot<128) {
         if (slots) slots->bind(DrawSlots::PixelViews,input.discardSlot,discard);
         changed=true;
     }
-    if (rain.data && input.rainSlot>=0 && size_t(input.rainSlot)<input.pixelViews && input.rainSlot<128) {
+    if (options.rain && rain.data && input.rainSlot>=0 && size_t(input.rainSlot)<input.pixelViews && input.rainSlot<128) {
         if (slots && !input.singleRainSample) slots->bind(DrawSlots::PixelViews,input.rainSlot,rain);
         changed=true;
     }
@@ -127,14 +127,14 @@ bool Machine::AppliedMaterial::bind(const Input &input,DrawSlots *slots) const {
     return changed;
 }
 
-void Machine::AppliedMaterial::capture(const Input &input,Packet &packet) {
+void Machine::AppliedMaterial::capture(const Input &input,Packet &packet,const NativeOptions &options) {
     packet.namedMaterial=true;
-    bind(input,&packet.slots);
-    if (controls[TexturesEnabled] && input.singleRainSample && input.rainSlot>=0 &&
+    bind(input,&packet.slots,options);
+    if (options.rain && controls[TexturesEnabled] && input.singleRainSample && input.rainSlot>=0 &&
         u32(input.rainSlot)<input.pixelViews) packet.rainSample=rain.record();
     if (!controls[EffectsEnabled]) return;
     packet.cutout=cutout.record();
-    if (input.outputs!=3 || !emission.data) return;
+    if (!options.glow || input.outputs!=3 || !emission.data) return;
     if (input.auxiliaryGlow && !packet.graphics && !packet.params && !packet.cutout.data && !packet.rainSample.data) {
         // Keep this mesh, its bindings and the applied material state. Only
         // the emission snapshot is unnecessary on this auxiliary pass.

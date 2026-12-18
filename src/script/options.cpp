@@ -1,0 +1,56 @@
+#include "options.h"
+#include "efmi/rules.h"
+#include "syntax.h"
+#include <array>
+#include <fstream>
+#include <set>
+#include <windows.h>
+
+namespace ef {
+NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous) {
+    const auto file=base/"ef-vulkan-options.ini";
+    std::error_code ec;
+    if (!std::filesystem::exists(file,ec) && !ec) return {};
+    auto invalid=[&] {
+        auto saved=previous;
+        saved.valid=false;
+        return saved;
+    };
+    std::array<char,4097> bytes;
+    std::ifstream in(file,std::ios::binary);
+    in.read(bytes.data(),bytes.size());
+    if (!in.eof() || in.bad() || !in.gcount() ||
+        !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),int(in.gcount()),nullptr,0)) return invalid();
+    std::string_view text(bytes.data(),size_t(in.gcount()));
+    if (text.find('\0')!=text.npos) return invalid();
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    NativeOptions selected;
+    bool section=false;
+    std::set<std::string> seen;
+    while (!text.empty()) {
+        const auto end=text.find('\n');
+        auto line=script::trim(text.substr(0,end));
+        text.remove_prefix(end==text.npos?text.size():end+1);
+        if (line.empty() || line.front()==';' || line.front()=='#') continue;
+        if (!section && line=="[native]") {section=true;continue;}
+        const auto eq=line.find('=');
+        if (!section || eq==line.npos) return invalid();
+        const auto key=script::trim(line.substr(0,eq)),value=script::trim(line.substr(eq+1));
+        if (!seen.insert(key).second) return invalid();
+        if (key=="hud_key") {
+            if (value=="off") continue;
+            if (value!="f6" && value!="f7" && value!="f8" && value!="f9") return invalid();
+            selected.hudKey=value;
+            continue;
+        }
+        if (value!="on" && value!="off") return invalid();
+        const bool enabled=value=="on";
+        if (key=="glow") selected.glow=enabled;
+        else if (key=="rain") selected.rain=enabled;
+        else if (key=="translucency") selected.translucency=enabled;
+        else if (key=="menu") selected.menu=enabled;
+        else return invalid();
+    }
+    return seen.empty()?invalid():selected;
+}
+}

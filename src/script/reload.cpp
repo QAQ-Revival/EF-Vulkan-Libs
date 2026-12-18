@@ -81,6 +81,7 @@ bool ScriptReload::activate(Scripts &current,Build &build) {
     try {
         auto &next=job->next.impl;
         next->dispatch=current.impl->dispatch;
+        next->options=read_options(job->mods.parent_path(),current.impl->options);
         // Read persistent values after the last frame's writes, not when
         // the background scan began. Only this thread may dispatch commands.
         next->initialize(job->mods.parent_path(),job->legacy?&*job->legacy:nullptr);

@@ -48,7 +48,7 @@ void reload_scripts(bool pressed) {
     rt->uploads.clear();
     rt->meshes={};
     const auto &stats=rt->scripts.stats();
-    uid::configure(rt->base,rt->log);
+    uid::configure(rt->base,rt->scripts,rt->log);
     if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
         <<" unrecognised="<<stats.uidConflicts<<'\n';
     rt->log<<"F10 reloaded "<<stats.files<<" scripts nativeEntries="<<stats.nativeEntries

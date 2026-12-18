@@ -18,7 +18,7 @@ void Machine::update_menus() {
         budget=500000;
         try {
             if (panel.held) set(std::exchange(panel.held,0),0.f);
-            event.active=!occupied && eval(panel.enabled)!=0;
+            event.active=options.menu && !occupied && eval(panel.enabled)!=0;
             event.character=event.active && (!panel.character || eval(panel.character)!=0);
             auto &values=panel.values;
             values.clear();

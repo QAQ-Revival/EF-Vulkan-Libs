@@ -93,7 +93,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         const auto &stats=rt->scripts.stats();
         rt->watchViewport.store(stats.graphicsPasses!=0,std::memory_order_relaxed);
         rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);
-        uid::configure(rt->base,rt->log);
+        uid::configure(rt->base,rt->scripts,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors

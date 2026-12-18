@@ -103,7 +103,7 @@ void Machine::capture(Packet &packet) {
         if (!packet.blendConstants && (!native || !native->applied)) return;
     }
     if (native && native->applied) {
-        native->capture(*input,packet);
+        native->capture(*input,packet,options);
         packet.noFade=native->noFade.value_or(input->fade?cs.params[input->fade->parameter]!=0:
             material && material->fadeSwitch && read(material->fadeSwitch)!=0);
         return;
@@ -210,7 +210,7 @@ Output Machine::execute(const Input &draw) {
             (!redirects.pending() || draw.redirect->privateOnly)) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
-            if (changed_bindings(slots) || (native && native->bind(draw,nullptr)) ||
+            if (changed_bindings(slots) || (native && native->bind(draw,nullptr,options)) ||
                 (!result.nativeOnly && smooth_normal_enabled())) {
                 emit({Op::Caller});
                 result.skip=true;

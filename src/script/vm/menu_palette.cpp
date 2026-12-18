@@ -4,6 +4,7 @@
 namespace ef::script {
 void Machine::palette_command(Id id,bool draw,unsigned depth) {
     if (input || out || drawing || menuTransaction) throw Fault{"palette outside Present"};
+    if (!options.menu) return;
     auto &p=program.palettes.at(id);
     if (p.editing) throw Fault{"recursive palette"};
     using enum PaletteBindings::Field;

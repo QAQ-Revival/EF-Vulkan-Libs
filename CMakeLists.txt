@@ -67,6 +67,7 @@ add_library(efrules STATIC
   src/script/program.h
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
+  src/script/options.cpp src/script/options.h
   src/script/reload.cpp src/script/reload.h
   src/script/syntax.h
 
@@ -136,6 +137,7 @@ target_include_directories(efrules PUBLIC src)
 
 add_library(efruntime STATIC
   src/uid/service.cpp src/uid/service.h
+  src/uid/hud.cpp src/uid/hud.h
   src/uid/unity.h src/uid/unity_api.cpp src/uid/unity_scene.cpp
 
   src/shader/cutout.cpp
@@ -451,6 +453,9 @@ add_test(NAME script_clear COMMAND script_clear_tests)
 add_executable(menu_palette_tests tests/menu_palette.cpp)
 target_link_libraries(menu_palette_tests PRIVATE efrules)
 add_test(NAME menu_palette COMMAND menu_palette_tests)
+add_executable(native_options_tests tests/native_options.cpp)
+target_link_libraries(native_options_tests PRIVATE efrules)
+add_test(NAME native_options COMMAND native_options_tests)
 add_executable(script_indirect_tests tests/script_indirect.cpp)
 target_link_libraries(script_indirect_tests PRIVATE efrules)
 add_test(NAME script_indirect COMMAND script_indirect_tests)

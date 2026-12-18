@@ -21,6 +21,7 @@ ScriptSetup::~ScriptSetup()=default;
 bool ScriptSetup::needs_graphics() const {return next->program.stats.privatePasses!=0;}
 void ScriptSetup::activate(Scripts &scripts) {
     next->dispatch=scripts.impl->dispatch;
+    next->options=read_options(root,scripts.impl->options);
     next->initialize(root);
     scripts.impl=std::move(next);
 }
@@ -28,6 +29,31 @@ void Scripts::load(const fs::path &mods) {
     ScriptSetup(mods).activate(*this);
 }
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
+const NativeOptions &Scripts::options() const {return impl->options;}
+bool Scripts::uses_single_key(std::string_view key) const {
+    auto matches=[&](const auto &binding) {
+        for (std::string_view chord:binding.chords) {
+            bool found=false,other=false;
+            while (!chord.empty()) {
+                const auto end=chord.find_first_of(" \t");
+                auto token=chord.substr(0,end);
+                if (token.starts_with("vk_")) token.remove_prefix(3);
+                if (token==key) found=true;
+                else if (!token.empty() && !token.starts_with("no_")) other=true;
+                if (end==chord.npos) break;
+                chord.remove_prefix(end+1);
+            }
+            if (found && !other) return true;
+        }
+        return false;
+    };
+    for (const auto &action:impl->program.keys)
+        if (matches(action.forward) || matches(action.back)) return true;
+    if (!impl->options.menu) return false;
+    for (const auto &menu:impl->program.menus)
+        for (const auto &binding:menu.controller.bindings()) if (matches(binding)) return true;
+    return false;
+}
 bool Scripts::reads_game_texture(u32 width,u32 height) const {
     return impl->program.computeExtents.contains((uint64_t(width)<<32)|height);
 }

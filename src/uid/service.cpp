@@ -1,5 +1,6 @@
 #include "service.h"
 #include "unity.h"
+#include "hud.h"
 #include <MinHook.h>
 #include <atomic>
 #include <cstring>
@@ -14,6 +15,7 @@ constexpr const char *labels[]={"off","waiting for Unity","starting","unavailabl
 struct Ui {
     UnityScene scene;
     Controller controller;
+    HudShortcut hud;
     using Canvas=void (*)(Object);
     using Mesh=void (*)(Object,Object);
     Canvas canvas{};
@@ -72,7 +74,10 @@ void canvas_event(Object info) {
     }
     if (state==State::Ready && s.mainThread.load()==GetCurrentThreadId() && !s.syncing) {
         s.syncing=true;
-        try {tick(s);} catch (...) {s.lease.store(0);}
+        try {
+            s.hud.canvas(s.scene,GetTickCount64());
+            tick(s);
+        } catch (...) {s.lease.store(0);}
         s.syncing=false;
     }
     s.canvas(info);
@@ -143,8 +148,9 @@ void report_window(Ui &s,std::ostream &log,ObservationWindow::Snapshot window,un
 }
 }
 
-void configure(const std::filesystem::path &base,std::ostream &log) {
+void configure(const std::filesystem::path &base,const Scripts &scripts,std::ostream &log) {
     auto &s=ui();
+    s.hud.configure(scripts,log);
     const auto previousSelection=Settings::decode(s.window.request().settings());
     auto group=[&](Settings selected,unsigned mask,const char *name) {
         if (selected.valid) return selected;
@@ -166,14 +172,20 @@ void configure(const std::filesystem::path &base,std::ostream &log) {
     s.attempts=0;
     s.nextAttempt=0;
     if (state==State::Idle || state==State::Pending || state==State::Unavailable || state==State::Conflict) {
-        s.state.store(desired?State::Pending:State::Idle);
+        s.state.store(desired || s.hud.enabled()?State::Pending:State::Idle);
     }
     if (desired) log<<"UID controls requested="<<settings.controlled<<" hidden="<<settings.hidden<<'\n';
 }
 
+void sample_hud(const Frame &input) {
+    auto &s=ui();
+    if (s.hud.enabled()) s.hud.sample(input,GetTickCount64());
+}
+bool hud_hidden() noexcept {return ui().hud.hiding();}
+
 void on_frame() {
     auto &s=ui();
-    if (s.state.load()!=State::Pending || !s.window.request().settings()) return;
+    if (s.state.load()!=State::Pending || !(s.window.request().settings() || s.hud.enabled())) return;
     // The Vulkan device can predate the managed UI assemblies. Retry from
     // foreground frames only, with no sleeping worker during device shutdown.
     const auto now=GetTickCount64();
@@ -190,6 +202,7 @@ void on_frame() {
 }
 
 void suspend() {
+    ui().hud.cancel();
     ui().window.select(0);
     ui().lease.store(0);
 }
@@ -204,6 +217,8 @@ Settings confirmed() noexcept {
 }
 void report(std::ostream &log) {
     auto &s=ui();
+    const auto state=s.state.load();
+    s.hud.report(log,state==State::Unavailable || state==State::Conflict);
     report_window(s,log,s.window.snapshot(),confirmed().controlled);
 }
 }

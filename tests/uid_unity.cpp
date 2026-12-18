@@ -1,4 +1,8 @@
 #include "uid/unity.h"
+#include "uid/hud.h"
+#include "script/scripts.h"
+#include <fstream>
+#include <sstream>
 #include <iostream>
 #include <map>
 #include <string>
@@ -17,10 +21,12 @@ struct Node {
     Display display{23,false};
     bool active=true,alive=true;
     struct Part { Node *node; };
-    Part go{this},transform{this},renderer{this},text{this};
+    Part go{this},transform{this},renderer{this},text{this},group{this};
+    float alpha=1.f;
+    bool hasGroup{};
 };
 
-enum Type { None=0, Void=1, Boolean=2, Int=8, String=14, Class=18 };
+enum Type { None=0, Void=1, Boolean=2, Int=8, Float=12, String=14, Class=18 };
 struct Method {
     const char *name;
     Type result,arg=None;
@@ -35,7 +41,7 @@ struct Klass {
 // Only the metadata used by discover() is modelled. GetComponent has a
 // decoy overload, and the character limit belongs to a base class.
 struct World {
-    Klass classes[8]{
+    Klass classes[9]{
         {"Object",{{"get_name",String},{"op_Implicit",Boolean,Class,true}}},
         {"GameObject",{{"get_activeInHierarchy",Boolean},{"Find",Class,String,true},
                        {"GetComponent",Class,Class},{"GetComponent",Class,String}}},
@@ -44,7 +50,8 @@ struct World {
         {"CanvasRenderer",{{"get_cull",Boolean},{"set_cull",Void,Boolean}}},
         {"Canvas",{{"SendWillRenderCanvases",Void,None,true}}},
         {"TMP_Text",{{"get_maxVisibleCharacters",Int},{"set_maxVisibleCharacters",Void,Int}}},
-        {"TextMeshProUGUI",{{"get_canvasRenderer",Class},{"GenerateTextMesh",Void}},&classes[6]}
+        {"TextMeshProUGUI",{{"get_canvasRenderer",Class},{"GenerateTextMesh",Void}},&classes[6]},
+        {"CanvasGroup",{{"get_alpha",Float},{"set_alpha",Void,Float},{"get_isActiveAndEnabled",Boolean}}}
     };
     UnityScene scene;
     Object image=this, fault{};
@@ -124,6 +131,15 @@ struct World {
             return &static_cast<Node::Part *>(*args)->node->alive;
         if (self) {
             auto &n=*static_cast<Node::Part *>(self)->node;
+            if (method==m.component && self==&n.go && args && *args==&key && key=="CanvasGroup")
+                return n.hasGroup?&n.group:nullptr;
+            if (method==m.enabled && self==&n.group) return &n.active;
+            if (method==m.alpha && self==&n.group) return &n.alpha;
+            if (method==m.setAlpha && self==&n.group && args) {
+                if (!ignoreWrite) n.alpha=*static_cast<float *>(*args);
+                ++writes;
+                return nullptr;
+            }
             if (method==m.component && self==&n.go && args && *args==&key && key=="TextMeshProUGUI")
                 return &n.text;
             if (method==m.name && (self==&n.text || self==&n.transform)) return &n.name;
@@ -150,6 +166,8 @@ struct World {
         return nullptr;
     }
 };
+
+#include "uid_hud.h"
 
 bool discovery() {
     World w;
@@ -354,7 +372,8 @@ bool alive_error() {
 
 int main() {
     bool ok=true;
-    for (auto test:{discovery,paths_and_restore,names_and_reuse,lifetime,invocation_errors,parent_error,alive_error})
+    for (auto test:{discovery,paths_and_restore,names_and_reuse,lifetime,invocation_errors,parent_error,alive_error,
+                    hud_visibility,hud_input})
         if (!test()) ok=false;
     return ok?0:1;
 }

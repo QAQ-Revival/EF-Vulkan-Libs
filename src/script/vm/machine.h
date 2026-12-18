@@ -9,6 +9,7 @@
 namespace ef::script {
 struct Machine {
     Program program;
+    NativeOptions options;
     Frame frame;
     struct Transition {float from,to,start;KeyTiming timing;};
     struct Override {const Key *owner;float previous;};
@@ -105,8 +106,8 @@ struct Machine {
         std::shared_ptr<const Glow> effects;
         std::optional<bool> noFade;
         bool applied{};
-        bool bind(const Input &input,DrawSlots *slots) const;
-        void capture(const Input &input,Packet &packet);
+        bool bind(const Input &input,DrawSlots *slots,const NativeOptions &options) const;
+        void capture(const Input &input,Packet &packet,const NativeOptions &options);
     };
     struct NativeMaterial : AppliedMaterial {
         std::array<View,3> pending;

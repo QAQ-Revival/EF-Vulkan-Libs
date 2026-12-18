@@ -147,6 +147,7 @@ class Controller {
     float hoverSince{};
 public:
     explicit Controller(Definition definition);
+    const auto &bindings() const {return model.bindings;}
     void hide(Focus &focus) noexcept;
     Status status(const Focus &focus) const noexcept;
     Result update(const Input &input,Focus &focus,std::span<const float> values);

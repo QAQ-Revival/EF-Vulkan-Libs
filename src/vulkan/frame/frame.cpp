@@ -135,6 +135,7 @@ static void present_scripts() {
         rt->hunting.advance(rt->frame-1,rt->log,focused,control && pressed(VK_F8),control && pressed(VK_F9));
     }
     reload_scripts(reload);
+    uid::sample_hud(f);
     const auto before=rt->scripts.stats().keyActivations;
     rt->scripts.present(f);
     if (menuEdge) {

@@ -1,0 +1,90 @@
+#include "script/scripts.h"
+#include <fstream>
+#include <iostream>
+
+using namespace ef;
+namespace fs=std::filesystem;
+#define CHECK(x) do {if (!(x)) {std::cerr<<"Failed line "<<__LINE__<<": "<<#x<<" "<<vm.diagnostics(4)<<"\n";return 1;}}while(0)
+
+int main() {
+    const auto root=fs::absolute("native-options-case"),dir=root/"Mods";
+    fs::create_directories(dir);
+    std::ofstream(dir/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,glow,cutout,rain,translucent-draws,menu\nentry=a.ini\n";
+    std::ofstream(dir/"a.efvk")<<R"ini([Constants]
+global $flag=0
+[NativeMenuOne]
+active=1
+design=1000,500
+toggle=f8
+button=1,50,50,90,80,none,NativeActionTest
+[NativeActionTest]
+cycle=$flag,2
+[ResourceSample]
+filename=material.dds
+[TextureOverrideCombined]
+hash=abc12345
+handling=skip
+material.diffuse=ResourceSample
+material.rain=ResourceSample
+material=textures
+material.glow=ResourceSample
+material.cutout=ResourceSample
+material=effects
+drawindexed.translucent=3,0,0,1,ResourceSample,3,0
+drawindexed.translucent=3,3,0,0
+[TextureOverrideGlow]
+hash=abc12346
+match_index_count=6
+material.glow=ResourceSample
+material=effects
+[TextureOverrideWater]
+hash=abc12347
+match_index_count=6
+material.rain=ResourceSample
+material=textures
+)ini";
+    Scripts vm;
+    Input in{0xabc12345,6};
+    in.outputs=3;in.translucentLit=in.depth=true;in.pixelViews=8;in.rainSlot=6;in.materials[0]=3;
+    const auto file=root/"ef-vulkan-options.ini";
+    auto load=[&](const std::string &values) {
+        std::ofstream(file,std::ios::binary)<<values;
+        vm.load(dir);
+    };
+    Frame frame{0,0,0,1000,500};
+    auto open=[&] {
+        frame.pressed={};vm.present(frame);
+        frame.pressed=[](std::string_view s){return s=="f8";};
+        vm.present(frame);
+        return !vm.overlay().empty();
+    };
+    for (unsigned mask=0;mask<16;++mask) {
+        const bool glow=mask&1,rain=mask&2,transparent=mask&4,menu=mask&8;
+        auto setting=[](bool on){return on?"on\n":"off\n";};
+        load(std::string("\xef\xbb\xbf[native]\r\n; custom\nhud_key=f7\nmenu = ")+setting(menu)+
+             "glow="+setting(glow)+"rain="+setting(rain)+"translucency="+setting(transparent));
+        CHECK(vm.options().valid && vm.options().hudKey=="f7");
+        CHECK(vm.stats().nativeEntries==1 && !vm.stats().fallbackPacks && open()==menu);
+        for (bool single:{false,true}) {
+            in.singleRainSample=single;
+            auto out=vm.execute(in);
+            CHECK(out.skip && out.draws.size()==1 && !out.failed);
+            const auto &p=out.draws[0];
+            CHECK(p.cutout.data && p.slots.get(DrawSlots::PixelViews,3).data);
+            CHECK(bool(p.opacity)==transparent && bool(p.glow)==glow);
+            CHECK(bool(p.rainSample.data)==(rain && single));
+            CHECK(bool(p.slots.get(DrawSlots::PixelViews,6).data)==(rain && !single));
+            auto implicit=in;
+            implicit.hash=0xabc12346;CHECK(vm.execute(implicit).draws.size()==unsigned(glow));
+            implicit.hash=0xabc12347;CHECK(vm.execute(implicit).draws.size()==unsigned(rain));
+        }
+    }
+    load("[native]\nglow=off\n");
+    CHECK(!vm.options().glow && vm.options().rain && vm.options().hudKey.empty());
+    for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10",
+                         "[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {
+        load(bad);
+        CHECK(!vm.options().valid && !vm.options().glow && vm.options().menu);
+    }
+    CHECK(read_options(root/"missing",vm.options()).glow);
+}

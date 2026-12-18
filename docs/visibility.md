@@ -28,3 +28,22 @@ Each file needs all the keys shown for its section. A malformed file leaves the 
 The runtime identifies nicknames through their page hierarchy. A personal profile takes priority over its enclosing pause menu. Unknown labels and the latency display stay untouched. The runtime reads node names and visibility state only. Verify each page before sharing a recording.
 
 The numeric masks in `UID controls` assign 1 to the watermark, 2 to the pause menu UID, 4 to the card UID, 8 to the menu nickname and 16 to the card nickname. `confirmed` is the latest active set. `seen`, `hiddenReadback` and `restored` accumulate across page transitions with the same selection.
+
+## Native feature settings
+
+Version 0.1.0.206 reads the optional `ef-vulkan-options.ini` file at startup and F10. The same byte limit applies. These are its defaults. Keys can be omitted. An invalid file retains the previous selection.
+
+```ini
+[native]
+hud_key=off
+menu=on
+glow=on
+rain=on
+translucency=on
+```
+
+Choose `f6`, `f7`, `f8` or `f9` for a hold shortcut. A conflicting script or enabled menu takes precedence. Release the key to restore the game interface. Escape, focus loss and reloading also cancel the shortcut. Release the key before using it again.
+
+This control requires an active [Canvas Group](https://docs.unity3d.com/2022.3/Documentation/Manual/class-CanvasGroup.html) at `UINode/UIRoot`. It applies to the group's opacity, including menus in that group. The runtime temporarily omits its own overlay after confirming the opacity change. Input is unchanged. Children that ignore parent groups and UI outside this hierarchy can remain visible. Missing groups and key conflicts appear in the runtime report. The runtime never creates a group or disables a game object.
+
+The other switches affect native commands. Turning off the menu also disables its shortcuts and palette. Glow and rain can be disabled independently. Turning off translucency keeps nonzero draws opaque and preserves material cutouts. Legacy material and menu scripts retain their own controls.

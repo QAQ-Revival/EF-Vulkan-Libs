@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "uid/service.h"
 #include "text_shader.h"
 #include "overlay_bindings.h"
 #include "overlay_targets.h"
@@ -169,7 +170,7 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
 
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     const auto &items=rt->scripts.overlay();
-    if (items.empty()) return {};
+    if (items.empty() || uid::hud_hidden()) return {};
     Timing::Measure timer{rt->metrics.menuCost};
     auto surface=rt->surfaces.find(present.pSwapchains[0]);
     auto q=rt->queues.find(queue);

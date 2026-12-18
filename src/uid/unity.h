@@ -38,9 +38,13 @@ struct UnityScene final : Scene {
         Object limit{},setLimit{},renderer{},cull{},setCull{};
         Object find{},component{};
         Object canvasEvent{},generateMesh{};
+        Object alpha{},setAlpha{},enabled{};
     } methods;
     bool discover(Object domain);
     Object find(Target target) override;
+    Object hud_group();
+    bool group_opacity(Object group,float &alpha);
+    bool set_opacity(Object group,float alpha);
     Target identify_object(Object object) override;
     Weak watch(Object object) override;
     bool resolve(Weak handle,Object &result) override;

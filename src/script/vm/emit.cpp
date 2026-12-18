@@ -72,7 +72,7 @@ void Machine::emit(const Instruction &cmd) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         packet.nonIndexed=nonIndexed;
         capture(packet);
-        if (cmd.op==Op::NativeTranslucent && input->depth && (alpha<1 || cmd.b) &&
+        if (cmd.op==Op::NativeTranslucent && options.translucency && input->depth && (alpha<1 || cmd.b) &&
             ((input->translucentLit && (input->outputs==1 || input->outputs==3)) ||
              (input->translucentShadow && !input->outputs))) {
             // A shadow consumes the mask immediately. A lit draw remains
