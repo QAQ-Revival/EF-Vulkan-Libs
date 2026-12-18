@@ -2,21 +2,6 @@
 #include <algorithm>
 
 namespace ef::script {
-// A callback may read its original VS slot directly or through a true
-// reference. A copied resource or a different window is not that slot.
-View Machine::identity_source(const Address &a) {
-    if (!routedInstance) return source(a);
-    if (a.offset || a.last) return {};
-    const auto &route=*routedInstance;
-    const auto &name=program.symbols[a.name].name;
-    if (name.starts_with("vs-cb")) {
-        if (indexed_slot(a.name,a.index)!=route.config) return {};
-        return view(route.config);
-    }
-    if (!name.starts_with("resource") || a.index || route.original.original<0) return {};
-    return source(a);
-}
-
 namespace {
 bool same_window(const View &v,const View &original,uint64_t revision) {
     if (!v.data || v.data->image || v.data->revision!=revision || v.original!=original.original ||
@@ -28,6 +13,45 @@ bool same_window(const View &v,const View &original,uint64_t revision) {
            v.data->bindingOffset==original.data->bindingOffset &&
            v.data->bindingLength==original.data->bindingLength;
 }
+
+bool overlaps(const View &a,const View &b) {
+    if (a.data==b.data || (a.data->bytes && a.data->bytes==b.data->bytes)) return true;
+    if (!a.data->bufferSerial || a.data->bufferSerial!=b.data->bufferSerial) return false;
+    auto &x=*a.data,&y=*b.data;
+    if (!x.bindingLength || !y.bindingLength) return true;
+    return x.bindingOffset<=y.bindingOffset?y.bindingOffset-x.bindingOffset<x.bindingLength:
+                                         x.bindingOffset-y.bindingOffset<y.bindingLength;
+}
+}
+
+// A callback may read its original VS slot directly or through a true
+// reference. A copied resource or a different window is not that slot.
+View Machine::identity_source(const Address &a,bool inlinePose) {
+    if (!routedInstance) return source(a);
+    if (a.offset || a.last) return {};
+    const auto &route=*routedInstance;
+    const auto &name=program.symbols[a.name].name;
+    if (inlinePose) {
+        // A constant palette describes one actor. Its four header rows
+        // are not the instance record from which the router got ownership.
+        if (input->instances!=1 || route.ordinal || !input->resolve ||
+            program.symbols[route.config].name!="vs-cb2" || !name.starts_with("vs-cb")) return {};
+        const auto id=indexed_slot(a.name,a.index);
+        const auto &binding=program.symbols[id].name;
+        if (binding!="vs-cb3" && binding!="vs-cb4") return {};
+        const auto original=input->resolve(binding);
+        if (!original.data || original.data->image || overlaps(route.original,original)) return {};
+        const auto expected=DrawSlots::source_slot(DrawSlots::VertexConstants,binding.back()-'0');
+        if (original.original>=0 && original.original!=expected) return {};
+        const auto active=view(id);
+        return same_window(active,original,original.data->revision)?active:View{};
+    }
+    if (name.starts_with("vs-cb")) {
+        if (indexed_slot(a.name,a.index)!=route.config) return {};
+        return view(route.config);
+    }
+    if (!name.starts_with("resource") || a.index || route.original.original<0) return {};
+    return source(a);
 }
 
 std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &event) {
@@ -50,9 +74,10 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
     if (routedInstance) {
         const auto &route=*routedInstance;
         auto it=identities.find(id);
+        const bool inlinePose=event.source==rig::Source::Constant && op.identityConfig.name;
         if (route.layout!=id || event.drawIndex!=route.ordinal || it==identities.end() ||
             it->second.generations[route.slot]!=route.generation ||
-            !same_window(event.config,route.original,route.revision) ||
+            !event.config.data || (!inlinePose && !same_window(event.config,route.original,route.revision)) ||
             !same_window(positions,route.original,route.revision)) return {};
         const auto at=route.ordinal*stride+position;
         if (config.size()<at+sizeof(route.position)) return {};

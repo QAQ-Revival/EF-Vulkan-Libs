@@ -45,7 +45,7 @@ struct Machine {
         std::array<float,3> position;
     };
     std::optional<RoutedInstance> routedInstance;
-    View identity_source(const Address &a);
+    View identity_source(const Address &a,bool inlinePose=false);
     void query_identity(Id query);
     void resolve_routes();
     void lookup_records(Id layout,std::span<rig::Observation> records,std::span<rig::Identity> result) const;

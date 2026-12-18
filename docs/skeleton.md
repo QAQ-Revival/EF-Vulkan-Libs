@@ -112,6 +112,8 @@ drawindexed=6,0,0
 
 The route supplies the confirmed slot and its generation for the duration of this callback. An import must agree on layout, record, original buffer window and root position. A direct reference with the original source identity is valid. A copy, subrange or different slot cannot borrow the claim. Editing the script's slot variable cannot redirect the import. The import adds no identity evidence and does not refresh any track. Outside the callback, normal automatic imports still require the whole batch to resolve.
 
+For exactly one incoming record, a separate inline pose can use the original VS CB3 or CB4 while the route reads identity from CB2. Add `identity-config` to the manifest and explicitly name CB2 in the last field. For example, `skeleton=NativeSkeletonBody,0,0,auto,$record,vs-cb4,constant,1,vs-cb2` reads bones from CB4 and position from CB2. Replaced, copied or overlapping windows, and multi-record constant poses keep the original draw.
+
 `skeleton.lookup` only writes its result variable. It leaves the current pose and stored matrices untouched.
 
 ## Pose availability and hidden components
