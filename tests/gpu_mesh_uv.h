@@ -8,13 +8,20 @@
 struct MeshMaskFixture {
     VkPipeline colour{},depth{};
 
-    static void write(unsigned hash) {
+    static void write(unsigned hash,unsigned shadowHash) {
         const float uv[]{0,0,1,0,.5f,1};
         std::ofstream("gpu-case/Mods/cutout.vb",std::ios::binary).write(reinterpret_cast<const char *>(uv),sizeof(uv));
         std::ofstream("gpu-case/Mods/emission.efvk",std::ios::app)<<"\n[TextureOverrideMeshUV]\nhash="
             <<std::hex<<std::setfill('0')<<std::setw(8)<<hash<<R"(
 match_first_index=30
 match_index_count=3
+run=CommandListMaskedPart
+[TextureOverrideMeshUVShadow]
+hash=)"<<std::setw(8)<<shadowHash<<R"(
+match_first_index=9
+match_index_count=3
+run=CommandListMaskedPart
+[CommandListMaskedPart]
 if first_instance==7 || first_instance==8
     handling=skip
     vb1=ref ResourceMaskCoords
@@ -48,6 +55,9 @@ stride=8
         info.pStages=stages;
         VkPipelineDepthStencilStateCreateInfo depthState{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         for (bool onlyDepth:{false,true}) {
+            // The high detail colour pass pads the same float2 to 12
+            // bytes. The shadow uses the unchanged 8-byte coordinates.
+            bindings[1].stride=onlyDepth?8:12;
             const auto code=onlyDepth?
                 "float4 main(float2 p:POSITION,float2 u:TEXCOORD0,float2 q:TEXCOORD1):SV_Position"
                 "{return float4((p+q)*.5,abs(u.x)*.25,1);}":
@@ -77,7 +87,9 @@ stride=8
         onCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,onlyDepth?depth:colour);
         for (unsigned i=0;i<(onlyDepth?3u:1u);++i) {
             vkCmdBeginQuery(cmd,pool,query+i,0);
-            onCmdDrawIndexed(cmd,3,1,30,0,i==1?8:7);
+            // The last shadow has a different game LOD and the same Mod
+            // mesh. The middle shadow still has a different mask.
+            onCmdDrawIndexed(cmd,3,1,i==2?9:30,0,i==1?8:7);
             vkCmdEndQuery(cmd,pool,query+i);
         }
     }

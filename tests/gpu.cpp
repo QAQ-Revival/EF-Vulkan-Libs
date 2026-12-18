@@ -239,7 +239,7 @@ ${end} = OpLabel\n
 )";
     GlowFixture glow;
     glow.write(ef::crc32c(indices+9,6),retain);
-    MeshMaskFixture::write(ef::crc32c(indices+30,6));
+    MeshMaskFixture::write(ef::crc32c(indices+30,6),ef::crc32c(indices+9,6));
     custom_graphics_fixture(ef::crc32c(indices+30,6));
     mask_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     fade_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));

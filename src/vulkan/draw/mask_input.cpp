@@ -15,29 +15,37 @@ struct MeshUV {
 
 // Require an actual mesh override. Pointer reuse alone cannot revive
 // evidence after a resource was replaced or its recording was released.
-std::optional<MeshUV> mesh(const GraphicsPipeline &g,const Input &in,const Packet &p,const BatchDraw &draw) {
+std::optional<MeshUV> mesh(const GraphicsPipeline &g,const Packet &p,const BatchDraw &draw) {
     const auto &ib=p.slots.ib,&vb=p.slots.vb[1];
     if (!g.recipe || !g.perVertex[1] || g.vs.complexIO || g.vs.inputFormat[1]!=VK_FORMAT_R32G32_SFLOAT ||
         !ib.data || ib.original>=0 || !vb.data || vb.original>=0 || !p.cutout.data ||
         !draw.ib.buffer || !draw.vb[1].buffer || draw.maxVertex<0 || draw.nonIndexed) return {};
     const auto stride=draw.stride[1]?u32(draw.stride[1]):g.stride[1];
-    if (!stride || stride!=vb.data->stride || (vb.data->sourceStride && vb.data->sourceStride!=stride))
+    // prepare_packet can pad or trim VB1 for this pipeline. View::repack
+    // copies the smaller prefix of each vertex. Only that prefix can be
+    // evidence. The special 4-byte source path never performs a repack.
+    const auto source=vb.data->stride;
+    if (!source || (vb.data->sourceStride && vb.data->sourceStride!=source) ||
+        (source==4 && stride!=source))
         return {};
     const auto *input=g.recipe->snapshot.info.pVertexInputState;
     if (!input || input->pNext || !input->pVertexAttributeDescriptions) return {};
     for (auto &a:std::span(input->pVertexAttributeDescriptions,input->vertexAttributeDescriptionCount)) {
         if (a.location!=1 || a.binding!=1 || a.offset) continue;
-        if ((a.format!=VK_FORMAT_R32G32_SFLOAT || stride<8) &&
-            (a.format!=VK_FORMAT_R16G16_SFLOAT || stride<4)) return {};
-        return MeshUV{{in.hash,draw.draw.first,draw.draw.count,draw.draw.base,
+        const auto prefix=std::min(source,stride);
+        if ((a.format!=VK_FORMAT_R32G32_SFLOAT || prefix<8) &&
+            (a.format!=VK_FORMAT_R16G16_SFLOAT || prefix<4)) return {};
+        // Colour and shadow LODs can have different original IB hashes.
+        // The replacement indices, coordinates and mask must all agree.
+        return MeshUV{{ib.index_width(),draw.draw.first,draw.draw.count,draw.draw.base,
                        uintptr_t(ib.data.get()),ib.offset,uintptr_t(vb.data.get()),vb.offset,
-                       uintptr_t(p.cutout.data.get()),p.cutout.viewFormat},a.format,stride};
+                       uintptr_t(p.cutout.data.get()),p.cutout.viewFormat},a.format,source};
     }
     return {};
 }
 }
 
-void note_mask_uv(GraphicsPipeline &g,const Input &in,const Packet &p,const BatchDraw &draw) {
+void note_mask_uv(GraphicsPipeline &g,const Packet &p,const BatchDraw &draw) {
     if (!g.recipe || g.vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT ||
         g.ps.inputFormat[0]!=VK_FORMAT_R32G32_SFLOAT || g.ps.complexIO) return;
     auto &recipe=*g.recipe;
@@ -52,7 +60,7 @@ void note_mask_uv(GraphicsPipeline &g,const Input &in,const Packet &p,const Batc
         }
     }
     if (!*recipe.forwardsMaskUV) return;
-    auto uv=mesh(g,in,p,draw);
+    auto uv=mesh(g,p,draw);
     if (!uv) return;
     auto &proofs=rt->desc.maskInputs;
     auto it=proofs.find(uv->key);
@@ -67,8 +75,8 @@ void note_mask_uv(GraphicsPipeline &g,const Input &in,const Packet &p,const Batc
     proofs[uv->key]={p.slots.ib.data,p.slots.vb[1].data,p.cutout.data,uv->format,uv->stride};
 }
 
-bool has_mask_uv(const GraphicsPipeline &g,const Input &in,const Packet &p,const BatchDraw &draw) {
-    auto uv=mesh(g,in,p,draw);
+bool has_mask_uv(const GraphicsPipeline &g,const Packet &p,const BatchDraw &draw) {
+    auto uv=mesh(g,p,draw);
     if (!uv) return false;
     const auto &proofs=rt->desc.maskInputs;
     auto it=proofs.find(uv->key);

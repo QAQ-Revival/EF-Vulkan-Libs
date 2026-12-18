@@ -157,7 +157,7 @@ void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &in
     if (packet.cutout.data && !layout.ps.outputs && !layout.ps.uv0 && !layout.vs.outputFormat[0]) {
         // A private vertex variant can only be reused for a draw with
         // its own evidence, even after the pipeline was built successfully.
-        if (!input.depth || input.outputs || !has_mask_uv(layout,input,packet,draw)) {
+        if (!input.depth || input.outputs || !has_mask_uv(layout,packet,draw)) {
             ++rt->metrics.unavailableCutouts;
             rt->metrics.cutoutMisses.note(input,layout,draw.wide,CutoutError::MeshUV);
             return;
@@ -179,7 +179,7 @@ void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &in
     if (packet.cutout.data) {
         if (bound) {
             ++rt->metrics.cutouts;
-            if (input.outputs && layout.ps.uv0) note_mask_uv(layout,input,packet,draw);
+            if (input.outputs && layout.ps.uv0) note_mask_uv(layout,packet,draw);
         }
         else {
             ++rt->metrics.unavailableCutouts;

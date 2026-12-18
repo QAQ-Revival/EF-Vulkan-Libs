@@ -82,7 +82,7 @@ Some vertex-only overrides declare an extra float2 that feeds a secondary textur
 
 If the game optimises away the normal dot product, an exact duplicate attribute can establish the same input bytes. This requires matching offset, binding and format in a supported packed or repeated coordinate layout. The override must still compute the normal. A forwarded coordinate may be copied or reconstructed from its original X and Y lanes in order. Swizzled and transformed values do not qualify.
 
-If both depth stages omit UV0, the renderer can forward an existing float2 vertex input to the mask shader. A successful colour pass must have used a direct copy of that coordinate with the same mesh, UV view, draw range, format, stride and mask. The evidence is checked for every draw and cleared on reload. Missing evidence leaves the original depth behaviour in place and is reported as `missing-mesh-uv`.
+If both depth stages omit UV0, the renderer can forward an existing float2 vertex input to the mask shader. A successful colour pass must have copied that coordinate directly with the same replacement index buffer, UV view, draw range, attribute format and mask. The game may select different original LODs. Padding or trimming the end of each vertex is allowed only when the complete UV pair survives at offset zero. Evidence is checked on each draw and cleared on reload. Missing evidence preserves the original depth behaviour and is reported as `missing-mesh-uv`.
 
 ## Vertex normal selection
 
