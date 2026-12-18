@@ -47,3 +47,5 @@ Choose `f6`, `f7`, `f8` or `f9` for a hold shortcut. A conflicting script or ena
 This control requires an active [Canvas Group](https://docs.unity3d.com/2022.3/Documentation/Manual/class-CanvasGroup.html) at `UINode/UIRoot`. It applies to the group's opacity, including menus in that group. The runtime temporarily omits its own overlay after confirming the opacity change. Input is unchanged. Children that ignore parent groups and UI outside this hierarchy can remain visible. Missing groups and key conflicts appear in the runtime report. The runtime never creates a group or disables a game object.
 
 The other switches affect native commands. Turning off the menu also disables its shortcuts and palette. Glow and rain can be disabled independently. Turning off translucency keeps nonzero draws opaque and preserves material cutouts. Legacy material and menu scripts retain their own controls.
+
+Version 0.1.0.209 also accepts `proportions=on` (default) or `proportions=off`. Off selects [author-defined height and head defaults](skeleton.md#author-defaults) in participating packs without changing saved slider values.

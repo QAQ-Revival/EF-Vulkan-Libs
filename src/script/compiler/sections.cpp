@@ -171,6 +171,11 @@ void Compiler::load_file(const File &f) {
     for (const auto &s:f.sections) {
         ++program.stats.sections;
         locals.clear();
+        proportionScope=nullptr;
+        if (f.proportionSections) {
+            auto found=f.proportionSections->find(s.name);
+            if (found!=f.proportionSections->end()) proportionScope=&found->second;
+        }
         if (native && s.name.starts_with("nativeskeleton")) {load_skeleton(s);continue;}
         if (native && s.name.starts_with("nativemenu")) {load_menu(f,s);continue;}
         if (s.name.starts_with("resource")) { load_resource(s,f.dir); continue; }
@@ -212,6 +217,7 @@ void Compiler::load_file(const File &f) {
         }
     }
     uidSkips.clear();
+    proportionScope=nullptr;
     const bool owned=program.stats.nativeTranslucency;
     init_translucency(f);
     if (!owned && program.stats.nativeTranslucency) {

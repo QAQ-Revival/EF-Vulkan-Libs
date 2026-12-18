@@ -72,6 +72,18 @@ struct Compiler::Parser {
         }
         bool exists=eat("@");
         string n=name();
+        if (n=="proportion" && !exists && eat("(")) {
+            const auto source=name();
+            if (!compiler.native || !source.starts_with('$') || source.size()<2 || !eat(")"))
+                throw Fault{"proportion requires a native scalar variable"};
+            const auto id=compiler.resolve(source);
+            auto &program=compiler.program;
+            if (!program.symbols[id].name.starts_with('$')) throw Fault{"local proportion source"};
+            const auto reference=program.expr({Code::Value,id});
+            program.proportionReads.push_back(reference);
+            program.stats.features.proportionControls=true;
+            return reference;
+        }
         Id index=0;
         if (eat("[")) {
             index=parse();
@@ -101,7 +113,13 @@ struct Compiler::Parser {
             compiler.program.args.push_back(a);
             return compiler.program.expr({property?Code::Query:Code::Func,id,method,Id(compiler.program.args.size()-1),float(index)});
         }
-        return compiler.program.expr({index?Code::Index:Code::Value,id,index});
+        const auto reference=compiler.program.expr({index?Code::Index:Code::Value,id,index});
+        if (!index && compiler.proportionScope &&
+            compiler.proportionScope->contains(compiler.program.symbols[id].name)) {
+            compiler.program.proportionReads.push_back(reference);
+            compiler.program.stats.features.proportionControls=true;
+        }
+        return reference;
     }
     Id parse(int priority=1) {
         if (++depth>64) throw Fault{"expression depth"};

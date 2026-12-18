@@ -97,6 +97,8 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.sparseShape && !features.sparseShape) return "missing sparse-shape-keys capability";
             if (candidate.stats.features.quantizedShape && !features.quantizedShape) return "missing quantized-shape-keys capability";
             if (candidate.stats.features.proportions && !features.proportions) return "missing proportions capability";
+            if (candidate.stats.features.proportionControls && !features.proportionControls)
+                return "missing proportion-controls capability";
             if (candidate.stats.features.menu && !features.menu) return "missing menu capability";
             if (candidate.stats.features.menuActions && !features.menuActions) return "missing menu-actions capability";
             if (candidate.stats.features.menuInput && !features.menuInput) return "missing menu-input capability";

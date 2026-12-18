@@ -23,6 +23,8 @@ struct Manifest {
     std::vector<fs::path> members;
     std::map<fs::path,std::vector<fs::path>> parts;
     JoinedEntries joined;
+    ProportionFiles scoped;
+    std::map<std::wstring,fs::path> shared;
     MaterialFeatures features;
     string read(const fs::path &path,const NativeFiles &available) {
         std::ifstream in(path);
@@ -61,6 +63,7 @@ struct Manifest {
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="sparse-shape-keys" && !features.sparseShape) features.sparseShape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;
+                    else if (feature=="proportion-controls" && !features.proportionControls) features.proportionControls=true;
                     else if (feature=="menu" && !features.menu) features.menu=true;
                     else if (feature=="menu-actions" && !features.menuActions) features.menuActions=true;
                     else if (feature=="menu-input" && !features.menuInput) features.menuInput=true;
@@ -71,6 +74,24 @@ struct Manifest {
                     else if (feature=="entry-parts" && !allowParts) allowParts=true;
                     else if (feature=="camera-fade" && !features.cameraFade) features.cameraFade=true;
                     else return "unsupported capability "+feature;
+                }
+            } else if (field=="proportion_read") {
+                auto args=split(value);
+                if (args.size()<3) return "incomplete proportion_read";
+                const auto target=asset(path.parent_path(),path.parent_path(),args.front());
+                const auto ext=lower(utf(target.extension()));
+                auto file=available.find(key(target));
+                if ((ext!=".ini" && ext!=".vkini") || file==available.end()) return "missing shared proportion script";
+                if (shared.emplace(file->first,file->second).second) members.push_back(file->second);
+                const auto section=lower(args[1]);
+                if (section!="present" && !section.starts_with("commandlist") && !section.starts_with("customshader"))
+                    return "invalid proportion_read section";
+                auto &variables=scoped[file->first][section];
+                for (size_t i=2;i<args.size();++i) {
+                    auto symbol=lower(args[i]);
+                    if (!symbol.starts_with("$\\") || symbol.find('\\',2)==string::npos || symbol.back()=='\\' ||
+                        symbol.find_first_of(" \t!+-*/%<>|&^=,()[]~")!=string::npos || !variables.insert(symbol).second)
+                        return "invalid or duplicate proportion_read variable";
                 }
             } else if (field=="entry" || field=="part") {
                 auto logical=asset(path.parent_path(),path.parent_path(),value);
@@ -89,11 +110,25 @@ struct Manifest {
         }
         if (!in.eof() || !version || !requiresTextures || scripts.empty()) return "incomplete manifest";
         if (!parts.empty() && !allowParts) return "missing entry-parts capability";
+        if (!scoped.empty() && !features.proportionControls) return "missing proportion-controls capability";
         return {};
     }
     // Resolve every part in the enabled package before any bytes can be
     // used. Validation and the actual compiler share this immutable text.
     string assemble() {
+        if (!shared.empty()) {
+            for (auto script:scripts) for (auto ext:{".ini",".vkini"})
+                if (shared.contains(key(script.replace_extension(ext)))) return "proportion_read targets a native entry";
+            for (const auto &[id,path]:shared) {
+                auto file=read_file(path,path.parent_path(),joined);
+                if (!file.enabled) return "invalid proportion include condition";
+                if (!*file.enabled) continue;
+                for (const auto &[name,variables]:scoped.at(id)) {
+                    if (std::count_if(file.sections.begin(),file.sections.end(),
+                        [&](const Section &s){return s.name==name;})!=1) return "missing or ambiguous proportion section "+name;
+                }
+            }
+        }
         for (const auto &[entry,files]:parts) {
             auto &text=joined[entry];
             auto append=[&](const fs::path &path,bool part) {
@@ -169,6 +204,7 @@ Entries scan_directory(const fs::path &directory,bool native,const Exclusions &e
             auto sibling=path;
             if (name.ends_with(".ini") && !exclude.matches(name.substr(0,name.size()-4)+".vkini") &&
                 fs::is_regular_file(sibling.replace_extension(".vkini"),ec)) continue;
+            if (native) available.emplace(key(path),path);
             result.files.push_back(path);
         }
     }
@@ -193,6 +229,7 @@ Entries scan_directory(const fs::path &directory,bool native,const Exclusions &e
         }
         result.packages.at(key(path.parent_path()))=true;
         result.joined.merge(package.joined);
+        result.proportionFiles.merge(package.scoped);
         for (const auto &script:package.scripts) {
             auto logical=script;
             result.replacements.emplace(key(logical.replace_extension(".ini")),script);

@@ -190,7 +190,7 @@ struct Symbol {
     Id alias{};
     View resource;
     bool assigned{},persist{};
-    bool savedValue{},savedBinding{},passId{};
+    bool savedValue{},savedBinding{},passId{},hasDefault{};
 };
 struct NativeMenu {
     menu::Controller controller;
@@ -219,6 +219,7 @@ struct Program {
     std::vector<IdentityQuery> identityQueries;
     std::vector<Shape> shapes;
     std::vector<Proportions> proportions;
+    std::vector<Id> proportionReads;
     std::unordered_set<uint64_t> computeExtents;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;

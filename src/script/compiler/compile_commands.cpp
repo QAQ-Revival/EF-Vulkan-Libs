@@ -203,7 +203,9 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 if (dst.last && dst.last!=allElements) throw Fault{"variable pool range"};
                 if (passId) program.symbols[dst.name].passId=program.stats.features.posePass=true;
                 if (keep) program.symbols[dst.name].persist=true;
-                code.push_back({dst.last?Op::FillPool:dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
+                const auto op=dst.last?Op::FillPool:dst.index?Op::SetPool:Op::Set;
+                const bool initial=op==Op::Set && global && section.name=="constants" && !after;
+                code.push_back({op,dst.name,expression(value),initial?1u:dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||
                        key=="ib" || key=="this" || key.starts_with("ps-") || key.starts_with("vs-") ||
                        key.starts_with("cs-") || key.starts_with("gs-t") || key.starts_with("o[") || slot(key,"o",8)>=0 || key=="od") {

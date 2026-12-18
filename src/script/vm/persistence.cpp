@@ -37,6 +37,15 @@ void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy
         budget=500000;
         try { run(id); } catch (const Fault &e) {record_fault(e.what);}
     }
+    // Every selected expression has its own ID. Freeze these reads once,
+    // before either save layer is read. The underlying variables and other
+    // reads (including menu sliders and dirty-state writes) remain live.
+    if (!options.proportions) for (auto id:program.proportionReads) {
+        auto &e=program.exprs.at(id);
+        const auto &source=program.symbols.at(e.a);
+        if (source.hasDefault && !source.passId && std::isfinite(source.val))
+            e=Expr{Code::Num,0,0,0,source.val};
+    }
     // DX11 and the bridge own user_config. Only the native overlay is writable.
     for (bool native:{false,true}) {
         const auto file=native?root/"ef-vulkan-user.ini":legacy_file(root);

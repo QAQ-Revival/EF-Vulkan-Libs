@@ -296,6 +296,39 @@ For base vertex `i`, read the target position at `map[i]`. The value `0xffffffff
 
 ## Height and head proportions
 
+### Author defaults
+
+Version 0.1.0.209 adds the optional `proportion-controls` capability. It selects rendering reads that should use the author's initial values when the user turns off character proportions. Include this capability alongside any existing ones.
+
+```ini
+version=1
+requires=base-textures,proportions,proportion-controls
+entry=Body.ini
+proportion_read=Shared/Model.ini,CommandListRebuild,$\Body\Scale,$\Body\Head
+proportion_read=Shared/Model.ini,Present,$\Body\Scale
+```
+
+Each `proportion_read` line applies to a single section of an enabled INI or VKINI in the same package. Use the actual shared path, section name without brackets and fully qualified scalar variables. The selection includes that section's post phase and leaves called lists and assignment destinations alone. Select only sections where all reads of the named variables are for rendering.
+
+In EFVK entries and their parts, select individual reads with `proportion($variable)`. This allows saved values and rendering defaults to coexist in the same command list.
+
+```ini
+namespace=Body
+[Constants]
+global persist $scale=0.998
+global persist $head=0.95
+
+[CommandListApply]
+$display=$scale
+$renderScale=proportion($scale)
+$headDelta=proportion($head)-0.95
+height=ResourceScaledConfig,vs-cb2,$renderScale,1
+```
+
+When enabled, a selected read returns the ordinary live value. With `proportions=off` under `[native]` in `ef-vulkan-options.ini`, the runtime uses the value after global constants have run and before either user save layer loads. A symbol without an executed global declaration keeps its ordinary value. F10 rebuilds the selection. Mark all dependent cache comparisons, vertex adjustments, configuration and skeleton reads consistently. Leave preset writes, slider display, menu size and mesh calibration unchanged.
+
+### Native transforms
+
 Declare `proportions` for direct transforms. Each operation writes a separate named output, so the input and earlier draw snapshots remain available.
 
 ```ini
