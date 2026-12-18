@@ -183,6 +183,7 @@ add_library(efruntime STATIC
   src/vulkan/api.h
   src/vulkan/analysis/hunting.h src/vulkan/analysis/hunting.cpp
   src/vulkan/analysis/resources.cpp
+  src/vulkan/analysis/colour_output.cpp src/vulkan/analysis/colour_output.h
   src/vulkan/analysis/indirect_capture.cpp src/vulkan/analysis/indirect_capture.h
   src/vulkan/command_buffers.cpp
   src/vulkan/device.cpp

@@ -86,7 +86,7 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
     if (remaining) {
         if (focused) {
             log<<"hunt begin frame="<<frame<<" matches="<<seen<<" records="<<recorded<<" dropped="<<dropped
-               <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<'\n'
+               <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<" filtered="<<filter.filtered()<<'\n'
                <<rows<<"hunt end frame="<<frame<<std::endl;
             --remaining;
         } else remaining=0;

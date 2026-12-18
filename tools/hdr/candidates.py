@@ -93,7 +93,8 @@ def presentation(header, sink):
 class Graph:
     """Index recorded writes once. A view number alone cannot identify a mip."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, require_rgb=False):
+        self.require_rgb = require_rgb
         self.rows = rows
         self.slots = [bindings(row) for row in rows]
         self.writers = defaultdict(list)
@@ -147,11 +148,23 @@ class Graph:
             outputs = [v for s, v in slots.items() if s.startswith("target") and s != "target8"]
             if None in outputs or outputs.count(current) != 1:
                 return finish("unresolved-or-reinterpreted-target")
+            slot = next(s for s, v in slots.items() if s.startswith("target") and s != "target8" and v == current)
+            rgb = row.get("rgb" + slot[6:])
+            if rgb is not None:
+                if rgb not in {"direct", "blend"}:
+                    return finish("unsupported-colour-write")
+                if write == "replace" and rgb != "direct":
+                    return finish("blended-replacement")
+            elif self.require_rgb:
+                return finish("missing-colour-state")
             if not current.fmt or current.fmt in DEPTH:
                 return finish("unknown-or-depth-format")
             if pair:
                 pair.setdefault("producer", seq)
-            result["steps"].append({"seq": seq, "output": current.label, "role": role or "unknown"})
+            step = {"seq": seq, "output": current.label, "role": role or "unknown"}
+            if rgb is not None:
+                step["rgb"] = rgb
+            result["steps"].append(step)
             ps = row.get("ps", "")
             if row.get("suppressed") != "0" or not re.fullmatch(r"[0-9a-fA-F]{1,8}", ps) or not int(ps, 16):
                 checked = False
@@ -231,6 +244,8 @@ def analyse(frame, notes=None, swap=None):
     report = {"frame": int(number), "paths": []}
     if header.get("sample"):
         return dict(report, blocked="ordinary-sample-has-no-image-graph")
+    if header.get("filtered", "0") != "0":
+        return dict(report, blocked="filtered-recording")
     if header.get("dropped") != "0" or header.get("matches") != str(len(rows)):
         return dict(report, blocked="dropped-or-incomplete")
     if any(row.get("seq") != str(i) for i, row in enumerate(rows, 1)):
@@ -243,7 +258,7 @@ def analyse(frame, notes=None, swap=None):
     review = (notes or {}).get(number)
     if review is not None and (not isinstance(review, dict) or review.get("signature") != report["signature"]):
         return dict(report, blocked="different-recording")
-    graph = Graph(rows)
+    graph = Graph(rows, require_rgb="filtered" in header)
     report["paths"] = [graph.walk(v, review or {}, presentation(header, v))
                        for name, v in graph.swaps.items()
                        if swap is None or name == swap]

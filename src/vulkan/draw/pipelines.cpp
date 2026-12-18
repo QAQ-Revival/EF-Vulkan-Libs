@@ -149,6 +149,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             pass=found->second;
             layout.targets=pass->subpasses[info[i].subpass];
         }
+        layout.colour=ColourOutput::inspect(info[i],layout.targets.colors);
         if (const auto *depth=info[i].pDepthStencilState;depth && (!layout.targets.known || layout.targets.depth)) {
             layout.depthTest=depth->depthTestEnable;
             layout.depthWrite=depth->depthWriteEnable;

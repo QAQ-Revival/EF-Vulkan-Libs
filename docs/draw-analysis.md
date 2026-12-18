@@ -60,6 +60,10 @@ Checks accept a named resource, a numeric pool element, IB, VB, a vertex or pixe
 
 ### Capture filters
 
+From 0.1.0.208 each frame header includes `filtered=1` if a selector limited its draws, even if the selector specified zero. The frame count and optional argument readback do not filter draws. Use an unfiltered capture for [scene-colour review](../tools/hdr/README.md).
+
+For every bound colour target, `rgb0` through `rgb7` report the original pipeline's static RGB write state. Values are `direct`, `blend`, `partial`, `disabled`, `logic` and `unknown`. An alpha-only attachment has RGB disabled. Unresolved dynamic write state stays unknown. The value alone cannot prove that a draw covered the entire target. No colour values or screen images are saved.
+
 Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.
 
 Indexed and non-indexed indirect draws can use inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Padding between commands can remain unknown.

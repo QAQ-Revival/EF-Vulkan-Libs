@@ -95,6 +95,10 @@ bool Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawE
         if (!view) continue;
         out<<" target"<<i<<'=';
         image(out,view);
+        if (i<8) {
+            const bool written=p.ps.stage==VK_SHADER_STAGE_FRAGMENT_BIT && (p.ps.outputs&(1u<<i));
+            out<<" rgb"<<i<<'='<<(written?p.colour.name(i):"unknown");
+        }
     }
     stage(out,s,p.vs,"vs");
     stage(out,s,p.ps,"ps");

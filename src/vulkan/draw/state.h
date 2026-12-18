@@ -1,5 +1,6 @@
 #pragma once
 #include "vulkan/resources/descriptors.h"
+#include "vulkan/analysis/colour_output.h"
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
 #include "raster.h"
@@ -51,6 +52,7 @@ struct PipelineRecipe;
 struct GraphicsPipeline {
     RestorePipeline restore;
     PassTargets targets;
+    ColourOutput colour;
     RasterRequirements raster;
     bool depthTest{},depthWrite{},stencil{};
     u32 dynamicDepth{};

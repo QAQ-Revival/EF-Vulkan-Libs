@@ -18,6 +18,9 @@ struct DrawSelector {
     unsigned frames=1;
     bool valid=true;
     bool specific() const {return (ib && count && first) || (vs && ps && count);}
+    bool filtered() const {
+        return ib || vs || ps || count || first || start || instances || width || height || outputs || base || indexed;
+    }
     static DrawSelector parse(std::string_view text);
     bool matches(const CommandState &state,const GraphicsPipeline &pipeline) const;
 };

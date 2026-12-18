@@ -11,6 +11,8 @@ python -B -m unittest discover -s tests -p test_hdr_candidates.py
 
 The default is the last complete frame from the latest launch. Each swapchain image has a separate path.
 
+Version 0.1.0.208 adds `filtered` and an RGB write classification for each observed colour target. The analyser rejects captures with selectors even when a review marks them as complete. A blended write cannot be marked as a replacement. Partial, disabled, logic and unknown writes block the colour path. A direct write still needs review for geometry coverage, subpass loads, depth and shader discards. Older logs keep the manual review path.
+
 * **blocked** means that a dependency is missing, ambiguous, outside the scene path or unsuitable for comparing highlights. Check the reason, writer history or unresolved slots.
 * **review** identifies a floating-point input that needs independent verification. A missing present, a group result or multiple presentations of the same image cannot establish a unique presentation.
 * **probe** proposes a pair of measurement sites. It requires explicit review, an unfiltered recording and a single matching individual present accepted by the driver. A successful or suboptimal queue result does not prove which pixels appeared on screen.

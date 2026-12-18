@@ -41,6 +41,25 @@ def reviewed(present="result=0"):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_review_cannot_override_a_filter_or_an_incompatible_colour_write(self):
+        frame, notes = reviewed()
+        def analyse():
+            notes["8"]["signature"] = candidates.signature(frame)
+            return candidates.analyse(frame, notes)
+        frame[1]["filtered"] = "1"
+        self.assertEqual(analyse()["blocked"], "filtered-recording")
+        frame[1]["filtered"] = "0"
+        self.assertEqual(analyse()["paths"][0]["reason"], "missing-colour-state")
+        for row in frame[2]:
+            row["rgb0"] = "direct"
+        frame[2][-1]["rgb0"] = "blend"
+        self.assertEqual(analyse()["paths"][0]["status"], "probe")
+        frame[2][1]["rgb0"] = "blend"
+        self.assertEqual(analyse()["paths"][0]["reason"], "blended-replacement")
+        for state in ("disabled", "partial", "logic", "unknown", "unrecognised"):
+            frame[2][1]["rgb0"] = state
+            self.assertEqual(analyse()["paths"][0]["reason"], "unsupported-colour-write")
+
     def test_observed_overrides_only_block_their_colour_path(self):
         frame, notes = reviewed()
         frame[2][1]["action"] = "replace"
