@@ -81,7 +81,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 continue;
             }
             auto [key,value]=pair_of(line);
-            if (key=="hash" || key.starts_with("match_") || key=="filter_index" || key=="lod_alias" ||
+            if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
                 key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
             if (native && (key=="palette.layout" || key=="palette.draw")) {
                 if (section.name!="present" && !section.name.starts_with("commandlist"))

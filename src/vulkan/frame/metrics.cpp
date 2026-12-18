@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "frame.h"
 #include "uid/service.h"
+#include "game/lod_lock.h"
 #include <iomanip>
 #include <algorithm>
 #include <utility>
@@ -12,6 +13,7 @@ void log_frame() {
     if (now - rt->last < seconds(10)) return;
     rt->graphicsCache.checkpoint(rt->device,rt->log,GetTickCount64());
     uid::report(rt->log);
+    lod::report(rt->log);
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
     const auto secondsElapsed=duration<double>(now-rt->last).count();
@@ -49,9 +51,7 @@ void log_frame() {
         <<" ambiguous="<<script.identityAmbiguous<<" recycled="<<script.identityRecycled<<'\n';
     if (script.features.skeleton) rt->log<<"native rig totals imports="<<script.skeletonImports
         <<" reused="<<script.skeletonReuses<<" rejected="<<script.skeletonFallbacks
-        <<" retained="<<script.poseKeeps<<(script.features.lodFill?" lateFills=":"");
-    if (script.features.skeleton && script.features.lodFill) rt->log<<script.lateFills;
-    if (script.features.skeleton) rt->log<<'\n';
+        <<" retained="<<script.poseKeeps<<'\n';
     if (rt->metrics.nativeDraws || rt->metrics.emissions || rt->metrics.unavailableGlow ||
         rt->metrics.glowMisses.has_auxiliary()) {
         rt->log<<"nativeDraws="<<std::exchange(rt->metrics.nativeDraws,0ull)

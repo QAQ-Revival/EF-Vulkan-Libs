@@ -61,7 +61,6 @@ float Machine::read(Id id) {
     }
     if (n.starts_with("dxgi_format_")) return float(format_code(SV(n).substr(12)));
     if (n=="draw_number") return float(serial);
-    if (n=="draw_lod") return float(drawLod);
     if (n=="draw_type" || n=="source_draw_type") {
         if (!input) return 0;
         return (input->vertices?3.f:4.f)+(n=="source_draw_type" && input->indirect?2.f:0.f);

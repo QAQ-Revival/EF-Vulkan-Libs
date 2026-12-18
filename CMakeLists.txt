@@ -139,6 +139,7 @@ add_library(efruntime STATIC
   src/uid/service.cpp src/uid/service.h
   src/uid/hud.cpp src/uid/hud.h
   src/uid/unity.h src/uid/unity_api.cpp src/uid/unity_scene.cpp
+  src/game/lod_lock.cpp src/game/lod_lock.h
 
   src/shader/cutout.cpp
   src/shader/shadow_coverage.cpp
@@ -305,7 +306,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_fill lod_alias rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

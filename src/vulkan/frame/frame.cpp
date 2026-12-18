@@ -2,6 +2,7 @@
 #include "vulkan/hooks.h"
 #include "frame.h"
 #include "uid/service.h"
+#include "game/lod_lock.h"
 #include "vulkan/slot.h"
 #include <Xinput.h>
 #include <algorithm>
@@ -81,7 +82,10 @@ static void present_scripts() {
     DWORD owner=0;
     if (hwnd) GetWindowThreadProcessId(hwnd,&owner);
     const bool focused=owner==GetCurrentProcessId();
-    if (focused) uid::on_frame();
+    if (focused) {
+        uid::on_frame();
+        lod::on_frame();
+    }
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
     f.focused=focused;

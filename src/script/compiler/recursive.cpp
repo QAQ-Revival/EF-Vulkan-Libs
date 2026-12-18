@@ -64,7 +64,7 @@ void order_recursive(std::vector<fs::path> &paths) {
     for (size_t i=0;i<items.size();++i) paths[i]=std::move(items[i].path);
 }
 
-RecursiveIncludes::RecursiveIncludes(const Path &mods):root(mods.parent_path()),modsFolder(mods) {
+RecursiveIncludes::RecursiveIncludes(const Path &mods):root(mods.parent_path()) {
     auto main=read_file(root/"d3dx.ini",root,{});
     std::vector<string> configured;
     for (const auto &section:main.sections) {
@@ -137,16 +137,6 @@ void RecursiveIncludes::walk(const std::function<void(const File &)> &visit,std:
         if (!loaded.insert(key).second) return;
         auto file=read_file(path,root,entries.joined);
         file.nativePackage=entries.native_package(key);
-        if (file.nativePackage) {
-            auto owner=entries.package_of(key);
-            auto base=modsFolder.native();
-            std::transform(base.begin(),base.end(),base.begin(),::towlower);
-            if (owner.size()>base.size()+1 && owner.starts_with(base)) {
-                owner.erase(0,base.size()+1);
-                std::replace(owner.begin(),owner.end(),L'\\',L'/');
-                file.package=utf(fs::path(owner));
-            }
-        }
         if (file.nativePackage && !file.native) {
             auto selected=entries.proportionFiles.find(key);
             if (selected!=entries.proportionFiles.end()) file.proportionSections=&selected->second;

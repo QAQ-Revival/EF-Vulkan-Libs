@@ -4,7 +4,6 @@
 #include "efmi/core_kernels.h"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <utility>
 
 namespace ef::rig {
@@ -45,66 +44,6 @@ bool prepare(Layout &layout) {
     return true;
 }
 
-u32 width_of(const Data &data) {
-    return data.format=="r8_uint"?1u:data.format=="r16_uint"?2u:data.format=="r32_uint"?4u:
-        data.format.empty() && data.stride==2?2u:data.format.empty() && data.stride==4?4u:0u;
-}
-u32 entry(std::span<const unsigned char> bytes,u32 width,u32 index) {
-    u32 value=0;
-    std::memcpy(&value,bytes.data()+size_t(index)*width,width);
-    return value;
-}
-
-// Same-component reuse becomes a different source index in the remap.
-// Rows from other components are copied after each import instead.
-bool prepare_fills(Layout &layout) {
-    for (auto &part:layout.components) {
-        if (part.fills.size()>part.remaps.size()) return false;
-        part.borrowed.assign(part.remaps.size(),{});
-        for (u32 lod=0;lod<part.fills.size();++lod) {
-            auto &fill=part.fills[lod];
-            if (!fill.data) {fill={};continue;}
-            const auto width=width_of(*fill.data);
-            if (fill.data->image || (width!=2 && width!=4)) return false;
-            fill=fill.copy();
-            if (!fill.data || fill.size()/width<part.count) return false;
-            const auto values=fill.read();
-            const u32 keep=width==2?0xFFFFu:0xFFFFFFFFu;
-            const auto &remap=part.remaps[lod];
-            const auto remapWidth=remap.data?width_of(*remap.data):0;
-            const auto sources=remap.data?remap.read():std::span<const unsigned char>{};
-            std::vector<u32> folded(part.count);
-            for (u32 i=0;i<part.count;++i) folded[i]=remap.data?entry(sources,remapWidth,i):i;
-            bool changed=false;
-            for (u32 i=0;i<part.count;++i) {
-                const auto target=entry(values,width,i);
-                if (target==keep) continue;
-                if (target>=layout.bones || target==part.offset+i) return false;
-                if (target>=part.offset && target<part.offset+part.count) {
-                    // Only a bone that keeps its own matrix can be reused.
-                    if (entry(values,width,target-part.offset)!=keep) return false;
-                    folded[i]=remap.data?entry(sources,remapWidth,target-part.offset):target-part.offset;
-                    changed=true;
-                    continue;
-                }
-                const auto owner=std::find_if(layout.components.begin(),layout.components.end(),[&](const Component &c) {
-                    return target>=c.offset && target<c.offset+c.count;
-                });
-                if (owner==layout.components.end()) return false;
-                part.borrowed[lod].push_back({part.offset+i,target,u32(owner-layout.components.begin())});
-            }
-            if (!changed) continue;
-            View merged{std::make_shared<Data>()};
-            merged.data->format="r32_uint";
-            merged.data->stride=4;
-            merged.data->bytes=std::make_shared<Bytes>(size_t(part.count)*4);
-            std::memcpy(merged.data->bytes->data(),folded.data(),folded.size()*4);
-            part.remaps[lod]=std::move(merged);
-        }
-    }
-    return true;
-}
-
 struct Borrowed {
     Compute &cs;
     ~Borrowed() {cs.cb[0]={};cs.inputs[0]={};}
@@ -137,7 +76,7 @@ bool Skeleton::reset(Layout layout) {
         next->weighted=std::make_unique<WeightedPalette>();
         if (!next->weighted->prepare(layout)) return false;
         layout.weights.clear();
-    } else if (layout.components.empty() || !prepare(layout) || !prepare_fills(layout)) return false;
+    } else if (layout.components.empty() || !prepare(layout)) return false;
     next->last.resize(layout.components.size()*layout.slots);
     const auto rows=implicitRows+2*layout.slots*layout.bones*rowsPerBone;
     auto &cs=next->cs;
@@ -264,52 +203,11 @@ Selection Skeleton::update(const Input &in) {
     if (last.frame!=in.frame) last={in.frame};
     if (selection.written&1) {last.current=in.lod;last.currentScale=in.scale;}
     if (selection.written&2) {last.history=in.lod;last.historyScale=in.scale;}
-    const auto late=borrow(in,selection.written,base,poseRows);
     auto result=selected(in.frame,*in.slot,in.component);
     result.status=Status::Imported;
     result.written=selection.written;
     result.shortSource=selection.shortSource;
-    result.lateRows=late;
     return result;
-}
-
-// Copy borrowed rows into this component, then refresh components that
-// borrowed from it earlier in the frame. Only matching frames, lanes and
-// scales are used. Returns the bones still waiting for their supplier.
-u32 Skeleton::borrow(const Input &in,u32 written,u32 base,u32 poseRows) {
-    auto &layout=state->layout;
-    auto &bytes=*state->cs.uav[0].data->bytes;
-    const auto slots=layout.slots;
-    auto ready=[&](u32 component,u32 lane,u32 &lod) {
-        const auto &last=state->last[size_t(component)*slots+*in.slot];
-        lod=lane?last.history:last.current;
-        return last.frame==in.frame && lod!=UINT32_MAX && (lane?last.historyScale:last.currentScale)==in.scale;
-    };
-    auto copy=[&](const Component::Borrow &b,u32 lane) {
-        const auto lanes=size_t(base)+size_t(lane)*poseRows;
-        std::memcpy(bytes.data()+(lanes+size_t(b.bone)*rowsPerBone)*rowBytes,
-                    bytes.data()+(lanes+size_t(b.source)*rowsPerBone)*rowBytes,rowsPerBone*rowBytes);
-    };
-    u32 late=0;
-    const auto &part=layout.components[in.component];
-    if (in.lod<part.borrowed.size())
-        for (const auto &b:part.borrowed[in.lod])
-            for (u32 lane=0;lane<2;++lane) {
-                if (!(written&(1u<<lane))) continue;
-                u32 lod{};
-                if (ready(b.component,lane,lod)) copy(b,lane);
-                else ++late;
-            }
-    for (u32 k=0;k<layout.components.size();++k) {
-        if (k==in.component) continue;
-        const auto &other=layout.components[k];
-        for (u32 lane=0;lane<2;++lane) {
-            u32 lod{};
-            if (!(written&(1u<<lane)) || !ready(k,lane,lod) || lod>=other.borrowed.size()) continue;
-            for (const auto &b:other.borrowed[lod]) if (b.component==in.component) copy(b,lane);
-        }
-    }
-    return late;
 }
 
 View Skeleton::record() const {

@@ -12,7 +12,6 @@ struct File {
     bool native{};
     std::optional<bool> enabled=true;
     bool nativePackage{};
-    string package; // Manifest folder relative to Mods, lower case with '/'.
     const ProportionSections *proportionSections{};
 };
 File read_file(const fs::path &path,const fs::path &base,const JoinedEntries &joined);
@@ -38,7 +37,6 @@ private:
     std::unordered_map<string,Id> locals;
     string space;
     bool native{};
-    u32 pack{};
     bool expandedDraw{};
     const std::set<string> *proportionScope{};
     std::unordered_map<const string *,unsigned> uidSkips;

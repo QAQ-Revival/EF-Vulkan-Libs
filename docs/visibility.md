@@ -52,6 +52,4 @@ Version 0.1.0.209 also accepts `proportions=on` (default) or `proportions=off`. 
 
 Version 0.1.0.212 accepts `no_fade=on` (default) or `no_fade=off`. It is the default for the [per-draw fade rule](materials.md#camera-fade) of native materials. Off restores the game's instance fade on Mod draws whose shaders the module-wide edit leaves alone. A pack's own `material.no_fade` value and a legacy switch still take precedence. Earlier versions reject a file containing this key.
 
-Version 0.1.0.217 also accepts `lod0=on` (default) or `lod0=off`, the [LOD0 lock](skeleton.md#routing-lower-lods-to-the-lod0-section) of packs that declare `lod0-lock`.
-
 Version 0.1.0.216 accepts `radial_blur=on` (default) or `radial_blur=off`. Off removes the radial blur that skills and dashes add to the final image. The runtime recognises that variant of the game's last post-processing program when it is created and builds one extra pipeline without the blur taps. Every other step of that program, including grading, bloom and vignette, is unchanged. The switch takes effect at the next frame after F10. The log reports `Postfx radial_blur ready` once the variant has been seen. Depth of field and the game's own motion blur run as compute work and have no switch yet.

@@ -93,7 +93,9 @@ std::string caller_module(const void *address) {
         !GetModuleFileNameW(module,path,MAX_PATH)) return "-";
     std::wstring name(path);
     name=name.substr(name.find_last_of(L"\\/")+1);
-    return std::string(name.begin(),name.end());
+    std::string result;
+    for (const auto c:name) result+=c<0x80?char(c):'?';
+    return result;
 }
 
 // Which colour spaces the display offers, and what the game or Streamline asked for.

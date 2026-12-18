@@ -90,11 +90,6 @@ void Machine::import_skeleton(Id command) {
                 if (id && !correction.data) throw Fault{"unavailable bind correction"};
                 component.corrections.push_back(std::move(correction));
             }
-            for (auto id:part.fills) {
-                auto fill=id?view(id):View{};
-                if (id && !fill.data) throw Fault{"unavailable skeleton fill"};
-                component.fills.push_back(std::move(fill));
-            }
             layout.components.push_back(std::move(component));
         }
         rig::Skeleton rig;
@@ -142,7 +137,6 @@ void Machine::import_skeleton(Id command) {
         throw Fault{"skeleton "+std::string(pose.reason)};
     }
     if (pose.shortSource) ++program.stats.poseKeeps;
-    program.stats.lateFills+=pose.lateRows;
     if (pose.status==rig::Status::Reused) ++program.stats.skeletonReuses;
     else ++program.stats.skeletonImports;
     poseScale=event.scale;
