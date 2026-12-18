@@ -101,6 +101,8 @@ Draw rows also give the blend equation of each blended colour slot, for example 
 
 `uniforms=1312,784` prints, for each listed size, the first uniform range of that size bound by a recorded draw in the frame, as `hunt uniform frame=… block=b<serial>/<offset>/<size> floats=…`. Up to four sizes, each a multiple of 4 between 16 and 65536. The values are read from host-visible memory when the frame ends. A range in device-local memory shows `unmapped`. Use it for per-frame camera or lighting blocks, never for buffers holding text or account data.
 
+`streamline=1` also observes the game's calls into NVIDIA Streamline (`sl.interposer.dll`), which sits above the runtime when DLSS frame generation is used. The hooks are installed once, at device creation or F10, and only log: `Streamline app swapchain` for the swapchain the game asks for, `Streamline app images` for the images it receives, `Streamline tag` whenever the image, format or extent of a tagged buffer type changes (2 HUD-less colour, 23 UI colour and alpha, 53 back buffer), and `Streamline DLSS-G` when the frame generation options change. At most 256 such lines are written per launch. Arguments and results are passed through unchanged, but the hooks do patch Streamline's exported functions in memory, so remove the option when the evidence is collected.
+
 Independently of captures, every swapchain creation logs one `Swapchain create` line with the calling module, the requested format, colour space, usage and present mode, and the format and colour-space pairs that the display offers. The first present from each module logs `Present caller=`. Frame generation presents from its own module.
 
 ## Resource bindings

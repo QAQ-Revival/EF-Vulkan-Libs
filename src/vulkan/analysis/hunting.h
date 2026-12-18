@@ -17,7 +17,7 @@ struct DrawSelector {
     std::optional<int> base;
     std::optional<bool> indexed;
     bool enabled{};
-    bool readArguments{},temporary{},luminance{},shaders{},dispatches{};
+    bool readArguments{},temporary{},luminance{},shaders{},dispatches{},streamline{};
     // Uniform ranges of these sizes are printed once per captured frame.
     std::vector<u32> uniforms;
     unsigned frames=1;
@@ -101,6 +101,7 @@ public:
     bool records_dispatches() const {return dispatching.load(std::memory_order_relaxed);}
     // Read under the registry lock, for modules created after configure().
     bool saves_shaders() const {return filter.enabled && filter.shaders;}
+    bool watches_streamline() const {return filter.valid && filter.enabled && filter.streamline;}
     void consider_dispatch(const CommandState &s,const DispatchEvent &event);
     // Image copies, blits, resolves and clears. Caller holds the registry lock.
     void consider_transfer(const CommandState &s,const char *kind,VkImage src,VkImage dst);

@@ -2,6 +2,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/draw/variants.h"
 #include "uid/service.h"
+#include "streamline.h"
 
 namespace ef::vk {
 void reload_scripts(bool pressed) {
@@ -44,6 +45,7 @@ void reload_scripts(bool pressed) {
     rt->activity.configure(rt->scripts);
     rt->uiProbe.configure(rt->base,rt->log);
     rt->hunting.configure(rt->base,rt->log);
+    if (rt->hunting.watches_streamline()) watch_streamline();
     // Every buffer already recorded remains pinned to its own command buffer.
     rt->uploads.reload(rt->frame);
     rt->meshes={};

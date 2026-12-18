@@ -269,6 +269,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
   src/vulkan/draw/constant_blend.h src/vulkan/draw/constant_blend.cpp
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
+  src/vulkan/frame/streamline.cpp src/vulkan/frame/streamline.h
   src/vulkan/frame/text_shader.h
 
   src/vulkan/ui/probe.cpp src/vulkan/ui/probe.h

@@ -2,6 +2,7 @@
 #include "vulkan/hooks.h"
 #include "script/setup.h"
 #include "uid/service.h"
+#include "frame/streamline.h"
 
 namespace ef::vk {
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
@@ -90,6 +91,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->activity.configure(rt->scripts);
         rt->uiProbe.configure(rt->base,rt->log);
         rt->hunting.configure(rt->base,rt->log);
+        if (rt->hunting.watches_streamline()) watch_streamline();
         const auto &stats=rt->scripts.stats();
         rt->watchViewport.store(stats.graphicsPasses!=0,std::memory_order_relaxed);
         rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);

@@ -50,6 +50,8 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         } else if (name=="shaders" && !shaders && (value=="0" || value=="1")) {
             result.shaders=value=="1";
             shaders=true;
+        } else if (name=="streamline" && !result.streamline && value=="1") {
+            result.streamline=true;
         } else if (name=="dispatches" && !dispatches && (value=="0" || value=="1")) {
             result.dispatches=value=="1";
             dispatches=true;
@@ -85,6 +87,7 @@ DrawSelector DrawSelector::parse(std::string_view text) {
     if (result.indexed==false && (result.ib || result.base)) return invalid;
     if (result.temporary && (!result.enabled || !frames || result.frames!=1 ||
         result.readArguments || result.luminance || result.shaders || result.dispatches || !result.uniforms.empty() ||
+        result.streamline ||
         result.filtered())) return invalid;
     if (result.instances==0 || result.width==0 || result.height==0 || result.outputs>255u) return invalid;
     return enabled?result:invalid;
