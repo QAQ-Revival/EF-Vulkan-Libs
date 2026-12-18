@@ -183,12 +183,17 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             } else if (key.starts_with('$') || key.starts_with("local ") || key.starts_with("global ") ||
                        key.starts_with("persist ") || param_index(key)>=0) {
                 const bool local=take(key,"local ");
-                take(key,"global ");
+                const bool global=take(key,"global ");
+                // Older backends see an ordinary, zero-initialised variable.
+                // Only this declaration in a legacy [Constants] opts in.
+                const bool passId=!native && !local && global && section.name=="constants" &&
+                    key=="$efvk_pass_id" && (value=="0" || value=="0.0");
                 bool keep=take(key,"persist ");
                 take(key,"locked ");
                 if (local) locals[key]=program.intern("#"+std::to_string(id)+key);
                 auto dst=address(key,true);
                 if (dst.last && dst.last!=allElements) throw Fault{"variable pool range"};
+                if (passId) program.symbols[dst.name].passId=program.stats.features.posePass=true;
                 if (keep) program.symbols[dst.name].persist=true;
                 code.push_back({dst.last?Op::FillPool:dst.index?Op::SetPool:Op::Set,dst.name,expression(value),dst.index});
             } else if (key.starts_with("resource") || key.starts_with("pool") || key.starts_with("vb") ||

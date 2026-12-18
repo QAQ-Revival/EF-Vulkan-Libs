@@ -204,6 +204,19 @@ When a finer rolling buffer is short on one side, a complete pair already import
 
 The rig counter `retained` counts imports that used this rule. For rejected source ranges the interval log includes the draw hash, part, LOD, input kind, row capacity, previous pose mask and a `short` bit mask using the same bits as `pose_mask`.
 
+### Pass identity for legacy helpers
+
+To share an INI with DX11 and the bridge, declare the following nonpersistent variable in the helper's own namespace.
+
+```ini
+[Constants]
+global $efvk_pass_id = 0
+```
+
+During a native Vulkan draw, the declared variable is read-only and has the same value as `skeleton.pass_id`. Pair a nonzero value with `FRAME_NUMBER`. The identifier is local to the frame. It is zero outside draws and when no pass can be identified. DX11 and the bridge keep the ordinary zero initialiser, so the INI can retain its existing fallback there. Do not assign to the variable.
+
+This declaration leaves `@o0`, `@od` and other resource identities unchanged. An attachment can be used in several passes. Other namespaces and ordinary variables with a nonzero initialiser are unaffected. Native entries continue to use `skeleton.pass_id` with the `pose-pass` capability.
+
 ## Cross-component poses
 
 Declare `skeleton,pose-dependencies` when a replacement uses bones supplied by another component. After selecting the actor and before binding the buffers, request the source component by its zero-based declaration index.

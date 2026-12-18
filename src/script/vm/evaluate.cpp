@@ -12,7 +12,7 @@ float Machine::read(Id id) {
     // unbound slot. Numeric equality still treats both zeros as equal.
     if (n.empty() || n=="null") return -0.0f;
     if (n=="false" || n=="iniparams") return 0;
-    if (n.front()=='$' || n.front()=='#') return s.val;
+    if (n.front()=='$' || n.front()=='#') return s.passId?pose_pass():s.val;
     if (n.starts_with("skeleton.")) {
         if (n=="skeleton.pass_id") return pose_pass();
         if (n=="skeleton.slot" && input && poseSlot) return float(*poseSlot);
@@ -107,6 +107,7 @@ float Machine::read(Id id) {
 void Machine::set(Id id,float value) {
     if (menuTransaction && !std::isfinite(value)) throw Fault{"invalid menu value"};
     auto &s=program.symbols[id];
+    if (s.passId) return;
     int k=param_index(s.name);
     if (k>=0) {
         if (std::bit_cast<u32>(cs.params[k])==std::bit_cast<u32>(value)) return;

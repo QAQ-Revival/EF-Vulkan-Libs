@@ -189,7 +189,7 @@ struct Symbol {
     Id alias{};
     View resource;
     bool assigned{},persist{};
-    bool savedValue{},savedBinding{};
+    bool savedValue{},savedBinding{},passId{};
 };
 struct NativeMenu {
     menu::Controller controller;

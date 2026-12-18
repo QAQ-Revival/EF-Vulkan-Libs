@@ -166,5 +166,55 @@ $id=skeleton.pass_id
     CHECK(id(other)==0);
     vm.present();
     CHECK(id(pass)==1);
+    // A legacy helper needs no native entry. The same attachment can be
+    // reused by different passes and cannot identify a recording by itself.
+    const auto helpers=std::filesystem::path("legacy-pass-case/Mods");
+    std::filesystem::create_directories(helpers);
+    std::ofstream(helpers/"pass.ini")<<R"ini(namespace=Helper
+[Constants]
+global $efvk_pass_id=0
+global $before=-1
+[TextureOverridePass]
+hash=12345675
+match_index_count=3
+$before=$efvk_pass_id
+$efvk_pass_id=87
+post $after=$efvk_pass_id
+$color=@o0
+$depth=@od
+[Present]
+$outside=$efvk_pass_id
+)ini";
+    std::ofstream(helpers/"ordinary.ini")<<R"ini(namespace=Ordinary
+[Constants]
+global $efvk_pass_id=7
+[TextureOverrideOther]
+hash=12345675
+match_index_count=3
+$efvk_pass_id=$efvk_pass_id+1
+$own=$efvk_pass_id
+$other=$\Helper\efvk_pass_id
+)ini";
+    vm.load(helpers);
+    CHECK(vm.stats().features.posePass && !vm.stats().invalid && !vm.stats().nativeEntries);
+    auto attachment=std::make_shared<Data>();
+    attachment->image=true;attachment->identify_game_view(333);
+    auto legacy=[&](uint64_t key,bool bound) {
+        Input in{0x12345675,3};
+        in.posePass=key;
+        in.resolve=[&](auto name)->View {return bound && name=="o0"?View{attachment,0,0,400}:View{};};
+        const auto result=vm.execute(in);
+        const auto before=vm.value("$\\helper\\before");
+        if (!result.matched || result.failed || vm.value("$\\helper\\after")!=before ||
+            vm.value("$\\ordinary\\other")!=before) return -1.f;
+        return before;
+    };
+    CHECK(legacy(1001,false)==1 && vm.value("$\\helper\\color")==0 && vm.value("$\\helper\\depth")==0);
+    CHECK(legacy(1002,true)==2 && vm.value("$\\ordinary\\own")==9);
+    const auto color=vm.value("$\\helper\\color");
+    CHECK(color>0 && legacy(1001,true)==1 && vm.value("$\\helper\\color")==color);
+    CHECK(legacy(0,true)==0 && legacy((1ull<<44)+1001,true)==3);
+    vm.present();
+    CHECK(vm.value("$\\helper\\outside")==0 && legacy(1002,false)==1);
     rt=nullptr;
 }
