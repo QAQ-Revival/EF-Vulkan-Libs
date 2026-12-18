@@ -122,12 +122,26 @@ int main() {
     prepare_depth_cutout(pure);
     CHECK(pure.masked.enabled[0] && effect_pipeline(pure,pure.masked,false,false) && !bad);
     CHECK(pipelines==2 && discards==1 && pure.recipe->snapshot.info.stageCount==1);
+    pure.shadow.enabled[0]=true;
+    CHECK(effect_pipeline(pure,pure.shadow,false,false) && discards==1 && !bad);
+    auto fading=compile(VK_SHADER_STAGE_FRAGMENT_BIT,R"(
+        void main(float4 position:SV_Position,[[vk::location(5)]] uint id:TEXCOORD5) {
+            if (position.x<float(id)) discard;
+        }
+    )");
+    auto shadow=make(fading);
+    shadow.translucentShadow=true;
+    forget_uv_source(peer);
+    prepare_depth_cutout(shadow);
+    CHECK(shadow.recipe->depthFragment);
+    shadow.shadow.enabled[0]=true;
+    CHECK(effect_pipeline(shadow,shadow.shadow,false,false) && discards==2 && !bad);
+    shadow.release_variants(nullptr);
     auto forced=compile(VK_SHADER_STAGE_FRAGMENT_BIT,R"(
         [earlydepthstencil] void main([[vk::location(5)]] uint id:TEXCOORD5) {if (id==4) discard;}
     )");
     CHECK(!forced->original.empty() && depth_fragment_input(g.vs,forced->original,4).empty());
     CHECK(depth_fragment_input(g.vs,colour->original,4).empty());
-    forget_uv_source(peer);
     CHECK(rt->desc.uvSources.empty());
     g.release_variants(nullptr);pure.release_variants(nullptr);
     rt=nullptr;

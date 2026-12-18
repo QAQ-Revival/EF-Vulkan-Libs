@@ -50,7 +50,7 @@ struct Layout {
         FragmentMode mode;
     };
     size_t memory{},entry{},types{},functions{};
-    u32 signature{},rainPointer{};
+    u32 signature{},rainPointer{},fragCoord{};
     std::vector<Edit> edits;
     std::vector<u32> interfaceWords;
     bool scan(Words words,const RainSample *rain,bool cutout,bool glow) {
@@ -70,6 +70,8 @@ struct Layout {
             }
             if (!functions) {
                 if (op==SpvOpMemoryModel) memory=i;
+                if (op==SpvOpDecorate && n==4 && p[2]==SpvDecorationBuiltIn && p[3]==SpvBuiltInFragCoord)
+                    fragCoord=p[1];
                 if (op==SpvOpEntryPoint && n>=4 && p[1]==SpvExecutionModelFragment) {
                     if (entry) return false;
                     entry=i;main=p[2];
@@ -151,11 +153,16 @@ std::vector<u32> merge(Words words,Words patch,const Layout &layout,const Fragme
     };
     if (game.glsl) pos+=patch[pos]>>16;
     else append();
-    if (words[1]>=0x10400) {
+    const bool addPosition=symbols.ids.contains("%shadow_position") && !layout.fragCoord;
+    if (words[1]>=0x10400 || addPosition) {
         copy(layout.entry);
         auto entry=out.size();
         copy(layout.entry+(words[layout.entry]>>16));
-        for (const auto &name:resources.inputs) {
+        if (addPosition) {
+            out.push_back(symbols.ids.at("%shadow_position"));
+            out[entry]+=1u<<16;
+        }
+        if (words[1]>=0x10400) for (const auto &name:resources.inputs) {
             out.push_back(symbols.ids.at(name));
             out[entry]+=1u<<16;
         }
@@ -191,7 +198,8 @@ std::vector<u32> merge(Words words,Words patch,const Layout &layout,const Fragme
 Patched material_fragment(Words words,u32 set,FragmentMode mode,string &error,const RainSample *rain) {
     if (mode==FragmentMode::Script || mode==FragmentMode::NoFade || (mode==FragmentMode::Rain && !rain) ||
         !fragment_header(words) || words[3]>kDefaultMaxIdBound) return {};
-    const bool cutout=mode==FragmentMode::Cutout || mode==FragmentMode::MaskedGlow;
+    const bool shadow=mode==FragmentMode::TranslucentShadow;
+    const bool cutout=shadow || mode==FragmentMode::Cutout || mode==FragmentMode::MaskedGlow;
     const bool glow=mode==FragmentMode::Glow || mode==FragmentMode::MaskedGlow;
     Layout layout;
     if (!layout.scan(words,rain,cutout,glow)) return {};
@@ -202,14 +210,20 @@ Patched material_fragment(Words words,u32 set,FragmentMode mode,string &error,co
     if ((cutout || glow) && !two && header.find("%zz_in_loc0 = OpVariable %zz_ptr_Input_v4float Input")==header.npos) return {};
     if (glow && header.find("%zz_out_loc0 = OpVariable %zz_ptr_Output_v4float Output")==header.npos) return {};
 
-    Resources added(set,rain!=nullptr,cutout,glow);
+    Resources added(set,rain!=nullptr,cutout,glow || shadow);
+    if (shadow && !layout.fragCoord) {
+        added.decorations+="OpDecorate %shadow_position BuiltIn FragCoord\n";
+        added.declarations+="%zz_ptr_Input_v4float = OpTypePointer Input %zz_v4float\n"
+                            "%shadow_position = OpVariable %zz_ptr_Input_v4float Input\n";
+    }
     MaterialCode code;
-    if (cutout) add_cutout(code,two);
+    if (cutout) add_cutout(code,two,shadow);
     if (glow) add_emission(code,two);
     Symbols symbols{words[3]};
     for (auto &[id,name]:game.names) symbols.ids[name]=std::stoul(id.substr(1));
     symbols.ids["%signature"]=layout.signature;
     symbols.ids["%rain_ptr"]=layout.rainPointer;
+    if (shadow && layout.fragCoord) symbols.ids["%shadow_position"]=layout.fragCoord;
     // The assembler needs the import and scalar types to parse literals and
     // extended instructions. Omit declarations already present when merging.
     auto source=symbols.encode("%zz_glsl = OpExtInstImport \"GLSL.std.450\"\n"+

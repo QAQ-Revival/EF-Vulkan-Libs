@@ -566,7 +566,8 @@ ${end} = OpLabel\n
     constexpr u32 queries=25,fadeQuery=queries+5,meshQuery=fadeQuery+4,topQuery=meshQuery+1;
     constexpr u32 refQuery=topQuery+ViewportFixture::queries,vertexQuery=refQuery+2,poseQuery=vertexQuery+6;
     constexpr u32 depthQuery=poseQuery+4,maskQuery=depthQuery+5,visibleQuery=maskQuery+3;
-    constexpr u32 meshUVQuery=visibleQuery+2,mixedQuery=meshUVQuery+4,typedQuery=mixedQuery+1,totalQueries=typedQuery+5;
+    constexpr u32 meshUVQuery=visibleQuery+2,mixedQuery=meshUVQuery+4,typedQuery=mixedQuery+1;
+    constexpr u32 shadowQuery=typedQuery+5,totalQueries=shadowQuery+4;
     qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=totalQueries;
     VkQueryPool qp;
     VK(vkCreateQueryPool(d,&qpi,nullptr,&qp));
@@ -759,7 +760,7 @@ ${end} = OpLabel\n
     CHECK(indirectRow!=rows.npos);
     CHECK(rows.find("action=replace game=3",indirectRow)<rows.find('\n',indirectRow));
     vkCmdEndRenderPass(cmd);
-    depth.record(cmd,qp,depthQuery,meshUVQuery+1);
+    depth.record(cmd,qp,depthQuery,meshUVQuery+1,shadowQuery);
     CHECK(glow.record(d,mem,cmd,targets[0]));
     BlendFixture blendReadback;
     BlendFixture::draw(cmd,rbi,pipeline);
@@ -810,6 +811,10 @@ ${end} = OpLabel\n
     CHECK(samples[poseQuery+2]*4==samples[0] && samples[poseQuery+3]*2==samples[0]);
     CHECK(samples[depthQuery]*2==samples[0] && samples[depthQuery+1]*8==samples[0]);
     CHECK(!samples[depthQuery+2] && samples[depthQuery+3]==samples[0] && !samples[depthQuery+4]);
+    const auto half=samples[shadowQuery],clipped=samples[shadowQuery+3];
+    CHECK(half*10>samples[0]*4 && half*10<samples[0]*6);
+    CHECK(!samples[shadowQuery+1] && samples[shadowQuery+2]==samples[0]);
+    CHECK(clipped>0 && clipped<half && clipped*4<samples[0]);
     CHECK(samples[maskQuery]*2==samples[0] && samples[maskQuery+1]==samples[0] && samples[maskQuery+2]==samples[0]);
     CHECK(samples[meshUVQuery]*2==samples[0] && samples[meshUVQuery+1]==samples[meshUVQuery]);
     CHECK(samples[meshUVQuery+2]==samples[0] && samples[meshUVQuery+3]==samples[meshUVQuery]);

@@ -30,7 +30,7 @@ enum class Op : unsigned char {
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
     Abort, ResetLimit, CheckRange, FillPool, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
-    DrawIndirect, RenderIndirect, DispatchIndirect, Palette
+    DrawIndirect, RenderIndirect, DispatchIndirect, Palette, NativeTranslucent
 };
 struct Instruction {
     Op op;

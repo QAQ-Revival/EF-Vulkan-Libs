@@ -59,7 +59,7 @@ struct GraphicsPipeline {
     ef::Interface vs,ps;
     std::optional<ShaderMatches> shaderMatches;
     std::shared_ptr<const ShaderHooks> overrides;
-    bool regexCommands{};
+    bool regexCommands{},translucentLit{},translucentShadow{};
     bool shader_commands() const {return regexCommands || (overrides && !overrides->commands.empty());}
     std::shared_ptr<GraphicsShader> pixelSource;
     std::shared_ptr<PipelineLayout> layout;
@@ -82,7 +82,7 @@ struct GraphicsPipeline {
     Variant script{FragmentMode::Script},glow{FragmentMode::Glow},masked{FragmentMode::Cutout};
     std::shared_ptr<CustomPipeline> scriptOwners[2];
     std::shared_ptr<CustomPipeline> visibleScripts[2];
-    Variant rain{FragmentMode::Rain};
+    Variant rain{FragmentMode::Rain},shadow{FragmentMode::TranslucentShadow};
     std::map<std::tuple<FragmentMode,bool,bool>,VkPipeline> noFade;
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
         if (cutout) return masked;
@@ -105,7 +105,7 @@ struct GraphicsPipeline {
         clear_script(device);
         if (wide) api.DestroyPipeline(device,wide,nullptr);
         for (auto &[_,handle]:noFade) if (handle) api.DestroyPipeline(device,handle,nullptr);
-        for (auto *variant:{&glow,&masked,&rain})
+        for (auto *variant:{&glow,&masked,&rain,&shadow})
             for (const auto &width:variant->pipeline) for (auto handle:width)
                 if (handle) api.DestroyPipeline(device,handle,nullptr);
     }

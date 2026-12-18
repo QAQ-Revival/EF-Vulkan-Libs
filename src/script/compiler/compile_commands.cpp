@@ -87,6 +87,10 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 if (section.name!="present" && !section.name.starts_with("commandlist"))
                     throw Fault{"expected palette in Present or a command list"};
                 code.push_back(palette_command(key=="palette.draw",pair_of(raw).second,dir));
+            } else if (native && key=="drawindexed.translucent") {
+                if (!section.name.starts_with("textureoverride") && !section.name.starts_with("commandlist") &&
+                    !section.name.starts_with("shaderoverride")) throw Fault{"translucent draw outside a draw list"};
+                code.push_back(translucent_draw(value));
             } else if (native && (key=="height" || key=="head")) {
                 code.push_back(load_proportions(key=="head",value));
             } else if (native && (key=="shape" || key=="shape.sparse" || key=="shape.quantized")) {

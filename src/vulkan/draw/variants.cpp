@@ -25,7 +25,8 @@ std::shared_ptr<GraphicsShader> source(VkShaderModule module) {
 }
 
 VkShaderModule fragment_module(GraphicsShader &shader,const GraphicsPipeline &layout,FragmentMode mode,bool rain,bool noFade) {
-    if ((!shader.effects && mode!=FragmentMode::NoFade && mode!=FragmentMode::Script) || (rain && !shader.rain)) return nullptr;
+    if ((!shader.effects && mode!=FragmentMode::NoFade && mode!=FragmentMode::Script &&
+        mode!=FragmentMode::TranslucentShadow) || (rain && !shader.rain)) return nullptr;
     const auto set=mode==FragmentMode::NoFade?0:layout.layout->extras;
     auto [it,created]=shader.variants.try_emplace(std::tuple{set,mode,rain,noFade});
     if (!created) return it->second;
@@ -78,7 +79,8 @@ VkPipeline build_variant(GraphicsPipeline &layout,const VkGraphicsPipelineCreate
                  bool wide,const GraphicsPipeline::Variant *effect,bool rain,bool noFade,const PipelineOverrides *custom) {
     auto info=original;
     std::vector<VkPipelineShaderStageCreateInfo> stages(original.pStages,original.pStages+original.stageCount);
-    auto depth=effect==&layout.masked && layout.recipe?layout.recipe->depthFragment.get():nullptr;
+    auto depth=(effect==&layout.masked || effect==&layout.shadow) && layout.recipe?
+        layout.recipe->depthFragment.get():nullptr;
     if (depth && layout.recipe->depthVertex && custom && custom->vs) return nullptr;
     if (depth && stages.size()==1) {
         auto &fragment=stages.emplace_back();
@@ -182,7 +184,8 @@ void plan_variants(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cach
     const bool depthMask=scripts.features.cutout && layout.perVertex[2] && !layout.ps.outputs &&
         !layout.ps.inputFormat[0] && (layout.vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT ||
             (!layout.vs.outputFormat[0] && layout.vs.inputFormat[1]==VK_FORMAT_R32G32_SFLOAT));
-    if (!candidates && !((scripts.graphicsPasses || scripts.normalRules || canFade || depthMask || legacyFade) &&
+    if (!candidates && !((scripts.graphicsPasses || scripts.normalRules || canFade || depthMask || legacyFade ||
+                         layout.translucentLit || layout.translucentShadow) &&
                          layout.perVertex[0])) return;
     rt->metrics.possibleVariants+=candidates;
     layout.recipe=capture(info,layout,pass);

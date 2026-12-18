@@ -23,6 +23,7 @@ Patched rewrite_fragment(std::span<const u32> words,u32 set,
 struct MaterialCode {
     std::string globals,functions;
 };
-void add_cutout(MaterialCode &code,bool two);
+void add_cutout(MaterialCode &code,bool two,bool shadow=false);
+void add_shadow_coverage(MaterialCode &code);
 void add_emission(MaterialCode &code,bool two);
 }

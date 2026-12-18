@@ -4,6 +4,7 @@
 #include "shader/graphics.h"
 #include "packet.h"
 #include "depth_cutout.h"
+#include "pipeline_recipe.h"
 #include "variants.h"
 #include <algorithm>
 #include <cstring>
@@ -33,7 +34,8 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
                  BatchDraw &draw,bool rain,u32 customMask=0,CutoutError *failure=nullptr) {
     auto fail=[&](CutoutError why) {if (failure) *failure=why;return false;};
     const bool custom=customMask!=0;
-    auto visible=packet.noFade && !custom?no_fade_pipeline(layout,&effect,draw.wide,rain):nullptr;
+    const bool shadow=effect.mode==FragmentMode::TranslucentShadow;
+    auto visible=packet.noFade && !custom && !shadow?no_fade_pipeline(layout,&effect,draw.wide,rain):nullptr;
     const auto pipeline=custom?draw.pipeline:visible?visible:effect_pipeline(layout,effect,draw.wide,rain);
     if (!pipeline) return fail(CutoutError::Pipeline);
     draw.noFade=visible!=nullptr;
@@ -52,8 +54,8 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
     }
     // A cutout-only shader uses binding 2 directly. Avoid allocating a
     // parameter buffer or a dummy emission texture for depth passes.
-    const bool uniform=legacy || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;
-    const bool mask=legacy || effect.mode==FragmentMode::Cutout || effect.mode==FragmentMode::MaskedGlow;
+    const bool uniform=legacy || shadow || effect.mode==FragmentMode::Glow || effect.mode==FragmentMode::MaskedGlow;
+    const bool mask=legacy || shadow || effect.mode==FragmentMode::Cutout || effect.mode==FragmentMode::MaskedGlow;
     bool used[]={uniform,uniform,mask,rain || translated};
     if (custom) for (u32 i=0;i<4;++i) used[i]=(customMask&(1u<<i))!=0;
     for (u32 i=0;i<views.size();++i) {
@@ -61,12 +63,17 @@ bool bind_effect(VkCommandBuffer cmd,GraphicsPipeline &layout,GraphicsPipeline::
         const auto &view=i==2 && translated?(activeMask?packet.slots.get(ef::DrawSlots::PixelViews,
             rt->scripts.shader_rules()[activeMask-1].mask->slot):rt->opaque):
             legacy?packet.slots.get(ef::DrawSlots::PixelViews,(custom?100:60)+i):
-            i==2?packet.rainSample:i==1?packet.cutout:packet.glow?packet.glow->texture:rt->transparent;
-        textures[i]=rt->kernels.image(view.data?view:((i && !custom)?rt->opaque:rt->transparent));
+            i==2?packet.rainSample:i==1?packet.cutout:shadow?packet.opacity->mask:
+            packet.glow?packet.glow->texture:rt->transparent;
+        textures[i]=rt->kernels.image(view.data?view:((shadow || (i && !custom))?rt->opaque:rt->transparent));
         if (!textures[i] || !textures[i]->compatible()) return fail(CutoutError::Texture);
         if (!(views[i]=textures[i]->sampled(view.viewFormat))) return fail(CutoutError::View);
     }
-    const auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
+    auto shift=packet.glow?packet.glow->shift:std::array<float,4>{};
+    if (shadow) {
+        const auto &p=*packet.opacity;
+        shift={p.alpha,float(p.channel),float(p.invert),float(bool(p.mask.data))};
+    }
     auto &last=recording.effects;
     if (!recording.replay && last.set && last.customMask==customMask && last.maskRule==activeMask && last.views==views && (legacy?
         last.params && !memcmp(last.params->data(),packet.params->data(),sizeof(*packet.params)):
@@ -137,6 +144,15 @@ bool bind_custom_parameters(VkCommandBuffer cmd,GraphicsPipeline &layout,const e
 }
 
 void prepare_fx(VkCommandBuffer cmd,GraphicsPipeline &layout,const ef::Input &input,const ef::Packet &packet,BatchDraw &draw) {
+    if (input.translucentShadow && packet.opacity && !packet.opacity->lit && layout.recipe &&
+        layout.layout && layout.layout->extended && layout.perVertex[0] && layout.perVertex[2]) {
+        if (!layout.ps.uv0 && !layout.recipe->depthFragment) prepare_depth_cutout(layout);
+        if (layout.ps.uv0 || layout.recipe->depthFragment) {
+            layout.shadow.enabled[0]=true;
+            if (bind_effect(cmd,layout,layout.shadow,packet,draw,false)) return;
+        }
+        if (!packet.cutout.data && !packet.params) return;
+    }
     const bool rain=bool(packet.rainSample.data);
     if (packet.cutout.data && !layout.ps.outputs && !layout.ps.uv0 && !layout.vs.outputFormat[0]) {
         // A private vertex variant can only be reused for a draw with

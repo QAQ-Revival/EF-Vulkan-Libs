@@ -39,6 +39,7 @@ struct Manifest {
                     if (feature=="base-textures" && !requiresTextures) requiresTextures=true;
                     else if (feature=="glow" && !features.glow) features.glow=true;
                     else if (feature=="cutout" && !features.cutout) features.cutout=true;
+                    else if (feature=="translucent-draws" && !features.translucentDraws) features.translucentDraws=true;
                     else if (feature=="rain" && !features.rain) features.rain=true;
                     else if (feature=="material-state" && !features.state) features.state=true;
                     else if (feature=="active-material" && !features.active) features.active=true;

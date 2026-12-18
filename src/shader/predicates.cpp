@@ -38,6 +38,24 @@ bool matches(const Interface &s,const VertexSignature &pattern) {
 
 }
 
+bool translucent_lighting(const Interface &vs,const Interface &ps) {
+    if (ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT || !ps.uv0 || !ps.color0 || ps.complexIO ||
+        (ps.outputs!=1 && ps.outputs!=3) || vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT) return false;
+    // The two skinned forward passes export different varyings before the
+    // final scalar. Outlines and depth-only passes use shorter interfaces.
+    static const VertexSignature cloth{{2,3,3,4,3,3,3,3,1},{},true};
+    static const VertexSignature skin{{2,3,3,4,3,3,3,4,3,1},{},true};
+    return matches(vs,cloth) || matches(vs,skin);
+}
+
+bool translucent_shadow(const Interface &vs,const Interface &ps) {
+    // The camera depth pass can expose identical varyings. The light pass
+    // indexes its instances through CB1 and reads a fixed transform in CB2.
+    static const VertexSignature signature{{2,3,3,3,3,1},{false,true,false},true};
+    return !ps.outputs && !ps.complexIO && vs.outputFormat[0]==VK_FORMAT_R32G32_SFLOAT &&
+        vs.outputFormat[5]==VK_FORMAT_R32_UINT && matches(vs,signature);
+}
+
 static bool matches_fade(const Interface &ps,FadeRule::Scope guard) {
     if (!ps.cameraFade || ps.stage!=VK_SHADER_STAGE_FRAGMENT_BIT || ps.complexIO) return false;
     if (guard==FadeRule::Depth) return ps.outputs==0;

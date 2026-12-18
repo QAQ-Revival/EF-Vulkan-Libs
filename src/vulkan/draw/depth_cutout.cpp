@@ -84,7 +84,8 @@ void prepare_depth_cutout(GraphicsPipeline &layout,bool forward) {
         !layout.fixed || !layout.perVertex[0] || !layout.perVertex[2] || layout.ps.outputs ||
         layout.ps.inputFormat[0]) return;
     auto &recipe=*layout.recipe;
-    if (!forward && (layout.vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT || !verified_uv(layout))) return;
+    if (!forward && (layout.vs.outputFormat[0]!=VK_FORMAT_R32G32_SFLOAT ||
+        (!layout.translucentShadow && !verified_uv(layout)))) return;
     recipe.depthTried=true;
     const auto stages=recipe.snapshot.info.stageCount;
     if (stages!=1 && (stages!=2 || !layout.pixelSource || layout.pixelSource->original.empty())) return;

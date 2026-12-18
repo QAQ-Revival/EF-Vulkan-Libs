@@ -57,7 +57,7 @@ struct DepthFixture {
         return onCreateGraphicsPipelines(d,nullptr,1,&info,nullptr,&faded)==VK_SUCCESS;
     }
 
-    void record(VkCommandBuffer cmd,VkQueryPool qp,ef::u32 query,ef::u32 meshQuery) {
+    void record(VkCommandBuffer cmd,VkQueryPool qp,ef::u32 query,ef::u32 meshQuery,ef::u32 shadowQuery) {
         using namespace ef::vk;
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         begin.renderPass=pass;begin.framebuffer=frame;begin.renderArea.extent={32,32};
@@ -73,6 +73,19 @@ struct DepthFixture {
             vkCmdBeginQuery(cmd,qp,query,0);
             onCmdDrawIndexed(cmd,3,1,30,0,36+i);
             vkCmdEndQuery(cmd,qp,query++);
+        }
+        // The small fixture VS contains no skeleton. The declaration test
+        // covers classification separately. Exercise the complete depth path
+        // for both a vertex-only pass and a fragment with its own discard.
+        for (ef::u32 i=0;i<4;++i) {
+            const auto pipe=i==3?clipped:pure;
+            auto &layout=rt->pipelines.at(pipe);
+            layout.translucentShadow=true;
+            onCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
+            vkCmdBeginQuery(cmd,qp,shadowQuery,0);
+            onCmdDrawIndexed(cmd,3,1,9,0,60+i);
+            vkCmdEndQuery(cmd,qp,shadowQuery++);
+            layout.translucentShadow=false;
         }
         mesh.draw(cmd,qp,meshQuery,true);
         vkCmdEndRenderPass(cmd);

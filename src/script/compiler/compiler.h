@@ -63,6 +63,7 @@ private:
     void check_skeletons() const;
     void load_file(const File &file);
     void init_translucency(const File &file);
+    Instruction translucent_draw(SV value);
     void load_shader_rules(const File &file);
     void load_shader_override(const Section &section,Id key,const fs::path &dir);
     void register_material(const File &file,const Section &actions,MaterialRule material);

@@ -209,8 +209,8 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             layout.perVertex[b.binding]=true;
             layout.stride[b.binding]=b.stride;
         }
-        if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         rt->link_shaders(layout);
+        if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         rt->pipelines[out[i]] = std::move(layout);
     }
     frame.record_driver(ns,count,edited,cache!=nullptr,selected!=cache);

@@ -74,6 +74,8 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             check.load_file(file);
             if (candidate.stats.features.glow && !features.glow) return "missing glow capability";
             if (candidate.stats.features.cutout && !features.cutout) return "missing cutout capability";
+            if (candidate.stats.features.translucentDraws && !features.translucentDraws)
+                return "missing translucent-draws capability";
             if (candidate.stats.features.rain && !features.rain) return "missing rain capability";
             if (candidate.stats.features.state && !features.state) return "missing material-state capability";
             if (candidate.stats.features.active && !features.active) return "missing active-material capability";
@@ -190,6 +192,8 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     RecursiveIncludes search(fs::absolute(mods));
     search.walk([&](const File &file){load_file(file);},stop);
     if (stop.stop_requested()) return;
+    // Legacy material callbacks must be scoped by their own file first.
+    program.stats.nativeTranslucency|=program.stats.features.translucentDraws;
     program.userConfig=std::move(search.userConfig);
     auto &entries=search.entries;
     program.stats.fallbackPacks=entries.warnings.size();

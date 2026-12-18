@@ -33,6 +33,7 @@ struct Device {
     VkPhysicalDevice gpu{};
     VkDevice d{};
     VkQueue queue{};
+    U family{};
     VkPhysicalDeviceMemoryProperties memory{};
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
@@ -80,7 +81,7 @@ struct Device {
         vkGetPhysicalDeviceQueueFamilyProperties(gpu,&count,nullptr);
         std::vector<VkQueueFamilyProperties> families(count);
         vkGetPhysicalDeviceQueueFamilyProperties(gpu,&count,families.data());
-        U family=0;
+        family=0;
         while (family<count && !(families[family].queueFlags&VK_QUEUE_GRAPHICS_BIT)) ++family;
         CHECK(family<count);
         float weight=1.f;

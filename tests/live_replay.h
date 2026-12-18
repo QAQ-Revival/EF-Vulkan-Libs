@@ -1,9 +1,32 @@
 #pragma once
 #include "live_composite.h"
+#include <fstream>
 
 namespace ttl_test::batch {
+inline void loadLayers(Scripts &scripts) {
+    const auto mods=std::filesystem::absolute("live-translucency-case/Mods");
+    std::filesystem::create_directories(mods);
+    std::ofstream(mods/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,translucent-draws\nentry=layers.ini\n";
+    std::ofstream(mods/"layers.efvk")<<R"ini([ResourceMask]
+filename=mask.dds
+[TextureOverrideTwoLayers]
+hash=1234abcd
+handling=skip
+drawindexed.translucent=3,0,1,1,ResourceMask,3,0
+drawindexed.translucent=3,0,1,.5,ResourceMask,0,1
+)ini";
+    // Opaque alpha and inverted red are both 1. A swapped channel or a
+    // missing inversion changes the existing two-layer pixel reference.
+    U dds[38]{};
+    dds[0]=0x20534444;dds[1]=124;dds[3]=dds[4]=dds[7]=1;dds[19]=32;
+    dds[21]=0x30315844;dds[32]=28;dds[33]=3;dds[35]=1;dds[37]=0xff000000;
+    std::ofstream(mods/"mask.dds",std::ios::binary).write(reinterpret_cast<const char *>(dds),sizeof(dds));
+    scripts.load(mods);
+    CHECK(scripts.stats().nativeTranslucency && !scripts.stats().opaqueTranslucency);
+}
+
 inline void queueMesh(VkCommandBuffer cmd,Resources &r,const ReplayCode &code,
-                      VkImageView colour,VkImageView depth,U i) {
+                      VkImageView colour,VkImageView depth,U i,Packet &packet) {
     Game game(code,i!=0);
     game.viewport.width=float(screen.width);game.viewport.height=float(screen.height);
     game.scissor.extent=screen;
@@ -28,10 +51,10 @@ inline void queueMesh(VkCommandBuffer cmd,Resources &r,const ReplayCode &code,
     if (i) draw.ib.offset+=3*sizeof(U);
     else s.ib.offset+=3*sizeof(uint16_t);
     draw.draw.first=0;
-    Packet packet{Slots{},draw.draw,1,0};
+    CHECK(packet.draw.count==draw.draw.count && packet.draw.first==draw.draw.first &&
+          packet.draw.base==draw.draw.base && packet.opacity && packet.opacity->mask.data);
     packet.cutout.data=std::make_shared<ef::Data>();
     packet.cutout.data->image=true;
-    packet.opacity=std::make_shared<Opacity>(Opacity{{},i?.5f:1.f,0,false,true});
     vk::observe_translucent(s,g,packet,draw);
     vk::queue_layer(cmd,s,g,packet,draw);
     CHECK(draw.indirect.buffer);
@@ -45,6 +68,14 @@ inline void runLive(Device &dev,const ReplayCode &code,bool validCopy) {
     LiveScene output;
     LiveRegistry active(dev);
     auto &runtime=*active.runtime;
+    loadLayers(runtime.scripts);
+    Input input{0x1234abcd,6};
+    input.depth=input.translucentLit=true;input.outputs=3;
+    auto layers=runtime.scripts.execute(input);
+    CHECK(layers.skip && layers.draws.size()==2);
+    ComputeQueue queue{};
+    queue.family=dev.family;
+    runtime.kernels.start(dev.d,dev.memory,queue,vkGetDeviceProcAddr,std::cout);
     auto &cache=runtime.replaySamplers;
     cache.start(dev.d,vkCreateSampler,vkDestroySampler,props.limits.maxSamplerAllocationCount);
     runtime.uniformRefAlignment=props.limits.minUniformBufferOffsetAlignment;
@@ -80,7 +111,7 @@ inline void runLive(Device &dev,const ReplayCode &code,bool validCopy) {
     ledger.screen=screen;
     for (U i=0;i<2;++i) {
         record.replay=std::make_shared<ttl::ReplayResources>(ledger);
-        queueMesh(cmd,r,code,output.colour.views[0],scene->tiles.depth.views[0],i);
+        queueMesh(cmd,r,code,output.colour.views[0],scene->tiles.depth.views[0],i,layers.draws[i]);
         record.replay.reset();
     }
     CHECK(record.pending && runtime.metrics.ttlArmed==2);

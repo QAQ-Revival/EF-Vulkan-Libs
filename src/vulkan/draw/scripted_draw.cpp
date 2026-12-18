@@ -126,7 +126,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
     std::optional<PoseUploads> poses;
     if (result.poses && !result.poses->waits.empty()) {
         if (!result.skip || std::any_of(result.draws.begin(),result.draws.end(),
-                [](const auto &p){return bool(p.opacity);})) {
+                [](const auto &p){return p.opacity && p.opacity->lit;})) {
             if (hunt) rt->hunting.resolve(hunt,{"fallback","pose-policy"});
             ++rt->metrics.fallback;return false;
         }
@@ -190,7 +190,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         for (const auto &packet:result.draws)
             if (packet.namedMaterial && packet.slots.get(ef::DrawSlots::PixelViews,in.discardSlot).data) ++rt->metrics.discardMaps;
     for (size_t i=0;i<batch.size();++i) {
-        if (!batch[i].nonIndexed && result.draws[i].opacity) {
+        if (!batch[i].nonIndexed && result.draws[i].opacity && !in.translucentShadow) {
             observe_translucent(s,layout,result.draws[i],batch[i]);
             queue_layer(cmd,s,layout,result.draws[i],batch[i]);
         }

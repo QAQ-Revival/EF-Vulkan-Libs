@@ -37,6 +37,10 @@ ShaderMatches evaluate(GraphicsPipeline &pipeline,std::span<const ShaderPredicat
 // Only a matching command list can request a draw without geometry
 // selectors. A filter index alone is queried by other command lists.
 void Runtime::link_shaders(GraphicsPipeline &pipeline) {
+    pipeline.translucentLit=scripts.stats().features.translucentDraws &&
+        translucent_lighting(pipeline.vs,pipeline.ps);
+    pipeline.translucentShadow=scripts.stats().features.translucentDraws &&
+        translucent_shadow(pipeline.vs,pipeline.ps);
     pipeline.overrides=scripts.shader_overrides(pipeline.vs.moduleHash,pipeline.ps.moduleHash);
     pipeline.regexCommands=false;
     const auto &rules=scripts.pipeline_predicates();
@@ -54,6 +58,8 @@ void Runtime::link_shaders(GraphicsPipeline &pipeline) {
 }
 
 void bind_shader_commands(GraphicsPipeline &pipeline,Input &in) {
+    in.translucentLit=pipeline.translucentLit;
+    in.translucentShadow=pipeline.translucentShadow && in.knownTargets && !in.outputs && in.depth;
     if (!rt->scripts.stats().shaderPredicates) return;
     if (!pipeline.shaderMatches)
         pipeline.shaderMatches=evaluate(pipeline,rt->scripts.shader_predicates(),true);

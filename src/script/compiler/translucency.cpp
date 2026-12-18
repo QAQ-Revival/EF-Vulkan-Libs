@@ -13,6 +13,27 @@ bool contains(const Section &section,std::initializer_list<SV> sequence) {
 }
 }
 
+Instruction Compiler::translucent_draw(SV value) {
+    const auto fields=split(value);
+    if ((fields.size()!=4 && fields.size()!=7) ||
+        std::any_of(fields.begin(),fields.end(),[](const auto &field){return field.empty();}))
+        throw Fault{"expected count, first, base, alpha and optional mask, channel, invert"};
+    Id mask=none,flags=0;
+    if (fields.size()==7) {
+        if (!fields[4].starts_with("resource") || fields[4].size()==8 ||
+            fields[4].find_first_of(" []<>")!=string::npos) throw Fault{"expected a mask resource"};
+        if (fields[5].size()!=1 || fields[5][0]<'0' || fields[5][0]>'3' ||
+            (fields[6]!="0" && fields[6]!="1")) throw Fault{"invalid mask channel or inversion"};
+        mask=resolve(fields[4]);
+        flags=Id(fields[5][0]-'0')|(fields[6]=="1"?4u:0u);
+    }
+    std::array<Id,5> args{};
+    for (size_t i=0;i<4;++i) args[i]=expression(fields[i]);
+    program.args.push_back(args);
+    program.stats.features.translucentDraws=true;
+    return {Op::NativeTranslucent,Id(program.args.size()-1),mask,flags};
+}
+
 // TTL normally spends one frame waiting for its depth-copy callback before
 // choosing its own opaque path. The copy may occur in a different recording.
 // Seed only its nonpersistent default. Leave draw/alpha checks, bindings,

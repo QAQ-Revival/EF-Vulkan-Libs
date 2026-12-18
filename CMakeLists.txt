@@ -139,6 +139,7 @@ add_library(efruntime STATIC
   src/uid/unity.h src/uid/unity_api.cpp src/uid/unity_scene.cpp
 
   src/shader/cutout.cpp
+  src/shader/shadow_coverage.cpp
   src/shader/discard.cpp src/shader/discard.h
   src/shader/depth_uv.cpp src/shader/depth_uv.h
   src/shader/vertex_passthrough.cpp src/shader/vertex_passthrough.h
@@ -382,6 +383,9 @@ add_test(NAME copy_predicate COMMAND copy_predicate_tests)
 add_executable(translucency_tests tests/translucency.cpp)
 target_link_libraries(translucency_tests PRIVATE efruntime)
 add_test(NAME translucency COMMAND translucency_tests)
+add_executable(native_translucency_tests tests/native_translucency.cpp)
+target_link_libraries(native_translucency_tests PRIVATE efruntime)
+add_test(NAME native_translucency COMMAND native_translucency_tests)
 add_executable(rule_tests tests/rules.cpp)
 target_link_libraries(rule_tests PRIVATE efrules)
 add_test(NAME rules COMMAND rule_tests)

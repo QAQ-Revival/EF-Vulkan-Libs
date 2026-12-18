@@ -48,6 +48,13 @@ void Machine::emit(const Instruction &cmd) {
         if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
     }
     if (instances && d.count) {
+        float alpha=1;
+        if (cmd.op==Op::NativeTranslucent) {
+            alpha=eval(program.args[cmd.a][3]);
+            if (!std::isfinite(alpha)) throw Fault{"invalid translucent alpha"};
+            if (alpha<=0) return;
+            alpha=std::min(alpha,1.f);
+        }
         if (drawing && drawing->graphics && drawing->graphics->redirected && input->redirect &&
             (!input->redirect->privateOnly || targets[0].original<0)) {
             auto redirected=std::make_unique<Packet>(slots,d,instances,start);
@@ -65,7 +72,15 @@ void Machine::emit(const Instruction &cmd) {
         auto &packet=out->draws.emplace_back(slots,d,instances,start);
         packet.nonIndexed=nonIndexed;
         capture(packet);
-        if (cmd.op==Op::Translucent && (input->outputs&1) && !(input->outputs&4)) {
+        if (cmd.op==Op::NativeTranslucent && input->depth && (alpha<1 || cmd.b) &&
+            ((input->translucentLit && (input->outputs==1 || input->outputs==3)) ||
+             (input->translucentShadow && !input->outputs))) {
+            // A shadow consumes the mask immediately. A lit draw remains
+            // opaque until the compositor verifies the matching depth copy.
+            auto mask=cmd.b?source({cmd.b}):View{};
+            if (!cmd.b || (mask.data && mask.data->image))
+                packet.opacity=std::make_shared<Opacity>(Opacity{mask.record(),alpha,cmd.c&3u,bool(cmd.c&4u),input->outputs!=0});
+        } else if (cmd.op==Op::Translucent && (input->outputs&1) && !(input->outputs&4)) {
             const auto &fields=program.translucency;
             auto mask=view(fields.mask);
             const float alpha=read(fields.alpha),channel=read(fields.channel);

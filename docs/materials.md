@@ -13,6 +13,27 @@ This example selects `body.efvk` and `misc/face.efvk` together. An entry keeps t
 
 The loader compiles all named scripts before selecting them. Missing or disabled files, duplicate entries, unsupported capabilities and compilation errors leave the group on the legacy path. The usual sibling `.vkini` takes priority over `.ini` there. Other INIs still load, including shared helpers and the scripts of other characters. A nested manifest owns its own directory. See `nativeEntries`, `fallbackPacks` and warnings in `ef-vulkan.log` after startup or F10.
 
+## Translucent geometry
+
+Declare `translucent-draws` alongside `base-textures` in the manifest and use the command in place of the indexed draw. Native packs need only the mask texture. The runtime supplies the opacity and composition shaders.
+
+```ini
+[TextureOverrideFabric]
+hash=11223344
+handling=skip
+drawindexed.translucent=96,0,0,1,ResourceOpacity,3,0
+drawindexed.translucent=24,96,0,0.5
+
+[ResourceOpacity]
+filename=textures/opacity.dds
+```
+
+The first four arguments are index count, first index, signed base vertex and opacity. Each accepts a scalar expression. Opacity at or below zero omits the draw. Values above one clamp to one. A full opacity draw without a mask is an ordinary indexed draw.
+
+The optional group specifies a named texture, a literal RGBA channel from 0 through 3 and a literal inversion flag of 0 or 1. The mask multiplies opacity for this draw only. Any bound material cutout still applies. Use `handling=skip` at the owning override to replace the original mesh once.
+
+The runtime recognizes the skinned forward passes from their vertex and fragment interfaces. It keeps an opaque draw until [depth-copy validation and composition](draw-analysis.md#depth-copy-composition) succeed. Recognized shadow passes apply the same mask with per-pixel dithering and keep the game's distance fade. Unrecognized passes, unavailable mask resources and unsupported pipelines keep the ordinary mesh. A new manifest can coexist with legacy EFM TTL callers in other packages.
+
 ## Splitting large entries
 
 Add `entry-parts` to the manifest to assemble multiple UTF-8 source files under one logical entry. List the parts directly below their entry in reading order.

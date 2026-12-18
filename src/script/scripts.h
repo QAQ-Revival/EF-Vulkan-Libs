@@ -49,7 +49,7 @@ struct Input {
     bool auxiliaryGlow{};
     const ShaderHooks *overrides{};
     bool indirect{};
-    bool knownTargets{},fullTargetViewport{};
+    bool knownTargets{},fullTargetViewport{},translucentLit{},translucentShadow{};
 };
 struct Glow {
     View texture;
@@ -103,7 +103,7 @@ struct Output {
 struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
-    bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{};
+    bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{},translucentDraws{};
     bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{},identityConfirmed{},weightedBones{};
 };
 struct Statistics {
