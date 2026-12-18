@@ -48,9 +48,12 @@ View &Machine::view(Id id,Id index,bool assign) {
         if (checkedTexture.element) return pool_item(checkedTexture.id,*checkedTexture.element);
         return view(checkedTexture.id,0,assign);
     }
-    if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
-    if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
-    if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
+    if (name.starts_with("cs-")) {
+        computeTouched=true;
+        if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
+        if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
+        if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
+    }
     View *result=nullptr;
     if (name=="ib") result=&slots.ib;
     else if (auto i=slot(name,"vb",16);i>=0) result=&slots.vb[i];

@@ -120,7 +120,8 @@ struct Machine {
     const List *drawing{};
     std::map<std::pair<const GraphicsPass *,u32>,std::shared_ptr<const GraphicsPass>> rebound;
     std::shared_ptr<const GraphicsPass> active_graphics(const GraphicsPass &pass,const DrawSlots &bindings);
-    std::vector<std::array<View,128>> snapshots;
+    std::vector<SlotTable<128>> snapshots;
+    bool computeTouched{};
     Compute cs;
     InstanceWindow instance;
     Dispatch dispatch;

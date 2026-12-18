@@ -62,7 +62,8 @@ void Machine::finish_draw(bool failed) {
     if (failed) {
         if (paramsSaved) cs.params=savedParams;
         cs.inputs={};cs.uav={};cs.cb={};
-        slots={};targets={};snapshots.clear();
+        slots.clear();targets={};snapshots.clear();
+        computeTouched=false;
         checkedTexture={};material=nullptr;
     }
     paramsSaved=false;
@@ -112,15 +113,14 @@ void Machine::capture(Packet &packet) {
 }
 static bool changed_bindings(const Slots &slots) {
     const auto changed=[](const auto &registers,DrawSlots::Stage stage) {
-        for (u32 i=0;i<registers.size();++i)
-            if (DrawSlots::changed(registers[i],stage,i)) return true;
-        return false;
+        bool result=false;
+        registers.each([&](u32 i,const View &v){result|=DrawSlots::changed(v,stage,i);});
+        return result;
     };
     if (slots.ib.data && (slots.ib.original!=16 || slots.ib.offset)) return true;
-    for (size_t i=0;i<slots.vb.size();++i) {
-        const auto &v=slots.vb[i];
-        if (v.data && (v.original!=int(i) || v.offset)) return true;
-    }
+    bool vertex=false;
+    slots.vb.each([&](u32 i,const View &v){vertex|=v.data && (v.original!=int(i) || v.offset);});
+    if (vertex) return true;
     return changed(slots.vsCB,DrawSlots::VertexConstants) || changed(slots.psCB,DrawSlots::PixelConstants)
         || changed(slots.vs,DrawSlots::VertexViews) || changed(slots.ps,DrawSlots::PixelViews);
 }
@@ -144,11 +144,13 @@ Output Machine::execute(const Input &draw) {
     auto unbind=[](auto &range) {
         for (auto &v:range) if (v.data || v.original!=-1) v={};
     };
-    slots.ib={};slots.wideBlend=false;
-    unbind(slots.vb);unbind(slots.vsCB);unbind(slots.psCB);
-    unbind(slots.vs);unbind(slots.ps);unbind(targets);
+    slots.clear();
+    unbind(targets);
     snapshots.clear();
-    unbind(cs.inputs);unbind(cs.uav);unbind(cs.cb);
+    if (computeTouched) {
+        unbind(cs.inputs);unbind(cs.uav);unbind(cs.cb);
+        computeTouched=false;
+    }
     // A mapped buffer can change between two calls even in one frame.
     instance.source.reset();
     input=&draw;

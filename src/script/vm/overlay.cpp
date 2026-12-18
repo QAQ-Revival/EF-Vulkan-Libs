@@ -125,7 +125,7 @@ void Machine::present_frame(const Frame &f) {
     waiting.clear();
     posePasses.clear();
     serial=0;
-    slots={};
+    slots.clear();
     targets={};
     auto invoke=[&](Id id) {
         budget=500000;

@@ -113,7 +113,7 @@ void Machine::resolve_routes() {
         if (!claim.actor || claim.conflict) continue;
         const auto &q=*claim.actor;
         if (target(q.callback)!=q.callback) throw Fault{"aliased actor callback"};
-        slots={};targets={};native.reset();
+        slots.clear();targets={};native.reset();
         poseSlot.reset();poseLayout=none;pose={};palette={};poseConfig={};poseSource={};
         cs={};cs.params=originalCompute->params;
         const auto before=out->draws.size();

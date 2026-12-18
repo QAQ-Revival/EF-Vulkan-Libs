@@ -1,6 +1,7 @@
 #pragma once
 #include "rules.h"
 #include <array>
+#include <bit>
 #include <functional>
 #include <memory>
 #include <span>
@@ -81,11 +82,40 @@ struct InstanceWindow {
     std::array<unsigned char,size> bytes;
     std::span<const unsigned char> read(const View &region);
 };
+// Preserve constant-time slot access and the original register order.
+// A null assignment still counts as a touch and must be reset next draw.
+template<size_t N> class SlotTable {
+    std::array<View,N> entries{};
+    std::array<uint64_t,(N+63)/64> touched{};
+public:
+    static constexpr size_t size() {return N;}
+    const View &operator[](size_t i) const {return entries[i];}
+    View &operator[](size_t i) {
+        touched[i/64]|=uint64_t{1}<<(i%64);
+        return entries[i];
+    }
+    void each(auto visit) const {
+        for (u32 word=0;word<touched.size();++word)
+            for (auto bits=touched[word];bits;bits&=bits-1) {
+                const auto index=64u*word+std::countr_zero(bits);
+                visit(index,entries[index]);
+            }
+    }
+    void clear() {
+        each([&](u32 i,const View &){entries[i]={};});
+        touched={};
+    }
+};
+
 struct Slots {
     View ib;
-    std::array<View, 16> vb{}, vsCB{}, psCB{};
-    std::array<View, 128> vs{}, ps{};
+    SlotTable<16> vb,vsCB,psCB;
+    SlotTable<128> vs,ps;
     bool wideBlend{};
+    void clear() {
+        ib={};wideBlend=false;
+        vb.clear();vsCB.clear();psCB.clear();vs.clear();ps.clear();
+    }
 };
 // Scripts address a dense register file. An emitted draw only needs the
 // resources actually referenced by that draw.

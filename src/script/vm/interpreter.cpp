@@ -8,6 +8,7 @@
 
 namespace ef::script {
 void Machine::dispatch_shader(const List &list,const Instruction &i) {
+    computeTouched=true;
     if (i.op==Op::DispatchIndirect) {
         const auto args=indirect_arguments(i);
         if (!args[0] || !args[1] || !args[2]) return;

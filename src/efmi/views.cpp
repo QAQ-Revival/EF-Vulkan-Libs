@@ -88,12 +88,13 @@ View View::record() const {
     return v;
 }
 DrawSlots::DrawSlots(const Slots &slots):ib(slots.ib.record()),wideBlend(slots.wideBlend) {
-    for (size_t i=0;i<vb.size();++i) if (slots.vb[i].data) vb[i]=slots.vb[i].record();
+    slots.vb.each([&](u32 i,const View &v){if (v.data) vb[i]=v.record();});
     auto capture=[&](Stage stage,const auto &range) {
-        for (u32 i=0;i<range.size();++i) if (range[i].data) {
+        range.each([&](u32 i,const View &v) {
+            if (!v.data) return;
             if (bindings.empty()) bindings.reserve(6);
-            bindings.push_back({stage,i,range[i].record()});
-        }
+            bindings.push_back({stage,i,v.record()});
+        });
     };
     capture(VertexConstants,slots.vsCB);capture(PixelConstants,slots.psCB);
     capture(VertexViews,slots.vs);capture(PixelViews,slots.ps);

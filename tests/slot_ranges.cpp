@@ -90,6 +90,32 @@ else
     vs-t[1:3]=ref PoolCopies[0:2]
     drawindexed=3,0,0
 endif
+[TextureOverrideSnapshots]
+hash=1234abd0
+match_index_count=3
+handling=skip
+if first_index==0
+    vb15=ref ResourceC
+    vs-cb15=ref ResourceA
+    ps-t127=ref ResourceA
+    ps-t63=ref ResourceB
+    run=SnapshotInitialTextures
+    ps-t64=ref ResourceC
+    run=SnapshotInitialTextures
+    ps-t127=null
+    drawindexed=3,0,0
+    run=RestoreInitialTextures
+    drawindexed=3,0,0
+    run=RestoreInitialTextures
+    drawindexed=3,0,0
+    ps-t127=null
+    cs-u15=ref ResourceA
+    cs-t127=ref ResourceB
+else
+    $compute_empty=cs-u15===null && cs-t127===null
+    $active=ps-t127->size
+    drawindexed=3,0,0
+endif
 )";
     Scripts vm;
     vm.load(dir);
@@ -129,4 +155,22 @@ endif
     auto restored=vm.execute(fail);
     CHECK(!restored.failed && restored.draws.size()==1 && vm.value("$\\range\\sum")==51);
     for (u32 i=1;i<=3;++i) CHECK(value(restored.draws[0].slots.get(DrawSlots::VertexViews,i))==22);
+    Input next{0x1234abd0,3};
+    const auto nested=vm.execute(next);
+    CHECK(nested.skip && !nested.failed && nested.draws.size()==3);
+    const auto &a=nested.draws[0].slots,&b=nested.draws[1].slots,&c=nested.draws[2].slots;
+    CHECK(!a.get(DrawSlots::PixelViews,127) && value(a.get(DrawSlots::PixelViews,64))==33);
+    CHECK(b.bindings.size()==4 && b.bindings[0].stage==DrawSlots::VertexConstants);
+    CHECK(b.bindings[1].slot==63 && b.bindings[2].slot==64 && b.bindings[3].slot==127);
+    CHECK(!c.get(DrawSlots::PixelViews,64) && value(c.get(DrawSlots::PixelViews,127))==11);
+    next.first=1;
+    next.resolve=[](std::string_view key)->View {
+        if (key!="ps-t127") return {};
+        return {std::make_shared<Data>(),0,73,319};
+    };
+    const auto last=vm.execute(next);
+    CHECK(!last.failed && last.draws.size()==1 && !last.draws[0].slots.vb[15]);
+    CHECK(last.draws[0].slots.bindings.size()==1 && last.draws[0].slots.bindings[0].slot==127);
+    CHECK(vm.value("$\\range\\active")==73 && vm.value("$\\range\\compute_empty")==1);
+    CHECK(value(c.vb[15])==33 && value(c.get(DrawSlots::VertexConstants,15))==11);
 }
