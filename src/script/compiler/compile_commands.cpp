@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "post_flow.h"
 #include "target.h"
 #include <algorithm>
 
@@ -140,8 +141,11 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 }
             } else if (key=="checktextureoverride") {
                 auto a=address(value,true);
+                const auto &name=program.symbols[a.name].name;
+                if (name.starts_with("pool") && !a.index && !a.last) throw Fault{"missing pool element"};
                 if (a.last) {
-                    if (program.symbols[a.name].name!="ps-t") throw Fault{"unsupported texture check range"};
+                    if (name!="ps-t" && name!="vs-t" && name!="cs-t" && !name.starts_with("pool"))
+                        throw Fault{"unsupported texture check range"};
                     program.textureChecks.push_back(a);
                     code.push_back({Op::CheckRange,Id(program.textureChecks.size()-1),0,phase});
                 } else code.push_back({Op::Check,a.name,a.index,phase});
@@ -232,6 +236,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
         }
     }
     if (!blocks.empty()) { code.resize(first); bad("unterminated condition"); }
+    if (after) prune_post_branches(code,first);
     program.stats.actions+=code.size()-first;
 }
 } // namespace ef::script

@@ -118,6 +118,7 @@ struct Trigger {
     u32 format{};
     int priority{};
     DrawRange range;
+    ImageRange image;
     bool accepts(const DrawArgs &draw) const {
         return (draw.vertices?vertexRule:indexRule) && (!count || count==draw.count) && range.matches(draw);
     }
@@ -203,6 +204,9 @@ struct Program {
     std::unordered_map<Id,Decl> declarations;
     std::unordered_map<Id,Pool> pools;
     std::unordered_map<u32,std::vector<Trigger>> triggers;
+    // Format-only filters can be numerous. Only actual commands need a
+    // resource lookup during CheckTextureOverride.
+    std::vector<Trigger> imageCommands;
     struct ShaderGroup {
         std::vector<Id> ids;
         float filter=1;

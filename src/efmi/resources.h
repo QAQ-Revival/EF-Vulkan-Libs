@@ -35,7 +35,7 @@ struct Data {
     // A null destination only checks whether this game view is current.
     std::function<bool(ImagePixels *)> gamePixels;
     std::function<float()> filterLookup;
-    u32 identity{};
+    u32 identity{},imageHash{};
     uint64_t imageViewSerial{};
     uint64_t texelViewSerial{};
     uint64_t bufferSerial{},bindingOffset{},bindingLength{};

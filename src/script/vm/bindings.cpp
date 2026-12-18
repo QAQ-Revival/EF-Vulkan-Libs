@@ -44,7 +44,10 @@ View &Machine::view(Id id,Id index,bool assign) {
         if (!program.symbols[id].assigned) init_view(id);
         return program.symbols[id].resource;
     }
-    if (name=="this" && textureSlot>=0) return slots.ps[textureSlot];
+    if (name=="this" && checkedTexture.id) {
+        if (checkedTexture.element) return pool_item(checkedTexture.id,*checkedTexture.element);
+        return view(checkedTexture.id,0,assign);
+    }
     if (auto i=slot(name,"cs-t",128);i>=0) return cs.inputs[i];
     if (auto i=slot(name,"cs-u",16);i>=0) return cs.uav[i];
     if (auto i=slot(name,"cs-cb",16);i>=0) return cs.cb[i];
@@ -105,8 +108,12 @@ void Machine::bind(const Transfer &transfer) {
 }
 
 void Machine::assign(const Transfer &transfer,View value,std::optional<int> element) {
-    const auto &to=transfer.to;
+    auto to=transfer.to;
     if (!value && transfer.unlessNull) return;
+    if (checkedTexture.id && program.symbols[to.name].name=="this") {
+        to.name=checkedTexture.id;
+        if (checkedTexture.element) element=write_element(to.name,*checkedTexture.element,false);
+    }
     // Resource assignments share the destination's budget across commands.
     // Clearing a binding or skipping a missing source never consumes a copy.
     if (value && !program.copyLimits.empty()) {

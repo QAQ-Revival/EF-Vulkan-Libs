@@ -7,20 +7,6 @@
 #include <cstring>
 
 namespace ef::script {
-void Machine::check_texture(int i,unsigned depth,Id phase) {
-    if (!input || i<0 || i>=128 || !input->imageHashes[i]) return;
-    const auto it=program.triggers.find(input->imageHashes[i]);
-    if (it==program.triggers.end()) return;
-    struct Restore {
-        int &slot,previous;
-        ~Restore(){slot=previous;}
-    } restore{textureSlot,std::exchange(textureSlot,i)};
-    const auto draw=input->arguments();
-    if (phase!=PostOnly)
-        for (auto &t:it->second) if (!t.indexRule && !t.vertexRule && t.range.matches(draw)) run(t.command,depth+1);
-    if (phase!=Inherit)
-        for (auto &t:it->second) if (!t.indexRule && !t.vertexRule && t.post && t.range.matches(draw)) run(t.post,depth+1);
-}
 void Machine::dispatch_shader(const List &list,Id arguments) {
     auto &values=program.args[arguments];
     for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
@@ -231,10 +217,18 @@ void Machine::run(Id id,unsigned depth) {
         case Op::AutoVertices: case Op::AutoIndexed: case Op::AutoInstanced:
             emit(i);break;
         case Op::Dispatch: dispatch_shader(list->second,i.a);break;
-        case Op::Check: check_texture(slot(program.symbols[indexed_slot(i.a,i.b)].name,"ps-t",128),depth,i.c);break;
+        case Op::Check:
+            if (i.b && program.symbols[i.a].name.starts_with("pool"))
+                check_texture(i.a,integer(eval(i.b)),depth,i.c);
+            else check_texture(indexed_slot(i.a,i.b),{},depth,i.c);
+            break;
         case Op::CheckRange: {
             const auto range=resolve_range(program.textureChecks.at(i.a));
-            for (u32 n=0;n<range.count && !aborted;++n) check_texture(range.first+int(n),depth,i.c);
+            for (u32 n=0;n<range.count && !aborted;++n) {
+                const int k=range.first+int(n);
+                if (range.pool) check_texture(range.name,k,depth,i.c);
+                else check_texture(program.intern(program.symbols[range.name].name+std::to_string(k)),{},depth,i.c);
+            }
             break;
         }
         case Op::Render:

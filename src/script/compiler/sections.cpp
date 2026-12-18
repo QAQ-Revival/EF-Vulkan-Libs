@@ -70,38 +70,51 @@ void Compiler::load_pool(const Section &s) {
 
 void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     u32 hash=0;
+    bool explicitHash=false;
     Trigger t{key};
     t.native=native;
+    auto invalid=[&](const string &k) {
+        ++program.stats.invalid;
+        ++program.failures["invalid "+k+" in "+s.name];
+    };
     for (auto &l:s.lines) {
         auto [k,v]=pair_of(lower(l));
         if (k=="hash") {
+            explicitHash=true;
             if (v.size()!=8 || std::from_chars(v.data(),v.data()+v.size(),hash,16).ptr!=v.data()+v.size()) hash=0;
         } else if (auto *test=t.range.field(k)) {
             if (!test->parse(v,test==&t.range.base)) {
                 // A malformed guard must not turn a narrow match into an
                 // unrestricted skip for every instance of the same mesh.
-                ++program.stats.invalid;
-                ++program.failures["invalid "+k+" in "+s.name];
-                return;
+                return invalid(k);
             }
         } else if (k=="match_priority") t.priority=number(v,0);
         else if (k=="match_format") {
             take(v,"dxgi_format_");
             t.format=format_code(v);
-        }
+            if (!t.format) return invalid(k);
+        } else if (k=="match_type") {
+            take(v,"d3d11_resource_dimension_");
+            if (v!="texture2d") return invalid(k);
+            t.image.required=true;
+        } else if (k=="match_width" || k=="match_height" || k=="match_mips") {
+            auto &test=k=="match_width"?t.image.width:k=="match_height"?t.image.height:t.image.mips;
+            if (!test.parse(v,false)) return invalid(k);
+            t.image.required=true;
+        } else if (k.starts_with("match_")) return invalid(k);
         else if (k=="filter_index") t.filter=std::strtof(v.c_str(),nullptr);
         else if ((k=="handling" && v=="skip") || (native &&
                  (k=="skeleton.observe" || k=="skeleton.lookup" || k=="skeleton.route"))) t.indexRule=true;
         else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++program.stats.callbacks;
     }
-    if (!hash && (!t.format || !t.filter)) return;
+    if (!hash && ((!t.format && !t.image.required) || explicitHash)) return;
     ++program.stats.overrides;
     if (t.range.indices.op!=DrawTest::Any) {
         ++program.stats.selectors;
         t.indexRule=true;
         if (t.range.indices.op==DrawTest::Equal) t.count=t.range.indices.value;
     }
-    if (t.range.vertices.op!=DrawTest::Any && t.range.indices.matches(0) &&
+    if (hash && !t.image.required && t.range.vertices.op!=DrawTest::Any && t.range.indices.matches(0) &&
         !(t.range.vertices.op==DrawTest::Equal && !t.range.vertices.value)) {
         ++program.stats.vertexSelectors;
         t.vertexRule=true;
@@ -109,7 +122,8 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
             program.vertexRanges[t.range.vertices.value]:program.anyVertices;
         if (std::find(options.begin(),options.end(),t.range)==options.end()) options.push_back(t.range);
     }
-    if (!t.range.vertices.matches(0)) t.indexRule=false;
+    if (!hash || t.image.required || !t.range.vertices.matches(0) ||
+        (t.format && t.format!=57 && t.format!=42)) t.indexRule=false;
     if (t.indexRule) {
         auto &options=t.count?program.ranges[t.count]:program.anyCount;
         if (std::find(options.begin(),options.end(),t.range)==options.end()) options.push_back(t.range);

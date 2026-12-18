@@ -31,6 +31,7 @@ ef::View binding_view(const CommandState &s,const GraphicsPipeline &layout,std::
         if (meta==rt->desc.images.end()) return {};
         auto image=std::make_shared<ef::Data>();
         image->identify_game_view(meta->second.serial);
+        image->imageHash=meta->second.hash;
         image->imageViewSerial=vi->second.serial;
         const auto &view=vi->second;
         image->width=std::max(1u,meta->second.width>>view.level);

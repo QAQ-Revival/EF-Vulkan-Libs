@@ -32,4 +32,17 @@ struct DrawRange {
                instances.matches(draw.instances) && start.matches(draw.start) && vertices.matches(draw.vertices);
     }
 };
+
+struct ImageRange {
+    bool required{};
+    DrawTest width,height,mips;
+    bool matches(const Data *image) const {
+        if (!required) return true;
+        if (!image || !image->image) return false;
+        auto test=[](const DrawTest &rule,u32 actual) {
+            return rule.op==DrawTest::Any || (actual && rule.matches(actual));
+        };
+        return test(width,image->width) && test(height,image->height) && test(mips,image->mips);
+    }
+};
 } // namespace ef::script

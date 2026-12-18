@@ -122,9 +122,9 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
             return v;
         }
         auto v=binding_view(s,layout,name);
-        if (auto i=slot_of(name,"ps-t");i>=0 && i<128 && v.data && v.data->image) {
+        if (v.data && v.data->image) {
             auto fmt=v.data->format.starts_with("dxgi")?std::atoi(v.data->format.c_str()+4):0;
-            v.filter=rt->scripts.filter(in.imageHashes[i],in.arguments(),fmt);
+            v.filter=rt->scripts.filter(v.data->imageHash,in.arguments(),fmt,v.data.get());
         }
         return v;
     };

@@ -62,7 +62,7 @@ void Machine::finish_draw(bool failed) {
         if (paramsSaved) cs.params=savedParams;
         cs.inputs={};cs.uav={};cs.cb={};
         slots={};targets={};snapshots.clear();
-        textureSlot=-1;material=nullptr;
+        checkedTexture={};material=nullptr;
     }
     paramsSaved=false;
     imageCopies.clear();
@@ -152,7 +152,7 @@ Output Machine::execute(const Input &draw) {
     input=&draw;
     auto enabled=program.names.find("$\\efmiv1\\enable_mods");
     if (enabled!=program.names.end() && !program.symbols[enabled->second].val) { input=nullptr; return result; }
-    textureSlot=-1;
+    checkedTexture={};
     out=&result;
     struct DrawScope {
         Machine &vm;

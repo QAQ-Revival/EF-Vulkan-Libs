@@ -49,7 +49,7 @@ bool Scripts::wants_draw(const DrawArgs &draw) const {
     for (auto &range:it->second) if (range.matches(draw)) return true;
     return false;
 }
-float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format) const {
+float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format,const Data *image) const {
     int priority=INT_MIN;
     float index=0;
     bool matched=false;
@@ -58,7 +58,7 @@ float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format) const {
         if (found==impl->program.triggers.end()) continue;
         for(const auto &t:found->second) {
             if ((t.count && t.count!=draw.count) || !t.range.matches(draw) ||
-                (t.format && t.format!=format) || t.priority<priority) continue;
+                (t.format && t.format!=format) || t.priority<priority || !t.image.matches(image)) continue;
             matched=true;
             if (t.filter) {index=*t.filter;priority=t.priority;}
         }

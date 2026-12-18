@@ -165,7 +165,7 @@ public:
     bool interested(u32 hash,u32 count,u32 first,int base=0) const {
         return interested(hash,DrawArgs{count,first,base});
     }
-    float filter(u32 hash,const DrawArgs &draw,u32 format=0) const;
+    float filter(u32 hash,const DrawArgs &draw,u32 format=0,const Data *image=nullptr) const;
     float filter(u32 hash,u32 count,u32 first,u32 format=0) const {
         return filter(hash,DrawArgs{count,first},format);
     }

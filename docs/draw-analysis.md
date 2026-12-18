@@ -33,6 +33,14 @@ Each frame can sample up to 256 records, with at most 32 per call. Each sampled 
 
 ## Resource bindings
 
+### Checking texture overrides
+
+`CheckTextureOverride` checks the active image on a vertex, pixel or compute texture slot. A named resource or an element of a numeric pool can also be checked. For example, `pre CheckTextureOverride=vs-t[0:2]` visits slots 0, 1 and 2 in order. The pre and post commands for one slot complete before the next slot is checked. Without a phase prefix, checks run in their caller's phase.
+
+Inside the command list, `this` refers to the checked binding. A nested check temporarily selects its own binding. Returning from the nested command restores the outer selection. Pool reads leave the slot lifetime unchanged. A failed draw restores changes made through `this` to a numeric pool.
+
+For 2D images the checks can combine a hash with `match_format`, `match_type=Texture2D`, `match_width`, `match_height`, `match_mips` and the draw range. Dimensions accept integer comparisons, for example `match_width=>=512`. Rules without a hash must specify at least one image property. The rules run in increasing `match_priority` order. A filter-only rule can supply a value to a slot expression without executing a command list.
+
 Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.
 
 Indexed and non-indexed indirect draws can use inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Padding between commands can remain unknown.

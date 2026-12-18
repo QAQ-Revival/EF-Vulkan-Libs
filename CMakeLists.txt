@@ -104,6 +104,7 @@ add_library(efrules STATIC
   src/script/vm/emit.cpp
   src/script/vm/evaluate.cpp
   src/script/vm/interpreter.cpp
+  src/script/vm/texture_checks.cpp
   src/script/vm/machine.h
   src/script/vm/material.cpp
   src/script/vm/legacy_material.cpp
@@ -326,6 +327,9 @@ add_test(NAME indirect COMMAND indirect_tests)
 add_executable(shader_override_tests tests/shader_override.cpp)
 target_link_libraries(shader_override_tests PRIVATE efrules)
 add_test(NAME shader_override COMMAND shader_override_tests)
+add_executable(texture_check_tests tests/texture_checks.cpp)
+target_link_libraries(texture_check_tests PRIVATE efrules)
+add_test(NAME texture_checks COMMAND texture_check_tests)
 add_executable(ttl_reserve_tests tests/ttl_reserve.cpp tests/reserve_dispatch.h tests/restore_fixture.h)
 target_compile_definitions(ttl_reserve_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(ttl_reserve_tests PRIVATE efruntime user32)

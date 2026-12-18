@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "post_flow.h"
 #include <unordered_set>
 
 namespace ef::script {
@@ -17,10 +18,9 @@ bool inherited(const Program &p,const Instruction &op) {
 std::vector<Instruction> project(const Program &p,const List &list,const std::unordered_set<Id> &live) {
     std::vector<Id> offsets(list.code.size()+1);
     std::vector<Instruction> code;
-    const auto start=list.custom?Id(list.code.size()):0;
     bool calls=false;
     for (size_t i=0;i<list.code.size();++i) {
-        offsets[i]=start+Id(code.size());
+        offsets[i]=Id(code.size());
         auto op=list.code[i];
         if (op.op==Op::Branch || op.op==Op::Jump) code.push_back(op);
         else if (inherited(p,op) && live.contains(checks(op)?none:op.a)) {
@@ -30,10 +30,15 @@ std::vector<Instruction> project(const Program &p,const List &list,const std::un
         }
     }
     if (!calls) return {};
-    offsets.back()=start+Id(code.size());
+    offsets.back()=Id(code.size());
     for (auto &op:code) {
         if (op.op==Op::Branch) op.b=offsets.at(op.b);
         if (op.op==Op::Jump) op.a=offsets.at(op.a);
+    }
+    prune_post_branches(code);
+    if (list.custom) for (auto &op:code) {
+        if (op.op==Op::Branch) op.b+=Id(list.code.size());
+        if (op.op==Op::Jump) op.a+=Id(list.code.size());
     }
     return code;
 }
@@ -46,7 +51,7 @@ void Compiler::link_phases() {
     for (const auto &[id,list]:program.lists)
         if (list.post && program.symbols[id].name.starts_with("commandlist")) live.insert(id);
     for (const auto &[_,rules]:program.triggers)
-        for (const auto &t:rules) if (!t.indexRule && !t.vertexRule && t.post) live.insert(none);
+        for (const auto &t:rules) if (t.post) live.insert(none);
     if (!live.empty()) {
         std::unordered_multimap<Id,Id> callers;
         for (const auto &[id,list]:program.lists) for (const auto &op:list.code) {
@@ -54,7 +59,7 @@ void Compiler::link_phases() {
             if (inherited(program,op)) callers.emplace(checks(op)?none:op.a,id);
         }
         for (const auto &[_,rules]:program.triggers)
-            for (const auto &t:rules) if (!t.indexRule && !t.vertexRule) callers.emplace(t.command,none);
+            for (const auto &t:rules) callers.emplace(t.command,none);
         std::vector<Id> pending(live.begin(),live.end());
         for (size_t i=0;i<pending.size();++i) {
             auto [it,end]=callers.equal_range(pending[i]);

@@ -113,7 +113,8 @@ struct Machine {
     Compute cs;
     InstanceWindow instance;
     Dispatch dispatch;
-    int textureSlot=-1;
+    struct CheckedTexture {Id id{};std::optional<int> element;};
+    CheckedTexture checkedTexture;
     float frameScale=1;
     std::map<string,float> saved;
     std::unordered_set<Id> changedValues;
@@ -196,7 +197,7 @@ struct Machine {
     void draw_text(u32 count,u32 start);
     bool clear_overlay(const View &view);
     void draw_overlay(const Instruction &i);
-    void check_texture(int i,unsigned depth,Id phase);
+    void check_texture(Id id,std::optional<int> element,unsigned depth,Id phase);
     void record_fault(const string &reason) {
         ++program.stats.errors;
         if (program.failures.size()<512 || program.failures.contains(reason)) ++program.failures[reason];
