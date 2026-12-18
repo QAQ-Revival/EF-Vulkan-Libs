@@ -7,8 +7,8 @@
 #include <type_traits>
 
 namespace ef::vk {
-// Vulkan-only implementation. Only the Vulkan loader's public procedure
-// lookups are decorated. All device calls dispatch through the loader.
+// Observe public Vulkan loader entry points. Device commands always
+// dispatch through the loader, including when a presentation layer is used.
 Loader api{};
 Runtime *rt;
 std::atomic<VkDevice> active{};
@@ -154,6 +154,26 @@ PFN_vkVoidFunction VKAPI_CALL instance_proc(VkInstance i, const char *name) {
     if (real && !std::strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(device_proc);
     return intercept<false>(name, real);
 }
+
+// Streamline creates its device through the loader export and then queries
+// commands. Keep both lifecycle exports together so a direct destruction
+// also retires the active device before the next creation.
+bool device_exports() {
+    auto create=reinterpret_cast<void *>(api.CreateDevice);
+    auto destroy=reinterpret_cast<void *>(api.DestroyDevice);
+    PFN_vkCreateDevice nextCreate{};
+    PFN_vkDestroyDevice nextDestroy{};
+    if (MH_CreateHook(create,reinterpret_cast<void *>(onCreateDevice),
+                      reinterpret_cast<void **>(&nextCreate))!=MH_OK) return false;
+    if (MH_CreateHook(destroy,reinterpret_cast<void *>(onDestroyDevice),
+                      reinterpret_cast<void **>(&nextDestroy))!=MH_OK) {
+        MH_RemoveHook(create);
+        return false;
+    }
+    api.CreateDevice=nextCreate;
+    api.DestroyDevice=nextDestroy;
+    return true;
+}
 }
 
 bool start_runtime(HMODULE loader, const fs::path &base) {
@@ -169,6 +189,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
         !api.MapMemory || !api.UnmapMemory || !api.BindBufferMemory || !api.DestroyBuffer ||
         !api.CmdBindIndexBuffer || !api.CmdBindVertexBuffers || !api.CmdDrawIndexed || !api.CmdDraw) return false;
     if (MH_Initialize() != MH_OK) return false;
+    if (!device_exports()) rt->log<<"Direct Vulkan device exports unavailable"<<std::endl;
     const auto ia = reinterpret_cast<void *>(GetProcAddress(loader, "vkGetInstanceProcAddr"));
     const auto da = reinterpret_cast<void *>(GetProcAddress(loader, "vkGetDeviceProcAddr"));
     if (MH_CreateHook(ia, reinterpret_cast<void *>(instance_proc), reinterpret_cast<void **>(&api.instance)) != MH_OK ||

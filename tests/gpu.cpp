@@ -884,5 +884,17 @@ ${end} = OpLabel\n
     vkFreeMemory(d,memory,nullptr);
     DestroyDevice(d,nullptr);
     CHECK(!ef::vk::rt->graphicsCache.handle);
+    if (!retain) {
+        // Alternate public procedure lookups and direct loader exports in
+        // the same process. The second device must get a fresh runtime.
+        VkDevice direct{};
+        VK(vkCreateDevice(physical,&di,nullptr,&direct));
+        CHECK(ef::vk::active.load()==direct && ef::vk::rt->graphicsCache.handle);
+        const auto indirectGet=reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+            vkGetDeviceProcAddr(direct,"vkGetDeviceProcAddr"));
+        CHECK(indirectGet && indirectGet(direct,"vkCmdDrawIndexed")==vkGetDeviceProcAddr(direct,"vkCmdDrawIndexed"));
+        vkDestroyDevice(direct,nullptr);
+        CHECK(!ef::vk::active.load() && !ef::vk::rt->graphicsCache.handle);
+    }
     vkDestroyInstance(instance,nullptr);
 }
