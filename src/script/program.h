@@ -53,7 +53,7 @@ struct SkeletonLayout {
 struct SkeletonImport {
     Id layout{},component{},lod{},slot{},instance{},scale{};
     Address config,matrices,identityConfig;
-    bool identityOnly{},observe{};
+    bool identityOnly{},observe{},confirmed{};
 };
 struct IdentityQuery {
     Id layout{},record{},slot{},callback{};

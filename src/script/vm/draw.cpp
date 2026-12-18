@@ -48,6 +48,7 @@ void Machine::finish_draw(bool failed) {
     routes.clear();
     collectingRoutes=false;
     routedInstance.reset();
+    queriedInstance.reset();
     finish_values(failed);
     if (!savedElements.empty()) finish_ranges(failed);
     for (auto &previous:savedBindings) {

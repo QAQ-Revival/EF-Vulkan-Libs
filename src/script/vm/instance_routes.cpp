@@ -28,6 +28,21 @@ void Machine::lookup_records(Id layout,std::span<rig::Observation> records,std::
         item={};
 }
 
+std::optional<Machine::RoutedInstance> Machine::lookup_instance(Id layout,Id config,u32 ordinal) const {
+    const auto count=input->instances;
+    if (!config || !input->resolve || ordinal>=count || count>rig::IdentityPool::limit) return {};
+    const auto original=input->resolve(program.symbols[config].name);
+    std::array<rig::Observation,rig::IdentityPool::limit> positions{};
+    auto observations=std::span(positions).first(count);
+    if (!read_records(original,observations)) return {};
+    std::array<rig::Identity,rig::IdentityPool::limit> result{};
+    lookup_records(layout,observations,std::span(result).first(count));
+    const auto &item=result[ordinal];
+    if (!item.slot) return {};
+    return RoutedInstance{layout,config,ordinal,*item.slot,item.generation,original.data->revision,
+                          original,*positions[ordinal].position};
+}
+
 void Machine::query_identity(Id id) {
     const auto &q=program.identityQueries.at(id);
     if (!input || !out) throw Fault{"identity query outside a draw"};
@@ -42,17 +57,10 @@ void Machine::query_identity(Id id) {
     }
 
     const auto record=eval(q.record);
-    int slot=-1;
-    if (config && input->resolve && record>=0 && record<input->instances && std::trunc(record)==record &&
-        input->instances<=rig::IdentityPool::limit) {
-        std::array<rig::Observation,rig::IdentityPool::limit> positions{};
-        auto observations=std::span(positions).first(input->instances);
-        std::array<rig::Identity,rig::IdentityPool::limit> result{};
-        if (read_records(input->resolve(program.symbols[config].name),observations))
-            lookup_records(q.layout,observations,std::span(result).first(input->instances));
-        if (auto index=result[u32(record)].slot) slot=int(*index);
-    }
-    set(q.slot,float(slot));
+    queriedInstance.reset();
+    if (record>=0 && record<input->instances && std::trunc(record)==record)
+        queriedInstance=lookup_instance(q.layout,config,u32(record));
+    set(q.slot,queriedInstance?float(queriedInstance->slot):-1.f);
 }
 
 void Machine::resolve_routes() {

@@ -82,6 +82,24 @@ skeleton.lookup = NativeSkeletonBody,vs-cb2,$record,$actor
 
 The lookup takes a zero-based record index in the incoming instance array. It writes a confirmed slot or `-1` to a nonpersistent variable. It adds no evidence, does not move or refresh a track, and does not change the current pose or suppress a draw. It compares all records to reject overlapping claims.
 
+### Importing a single confirmed record
+
+When a script already draws another form in the same batch, add `identity-confirmed` alongside `identity-query` and select `confirmed` in place of `auto`. The script owns the other records and the decision to skip or keep the caller.
+
+```ini
+skeleton.lookup = NativeSkeletonBody,vs-cb2,$record,$actor
+if $actor >= 0
+    skeleton = NativeSkeletonBody,0,0,confirmed,$record,vs-cb2,vs-t0
+    vs-cb2 = ref skeleton.config
+    vs-t0 = ref skeleton.palette
+    drawindexed = 6,0,0
+endif
+```
+
+The most recent lookup in this draw must have succeeded for the same layout and ordinal. A new lookup replaces the previous result even if it fails. The VM checks the original buffer generation, byte window, root position, slot generation and competing claims again. Editing `$actor` cannot select a different slot. The import adds no evidence for any record. A failed ordinary import cancels the entire override, including any earlier draws. The single-record inline CB3/4 rules below also apply.
+
+### Routing a shared mesh
+
 For one index range shared between packages, register one callback per eligible layout in the pre phase. Leave the original draw and skip decisions to the router. Use the same source slot in all participants.
 
 ```ini

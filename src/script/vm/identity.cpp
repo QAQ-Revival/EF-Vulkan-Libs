@@ -26,10 +26,10 @@ bool overlaps(const View &a,const View &b) {
 
 // A callback may read its original VS slot directly or through a true
 // reference. A copied resource or a different window is not that slot.
-View Machine::identity_source(const Address &a,bool inlinePose) {
-    if (!routedInstance) return source(a);
+View Machine::identity_source(const Address &a,const std::optional<RoutedInstance> &claim,bool inlinePose) {
+    if (!claim) return source(a);
     if (a.offset || a.last) return {};
-    const auto &route=*routedInstance;
+    const auto &route=*claim;
     const auto &name=program.symbols[a.name].name;
     if (inlinePose) {
         // A constant palette describes one actor. Its four header rows
@@ -66,13 +66,22 @@ std::optional<u32> Machine::identify(const SkeletonImport &op,const rig::Input &
                event.lod>=layout.identityLods[event.component]) return {};
     // An inline palette can have its own 64-byte header. Read world positions
     // from the original instance view without changing the palette source.
-    const auto separate=op.identityConfig.name?identity_source(op.identityConfig):View{};
+    const auto &claim=op.confirmed?queriedInstance:routedInstance;
+    if (op.confirmed) {
+        if (!claim || routedInstance || claim->layout!=id || claim->ordinal!=event.drawIndex) return {};
+        // An intervening command can change a neighbour's position, the
+        // descriptor window or the track. Recheck without observing actors.
+        const auto live=lookup_instance(id,claim->config,claim->ordinal);
+        if (!live || live->slot!=claim->slot || live->generation!=claim->generation ||
+            live->position!=claim->position || !same_window(live->original,claim->original,claim->revision)) return {};
+    }
+    const auto separate=op.identityConfig.name?identity_source(op.identityConfig,claim):View{};
     const auto &positions=op.identityConfig.name?separate:event.config;
     if (!positions.data || positions.data->image) return {};
     auto config=positions.read();
     constexpr size_t stride=InstanceWindow::size,position=12*sizeof(float);
-    if (routedInstance) {
-        const auto &route=*routedInstance;
+    if (claim) {
+        const auto &route=*claim;
         auto it=identities.find(id);
         const bool inlinePose=event.source==rig::Source::Constant && op.identityConfig.name;
         if (route.layout!=id || event.drawIndex!=route.ordinal || it==identities.end() ||

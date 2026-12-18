@@ -110,12 +110,15 @@ Instruction Compiler::import_skeleton(SV value) {
     SkeletonImport s;
     s.layout=resolve(fields[0]);
     s.component=expression(fields[1]);s.lod=expression(fields[2]);
-    if (fields[3]!="auto") s.slot=expression(fields[3]);
+    if (fields[3]=="confirmed") {
+        s.confirmed=program.stats.features.identityConfirmed=true;
+        program.stats.features.identityQuery=true;
+    } else if (fields[3]!="auto") s.slot=expression(fields[3]);
     s.instance=expression(fields[4]);
     s.config=address(fields[5]);
     if (!s.config.name) throw Fault{"missing skeleton config"};
     if (fields[6]=="identify") {
-        if (s.slot || fields.size()!=7) throw Fault{"identity lookup requires auto and an instance source"};
+        if (s.slot || fields.size()!=7) throw Fault{"identify requires a spatial instance source"};
         s.identityOnly=program.stats.features.identityOnly=true;
     } else if (fields[6]!="constant") {
         s.matrices=address(fields[6]);
@@ -124,7 +127,7 @@ Instruction Compiler::import_skeleton(SV value) {
     s.scale=expression(fields.size()>=8?fields[7]:"1");
     if (fields.size()==9) {
         s.identityConfig=address(fields[8]);
-        if (s.slot || !s.identityConfig.name) throw Fault{"identity config requires auto and a source"};
+        if (s.slot || !s.identityConfig.name) throw Fault{"identity config requires a spatial layout and a source"};
         program.stats.features.identityConfig=true;
     }
     program.stats.features.skeleton=true;

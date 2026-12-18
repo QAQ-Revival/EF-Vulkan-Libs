@@ -48,7 +48,8 @@ void Machine::import_skeleton(Id command) {
     event.scale=eval(op.scale);
     event.source=(op.matrices.name || op.identityOnly)?rig::Source::Rolling:rig::Source::Constant;
     const bool inlinePose=event.source==rig::Source::Constant && op.identityConfig.name;
-    event.config=op.slot?source(op.config):identity_source(op.config,inlinePose);
+    const auto &claim=op.confirmed?queriedInstance:routedInstance;
+    event.config=op.slot?source(op.config):identity_source(op.config,claim,inlinePose);
     if (!op.slot) {
         event.slot=identify(op,event);
         if (!event.slot) {

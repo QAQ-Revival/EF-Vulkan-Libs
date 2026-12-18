@@ -44,8 +44,9 @@ struct Machine {
         View original;
         std::array<float,3> position;
     };
-    std::optional<RoutedInstance> routedInstance;
-    View identity_source(const Address &a,bool inlinePose=false);
+    std::optional<RoutedInstance> routedInstance,queriedInstance;
+    std::optional<RoutedInstance> lookup_instance(Id layout,Id config,u32 ordinal) const;
+    View identity_source(const Address &a,const std::optional<RoutedInstance> &claim,bool inlinePose=false);
     void query_identity(Id query);
     void resolve_routes();
     void lookup_records(Id layout,std::span<rig::Observation> records,std::span<rig::Identity> result) const;
