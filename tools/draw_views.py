@@ -2,9 +2,11 @@
 
 import re
 
-IMAGE = re.compile(r"^(target\d+|[vp]st\d+\.\d+)$")
+# Compute rows: cst sampled, csu storage image, csb read, csw writable buffer.
+IMAGE = re.compile(r"^(target\d+|[vp]st\d+\.\d+|cs[tu]\d+\.\d+|src|dst)$")
+WRITTEN = ("target", "csu", "dst")
 IDENTITY = re.compile(r"^(?:i|v|swap)\d+$")
-BUFFER = re.compile(r"^(index|args|counter|vb\d+|[vp]sb\d+\.\d+)$")
+BUFFER = re.compile(r"^(index|args|counter|vb\d+|[vp]sb\d+\.\d+|cs[bw]\d+\.\d+)$")
 ROUTES = ("custom", "retained", "game", "variant")
 
 
@@ -28,7 +30,7 @@ def trace(rows, target, mip=None, layer=None):
         if omitted(row):
             continue
         slots = [(key, (name, *info[2:4])) for key, name, info in images(row)]
-        written = {view for key, view in slots if key.startswith("target")}
+        written = {view for key, view in slots if key.startswith(WRITTEN)}
         if not selected:
             for view in written:
                 if view[0] != target:
@@ -42,7 +44,7 @@ def trace(rows, target, mip=None, layer=None):
             continue
         selected.append(row)
         wanted.difference_update(written)
-        wanted.update(view for key, view in slots if not key.startswith("target"))
+        wanted.update(view for key, view in slots if not key.startswith(WRITTEN))
     return list(reversed(selected))
 
 
@@ -56,7 +58,7 @@ def resources(rows):
             if omitted(row):
                 item["omitted"] += 1
             else:
-                item["writes" if key.startswith("target") else "reads"] += 1
+                item["writes" if key.startswith(WRITTEN) else "reads"] += 1
     return [dict(item, views=",".join(sorted(item["views"]))) for item in result.values()]
 
 

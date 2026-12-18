@@ -237,7 +237,7 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
 // Dynamic offsets can only be divided between sets with known layouts.
 static void track_compute(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32 n,const VkDescriptorSet *sets,
                           u32 m,const u32 *offsets,bool complete=true) {
-    if (!active.load(std::memory_order_relaxed) || !rt->hunting.measures()) return;
+    if (!active.load(std::memory_order_relaxed) || !rt->hunting.traces_compute()) return;
     std::unique_lock lock(rt->guard);
     const auto state=rt->commands.find(cmd);
     if (state==rt->commands.end() || !state->second.compute) return;
@@ -271,6 +271,21 @@ void onCmdBindDescriptorSets2(PFN_vkCmdBindDescriptorSets2 next,VkCommandBuffer 
     next(cmd,i);
 }
 
+const Descriptor *compute_descriptor(const ComputeTrace &trace,const ef::Register &slot,u32 &offset) {
+    if (slot.set>=trace.sets.size() || !trace.sets[slot.set].registered) return nullptr;
+    const auto &use=trace.sets[slot.set];
+    auto set=rt->desc.sets.find(use.set);
+    if (set==rt->desc.sets.end()) return nullptr;
+    auto b=set->second.shape->find(slot.binding);
+    if (!b) return nullptr;
+    auto elem=set->second.values.find(b->first);
+    if (elem==set->second.values.end()) return nullptr;
+    if (dynamic(b->descriptorType)) {
+        if (b->dynamicFirst>=use.offsets.size()) return nullptr;
+        offset=use.offsets[b->dynamicFirst];
+    }
+    return &elem->second;
+}
 const Descriptor *descriptor(const CommandState &s,const ef::Register &slot,u32 &offset) {
     if (slot.set>=s.sets.size()) return nullptr;
     auto &use=s.sets[slot.set];

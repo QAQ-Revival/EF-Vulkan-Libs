@@ -7,6 +7,7 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ef::vk {
 struct CommandState;
@@ -16,7 +17,9 @@ struct DrawSelector {
     std::optional<int> base;
     std::optional<bool> indexed;
     bool enabled{};
-    bool readArguments{},temporary{},luminance{},shaders{};
+    bool readArguments{},temporary{},luminance{},shaders{},dispatches{};
+    // Uniform ranges of these sizes are printed once per captured frame.
+    std::vector<u32> uniforms;
     unsigned frames=1;
     bool valid=true;
     bool specific() const {return (ib && count && first) || (vs && ps && count);}
@@ -36,6 +39,13 @@ struct DrawEvent {
     const char *preserved{};
 };
 
+// Group counts, or the argument range of an indirect dispatch.
+struct DispatchEvent {
+    u32 x{},y{},z{},baseX{},baseY{},baseZ{};
+    VkBuffer args{};
+    VkDeviceSize offset{};
+};
+
 struct HuntResult {
     const char *action;
     const char *failure{};
@@ -53,13 +63,19 @@ class Hunting {
     // Remarks follow the draw rows, so a pending decision still lands on
     // the row of its own draw.
     std::string rows,remarks;
+    struct Block {VkBuffer buffer{};VkDeviceSize offset{};u32 size{};uint64_t serial{};};
+    std::vector<Block> blocks;
+    void note_uniforms(const CommandState &s,const GraphicsPipeline &p);
+    void write_uniforms(std::ostream &log,u32 frame);
     uint64_t sequence{},pending{};
     u32 inspected{},unresolved{};
     uint64_t uninspected{};
-    std::atomic_bool plain{},snapshot{},measure{};
-    u32 sampled{},measured{};
+    std::atomic_bool plain{},snapshot{},measure{},computeTrace{},dispatching{};
+    u32 sampled{},measured{},dispatched{},lostDispatches{},transfers{};
     static constexpr size_t limit=4u*1024*1024;
     bool append(const CommandState &,const GraphicsPipeline &,const DrawEvent &,bool skip);
+    bool append_dispatch(const CommandState &,const DispatchEvent &);
+    bool append_transfer(const CommandState &,const char *kind,VkImage src,VkImage dst);
 public:
     void configure(const std::filesystem::path &base,std::ostream &log);
     void advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide);
@@ -80,7 +96,15 @@ public:
     // Configured, whether or not a frame is being captured. Recordings
     // keep their compute bindings from the start for a later capture.
     bool measures() const {return measure.load(std::memory_order_relaxed);}
-    bool reserve_luminance() {return remaining && measured<96 && ++measured;}
+    // Compute bindings are followed for luminance summaries and dispatch rows.
+    bool traces_compute() const {return computeTrace.load(std::memory_order_relaxed);}
+    bool records_dispatches() const {return dispatching.load(std::memory_order_relaxed);}
+    // Read under the registry lock, for modules created after configure().
+    bool saves_shaders() const {return filter.enabled && filter.shaders;}
+    void consider_dispatch(const CommandState &s,const DispatchEvent &event);
+    // Image copies, blits, resolves and clears. Caller holds the registry lock.
+    void consider_transfer(const CommandState &s,const char *kind,VkImage src,VkImage dst);
+    bool reserve_luminance() {return remaining && measured<192 && ++measured;}
     void remark(const std::string &row) {
         if (remaining && rows.size()+remarks.size()+row.size()<=limit) remarks+=row;
     }
@@ -89,6 +113,7 @@ public:
     void resolve(uint64_t receipt,const HuntResult &result) noexcept;
 };
 void describe_image(std::ostream &out,VkImageView view);
+void record_transfer(VkCommandBuffer cmd,const char *kind,VkImage src,VkImage dst) noexcept;
 // The log is rewritten at every launch. While capture settings exist, a
 // log that holds a capture first moves to the next free numbered file.
 bool keep_capture_log(const std::filesystem::path &base) noexcept;

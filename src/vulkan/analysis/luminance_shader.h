@@ -18,9 +18,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint i;
     for (i=0;i<BUCKETS;++i) {luma[i]=0;channel[i]=0;}
     uint lumaBelow=0,lumaAbove=0,channelBelow=0,channelAbove=0,negative=0,invalid=0,top=0,texels=0;
+    uint alphaZero=0,alphaOne=0;
     for (uint row=first.y;row<last.y;++row) for (uint column=first.x;column<last.x;++column) {
-        float3 c=Source.Load(int3(column,row,0)).rgb;
+        float4 texel=Source.Load(int3(column,row,0));
+        float3 c=texel.rgb;
         ++texels;
+        if (texel.a<=0) ++alphaZero;
+        else if (texel.a>=1) ++alphaOne;
         if (any(isnan(c)) || any(isinf(c))) {++invalid;continue;}
         if (any(c<0)) ++negative;
         float3 p=max(c,0);
@@ -48,6 +52,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (invalid) InterlockedAdd(Result[101],invalid);
     InterlockedMax(Result[102],top);
     InterlockedAdd(Result[103],texels);
+    if (alphaZero) InterlockedAdd(Result[104],alphaZero);
+    if (alphaOne) InterlockedAdd(Result[105],alphaOne);
 }
 )";
 }

@@ -40,6 +40,7 @@ ColourOutput ColourOutput::inspect(const VkGraphicsPipelineCreateInfo &info,std:
     for (std::uint32_t i=0;i<colour.attachmentCount;++i) {
         if (!(bound&(1u<<i))) continue;
         const auto &attachment=colour.pAttachments[i];
+        state.blends[i]=attachment;
         const auto mask=attachment.colorWriteMask&rgb;
         state.slots[i]=!mask?Mode::Disabled:mask!=rgb?Mode::Partial:
             colour.logicOpEnable?Mode::Logic:attachment.blendEnable?Mode::Blend:Mode::Direct;

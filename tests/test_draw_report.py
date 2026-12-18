@@ -57,6 +57,28 @@ hunt draw seq=1 target0=i7"""
         self.assertEqual((sources["i1"]["reads"], sources["i1"]["writes"]), (1, 1))
         self.assertNotIn("i7", sources)
 
+    def test_dispatches_keep_order_and_write_storage_images(self):
+        lines = """hunt begin frame=4 matches=2 records=2 dropped=0 computed=2 computeDropped=0
+hunt draw seq=1 target0=i1/8x8/10/0/0/0
+hunt dispatch after=1 kind=direct groups=1x1x1 cs=9 cst0.0=i1/8x8/10/0/0/0 csu0.1=i2/8x8/10/0/0/0 csw0.2=b3/0/16
+hunt dispatch after=1 kind=indirect args=b4/0/12 cs=-
+hunt draw seq=2 target0=i5/8x8/28 pst0.0=i2/8x8/10/0/0/0
+hunt transfer after=2 kind=blit src=i5/8x8/28 dst=swap9/8x8/28
+hunt end frame=4
+"""
+        stream = lines.splitlines(keepends=True)
+        (_, head, draws), = report.parse(stream)
+        self.assertEqual([r["seq"] for r in draws], ["1", "2"])
+        self.assertEqual(head["computed"], "2")
+        (_, _, rows), = report.parse(stream, dispatches=True)
+        self.assertEqual([r.get("seq") or r["kind"] for r in rows], ["1", "dispatch", "dispatch", "2", "transfer"])
+        self.assertEqual(rows[-1]["operation"], "blit")
+        chain = report.trace(rows, "swap9")
+        self.assertEqual([r.get("seq") or r["kind"] for r in chain], ["1", "dispatch", "2", "transfer"])
+        sources = {r["image"]: r for r in report.resources(chain)}
+        self.assertEqual((sources["i2"]["writes"], sources["i2"]["reads"]), (1, 1))
+        self.assertEqual([v["buffer"] for v in report.buffers(rows[1])], ["b3"])
+
     def test_normal_samples_are_not_full_captures(self):
         parsed = report.parse(["passes 50 0/2 a1bc[0+120] i=0+1 outputs=3 skip+1\n"])
         frame, header, rows = parsed[0]

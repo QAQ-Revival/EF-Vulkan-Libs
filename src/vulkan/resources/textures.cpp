@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "textures.h"
+#include "vulkan/analysis/hunting.h"
 #include <bit>
 #include <algorithm>
 #include <cstring>
@@ -181,33 +182,40 @@ static void discard_image_upload(VkImage image,u32 count,const auto *regions) {
 void onCmdClearColorImage(PFN_vkCmdClearColorImage next,VkCommandBuffer cmd,VkImage image,VkImageLayout layout,
     const VkClearColorValue *value,u32 count,const VkImageSubresourceRange *ranges) {
     discard_image_upload(image,count,ranges);
+    record_transfer(cmd,"clear",nullptr,image);
     next(cmd,image,layout,value,count,ranges);
 }
 void onCmdCopyImage(PFN_vkCmdCopyImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
     VkImage dst,VkImageLayout to,u32 count,const VkImageCopy *copies) {
     discard_image_upload(dst,count,copies);
+    record_transfer(cmd,"copy",src,dst);
     next(cmd,src,from,dst,to,count,copies);
 }
 void onCmdBlitImage(PFN_vkCmdBlitImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
     VkImage dst,VkImageLayout to,u32 count,const VkImageBlit *copies,VkFilter filter) {
     discard_image_upload(dst,count,copies);
+    record_transfer(cmd,"blit",src,dst);
     next(cmd,src,from,dst,to,count,copies,filter);
 }
 void onCmdResolveImage(PFN_vkCmdResolveImage next,VkCommandBuffer cmd,VkImage src,VkImageLayout from,
     VkImage dst,VkImageLayout to,u32 count,const VkImageResolve *copies) {
     discard_image_upload(dst,count,copies);
+    record_transfer(cmd,"resolve",src,dst);
     next(cmd,src,from,dst,to,count,copies);
 }
 void onCmdCopyImage2(PFN_vkCmdCopyImage2 next,VkCommandBuffer cmd,const VkCopyImageInfo2 *i) {
     discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
+    record_transfer(cmd,"copy",i->srcImage,i->dstImage);
     next(cmd,i);
 }
 void onCmdBlitImage2(PFN_vkCmdBlitImage2 next,VkCommandBuffer cmd,const VkBlitImageInfo2 *i) {
     discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
+    record_transfer(cmd,"blit",i->srcImage,i->dstImage);
     next(cmd,i);
 }
 void onCmdResolveImage2(PFN_vkCmdResolveImage2 next,VkCommandBuffer cmd,const VkResolveImageInfo2 *i) {
     discard_image_upload(i->dstImage,i->regionCount,i->pRegions);
+    record_transfer(cmd,"resolve",i->srcImage,i->dstImage);
     next(cmd,i);
 }
 } // namespace ef::vk

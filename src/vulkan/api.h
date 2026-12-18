@@ -17,7 +17,7 @@ namespace ef::vk {
     X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(ResetDescriptorPool) \
     X(AllocateDescriptorSets) X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) \
     X(CreateImage) X(CreateImageView) X(DestroyImage) X(DestroyImageView) X(CmdCopyBufferToImage) X(CmdCopyBuffer) \
-    X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
+    X(CreateSwapchainKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(GetDeviceQueue) X(GetDeviceQueue2) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateSampler) X(DestroySampler) \
     X(CreateCommandPool) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(EndCommandBuffer) X(CmdDraw) X(QueueSubmit) \
     X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(ResetFences) X(WaitForFences) \

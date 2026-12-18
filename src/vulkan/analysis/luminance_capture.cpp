@@ -13,8 +13,9 @@
 
 namespace ef::vk {
 namespace {
-constexpr u32 buckets=48,blockWords=128,block=blockWords*4,slots=32;
-constexpr u32 belowWord=96,topWord=102,texelWord=103,markerWord=104,complete=0x46564b32;
+// A busy frame reads about 55 candidate images in one recording.
+constexpr u32 buckets=48,blockWords=128,block=blockWords*4,slots=96;
+constexpr u32 belowWord=96,topWord=102,texelWord=103,alphaWord=104,markerWord=127,complete=0x46564b32;
 std::atomic_uint live{},buffered{}; // Updates under the guard, cheap check at pass end.
 
 struct Program {
@@ -338,7 +339,8 @@ void retire_luminance(Recording &record) noexcept {
             rt->log<<" texels="<<word(data,texelWord)<<" lumaBelow="<<word(data,belowWord)
                    <<" lumaAbove="<<word(data,belowWord+1)<<" channelBelow="<<word(data,belowWord+2)
                    <<" channelAbove="<<word(data,belowWord+3)<<" negative="<<word(data,belowWord+4)
-                   <<" nonfinite="<<word(data,belowWord+5);
+                   <<" nonfinite="<<word(data,belowWord+5)<<" alphaZero="<<word(data,alphaWord)
+                   <<" alphaOne="<<word(data,alphaWord+1);
             std::ostringstream top;
             top<<std::setprecision(9)<<std::bit_cast<float>(word(data,topWord));
             rt->log<<" top="<<top.str()<<" luma=";
@@ -358,20 +360,16 @@ void release_luminance() noexcept {
     program={};
 }
 
-// Keep the fragment programs of the same small screen passes, so a later
-// review can read the exact code that produced a measured image.
-void save_fragment(const GraphicsPipeline &p,const DrawEvent &e) noexcept {
+// Once per program and launch, beside the active DLL. Existing files stay.
+void save_program(uint64_t hash,std::span<const u32> code,const char *suffix) noexcept {
     static std::unordered_set<uint64_t> saved;
     try {
-        if (e.count>6 || e.instances!=1 || e.preserved || !p.ps.moduleHash || !p.pixelSource ||
-            p.pixelSource->visibilityEdit || saved.size()>=512) return;
-        const auto &code=p.pixelSource->original;
-        if (code.empty() || code.size()>(1u<<18) || !saved.insert(p.ps.moduleHash).second) return;
+        if (!hash || code.empty() || code.size()>(1u<<18) || saved.size()>=1024 || !saved.insert(hash).second) return;
         const auto folder=rt->base/"ShaderCache"/"EF-Vulkan-Libs"/"hunting";
         std::error_code failed;
         fs::create_directories(folder,failed);
         std::ostringstream name;
-        name<<std::hex<<std::setfill('0')<<std::setw(16)<<p.ps.moduleHash<<".frag.spv";
+        name<<std::hex<<std::setfill('0')<<std::setw(16)<<hash<<suffix;
         const auto file=folder/name.str();
         if (failed || fs::exists(file,failed)) return;
         std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char *>(code.data()),
@@ -379,8 +377,16 @@ void save_fragment(const GraphicsPipeline &p,const DrawEvent &e) noexcept {
     } catch (...) {}
 }
 
+// Keep the fragment programs of the same small screen passes, so a later
+// review can read the exact code that produced a measured image.
+void save_fragment(const GraphicsPipeline &p,const DrawEvent &e) noexcept {
+    if (e.count>6 || e.instances!=1 || e.preserved || !p.ps.moduleHash || !p.pixelSource ||
+        p.pixelSource->visibilityEdit) return;
+    save_program(p.ps.moduleHash,p.pixelSource->original,".frag.spv");
+}
+
 void forget_compute(VkCommandBuffer cmd) {
-    if (!active.load(std::memory_order_relaxed) || !rt->hunting.measures()) return;
+    if (!active.load(std::memory_order_relaxed) || !rt->hunting.traces_compute()) return;
     std::unique_lock lock(rt->guard);
     const auto state=rt->commands.find(cmd);
     if (state!=rt->commands.end() && state->second.compute) state->second.compute->unknown=true;

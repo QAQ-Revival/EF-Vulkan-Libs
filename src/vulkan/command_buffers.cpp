@@ -80,7 +80,7 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
                 auto pool=rt->pools.find(cmd);
                 s.probePrimary=pool!=rt->pools.end() && pool->second.primary;
             }
-            if (rt->hunting.measures()) {
+            if (rt->hunting.traces_compute()) {
                 s.inherited=(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)!=0;
                 if (!s.inherited) s.compute=std::make_unique<ComputeTrace>();
             }
@@ -97,10 +97,13 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
     return r;
 }
 void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline p) {
+    // Game state keeps the original handle. Only the driver sees a twin.
+    auto bound=p;
     if (point == VK_PIPELINE_BIND_POINT_GRAPHICS && track_meshes.load()) {
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
         state.pipeline=p;
+        bound=game_pipeline(p);
         if (state.raster.any() || state.blendConstants || state.restore.epoch) {
             const auto it=rt->pipelines.find(p);
             state.raster.bind(it==rt->pipelines.end()?RasterRequirements{}:it->second.raster);
@@ -109,12 +112,12 @@ void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point
                 state.restore.bind(it==rt->pipelines.end()?RestorePipeline{}:it->second.restore);
         }
     } else if (point==VK_PIPELINE_BIND_POINT_COMPUTE && active.load(std::memory_order_relaxed) &&
-               rt->hunting.measures()) {
+               rt->hunting.traces_compute()) {
         std::unique_lock lock(rt->guard);
         const auto state=rt->commands.find(cmd);
         if (state!=rt->commands.end() && state->second.compute) state->second.compute->pipeline=p;
     }
-    api.CmdBindPipeline(cmd, point, p);
+    api.CmdBindPipeline(cmd, point, bound);
 }
 void VKAPI_CALL onCmdSetBlendConstants(VkCommandBuffer cmd,const float values[4]) {
     if (track_meshes.load(std::memory_order_relaxed)) {

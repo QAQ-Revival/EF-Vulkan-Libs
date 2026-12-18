@@ -27,7 +27,7 @@ struct Timing {
 
 struct Metrics {
     std::atomic_uint64_t scripted{},fallback{};
-    u32 patched{},patchFailed{};
+    u32 patched{},patchFailed{},postfxBuilt{};
     uint64_t painted{},menuRecordings{},menuReplays{};
     uint64_t privateDraws{},privateHits{},privateMisses{};
     Timing privateWait;

@@ -60,6 +60,7 @@ struct Manifest {
                     else if (feature=="pose-dependencies" && !features.poseDependencies) features.poseDependencies=true;
                     else if (feature=="pose-pass" && !features.posePass) features.posePass=true;
                     else if (feature=="bind-correction" && !features.bindCorrection) features.bindCorrection=true;
+                    else if (feature=="lod-fill" && !features.lodFill) features.lodFill=true;
                     else if (feature=="shape-keys" && !features.shape) features.shape=true;
                     else if (feature=="sparse-shape-keys" && !features.sparseShape) features.sparseShape=true;
                     else if (feature=="proportions" && !features.proportions) features.proportions=true;

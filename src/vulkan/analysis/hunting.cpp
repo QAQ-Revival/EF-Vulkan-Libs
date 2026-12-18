@@ -2,7 +2,9 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "vulkan/draw/packet.h"
+#include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <fstream>
 
 namespace ef::vk {
@@ -23,7 +25,7 @@ template<class T> bool number(std::string_view text,T &value,int base) {
 DrawSelector DrawSelector::parse(std::string_view text) {
     DrawSelector result,invalid;
     invalid.valid=false;
-    bool header=false,enabled=false,frames=false,arguments=false,luminance=false,shaders=false;
+    bool header=false,enabled=false,frames=false,arguments=false,luminance=false,shaders=false,dispatches=false;
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
     while (!text.empty()) {
         auto end=text.find('\n');
@@ -48,6 +50,19 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         } else if (name=="shaders" && !shaders && (value=="0" || value=="1")) {
             result.shaders=value=="1";
             shaders=true;
+        } else if (name=="dispatches" && !dispatches && (value=="0" || value=="1")) {
+            result.dispatches=value=="1";
+            dispatches=true;
+        } else if (name=="uniforms" && result.uniforms.empty()) {
+            for (auto rest=value;!rest.empty();) {
+                const auto comma=rest.find(',');
+                u32 size{};
+                if (!number(trim(rest.substr(0,comma)),size,10) || size<16 || size>65536 || size%4 ||
+                    result.uniforms.size()==4) return invalid;
+                result.uniforms.push_back(size);
+                rest=comma==rest.npos?std::string_view{}:rest.substr(comma+1);
+            }
+            if (result.uniforms.empty()) return invalid;
         } else if (name=="frames" && !frames) {
             if (!number(value,result.frames,10) || !result.frames || result.frames>4) return invalid;
             frames=true;
@@ -69,7 +84,8 @@ DrawSelector DrawSelector::parse(std::string_view text) {
     }
     if (result.indexed==false && (result.ib || result.base)) return invalid;
     if (result.temporary && (!result.enabled || !frames || result.frames!=1 ||
-        result.readArguments || result.luminance || result.shaders || result.filtered())) return invalid;
+        result.readArguments || result.luminance || result.shaders || result.dispatches || !result.uniforms.empty() ||
+        result.filtered())) return invalid;
     if (result.instances==0 || result.width==0 || result.height==0 || result.outputs>255u) return invalid;
     return enabled?result:invalid;
 }
@@ -98,7 +114,9 @@ bool keep_capture_log(const std::filesystem::path &base) noexcept {
 void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     snapshot.store(false,std::memory_order_relaxed);
     measure.store(false,std::memory_order_relaxed);
-    sampled=measured=0;
+    computeTrace.store(false,std::memory_order_relaxed);
+    dispatching.store(false,std::memory_order_relaxed);
+    sampled=measured=dispatched=lostDispatches=transfers=0;
     filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
     remarks.clear();
     inspected=unresolved=0;uninspected=0;
@@ -118,9 +136,11 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     }
     snapshot.store(filter.valid && filter.enabled && filter.readArguments,std::memory_order_relaxed);
     measure.store(filter.valid && filter.enabled && filter.luminance,std::memory_order_relaxed);
+    computeTrace.store(filter.valid && filter.enabled && (filter.luminance || filter.dispatches),std::memory_order_relaxed);
     if (!filter.valid) log<<"Hunting disabled, invalid settings\n";
     else if (filter.enabled) log<<"Hunting enabled frames="<<filter.frames<<" canSkip="<<filter.specific()
-                                <<" luminance="<<filter.luminance<<" shaders="<<filter.shaders<<'\n';
+                                <<" luminance="<<filter.luminance<<" shaders="<<filter.shaders
+                                <<" dispatches="<<filter.dispatches<<'\n';
 }
 
 void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide) {
@@ -129,12 +149,18 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
     if (remaining) {
         if (focused) {
             log<<"hunt begin frame="<<frame<<" matches="<<seen<<" records="<<recorded<<" dropped="<<dropped
-               <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<" filtered="<<filter.filtered()<<'\n'
-               <<rows<<remarks<<"hunt end frame="<<frame<<std::endl;
+               <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<" filtered="<<filter.filtered();
+            if (filter.dispatches) log<<" computed="<<dispatched<<" computeDropped="<<lostDispatches
+                                      <<" transfers="<<transfers;
+            log<<'\n'
+               <<rows<<remarks;
+            write_uniforms(log,frame);
+            log<<"hunt end frame="<<frame<<std::endl;
             --remaining;
             if (filter.temporary) {
                 filter.enabled=false;
                 plain.store(false,std::memory_order_relaxed);
+                dispatching.store(false,std::memory_order_relaxed);
                 rows.clear();remarks.clear();
                 const bool removed=log.good() && request.consume();
                 request={};
@@ -142,13 +168,14 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
                 return;
             }
         } else remaining=0;
-        rows.clear();remarks.clear();seen=recorded=dropped=0;
-        inspected=unresolved=sampled=measured=0;uninspected=0;
+        rows.clear();remarks.clear();blocks.clear();seen=recorded=dropped=0;
+        inspected=unresolved=sampled=measured=dispatched=lostDispatches=transfers=0;uninspected=0;
     }
     if (focused && capture && !previous) remaining=filter.frames;
     previous=filter.temporary?!focused || capture:focused && capture;
     suppress=focused && hide && filter.specific();
     plain.store(active() && !filter.ib && !filter.base && filter.indexed!=true,std::memory_order_relaxed);
+    dispatching.store(remaining && filter.dispatches,std::memory_order_relaxed);
 }
 
 u32 Hunting::reserve_arguments(u32 count) {
@@ -194,11 +221,97 @@ bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receip
                 if (receipt && !skip) *receipt=pending=++sequence;
                 if (cmd && !skip && filter.luminance) request_luminance(cmd,s,p,e,seen);
                 if (cmd && !skip && filter.shaders) save_fragment(p,e);
+                if (!filter.uniforms.empty() && blocks.size()<filter.uniforms.size()) note_uniforms(s,p);
             }
             catch (...) {++dropped;}
         }
     }
     return skip;
+}
+
+// Dispatch rows share the draw buffer, so both kinds keep recording order.
+// after= names the last draw considered before the dispatch.
+void Hunting::consider_dispatch(const CommandState &s,const DispatchEvent &e) {
+    if (!remaining || !filter.dispatches) return;
+    if (dispatched>=8192 || rows.size()>=limit) {++lostDispatches;return;}
+    try {
+        if (append_dispatch(s,e)) ++dispatched;
+        else ++lostDispatches;
+    } catch (...) {++lostDispatches;}
+}
+
+void Hunting::consider_transfer(const CommandState &s,const char *kind,VkImage src,VkImage dst) {
+    if (!remaining || !filter.dispatches || transfers>=4096 || rows.size()>=limit) return;
+    try {
+        if (append_transfer(s,kind,src,dst)) ++transfers;
+    } catch (...) {}
+}
+
+void record_transfer(VkCommandBuffer cmd,const char *kind,VkImage src,VkImage dst) noexcept {
+    if (!active.load(std::memory_order_relaxed) || !rt->hunting.records_dispatches()) return;
+    std::unique_lock lock(rt->guard);
+    const auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end()) rt->hunting.consider_transfer(state->second,kind,src,dst);
+}
+
+namespace {
+void observe_dispatch(VkCommandBuffer cmd,const DispatchEvent &e) {
+    std::unique_lock lock(rt->guard);
+    const auto state=rt->commands.find(cmd);
+    if (state!=rt->commands.end()) rt->hunting.consider_dispatch(state->second,e);
+}
+}
+
+void onCmdDispatch(PFN_vkCmdDispatch next,VkCommandBuffer cmd,u32 x,u32 y,u32 z) {
+    if (active.load(std::memory_order_relaxed) && rt->hunting.records_dispatches()) observe_dispatch(cmd,{x,y,z});
+    next(cmd,x,y,z);
+}
+void onCmdDispatchBase(PFN_vkCmdDispatchBase next,VkCommandBuffer cmd,u32 bx,u32 by,u32 bz,u32 x,u32 y,u32 z) {
+    if (active.load(std::memory_order_relaxed) && rt->hunting.records_dispatches()) observe_dispatch(cmd,{x,y,z,bx,by,bz});
+    next(cmd,bx,by,bz,x,y,z);
+}
+void onCmdDispatchIndirect(PFN_vkCmdDispatchIndirect next,VkCommandBuffer cmd,VkBuffer args,VkDeviceSize offset) {
+    if (active.load(std::memory_order_relaxed) && rt->hunting.records_dispatches()) {
+        DispatchEvent e;
+        e.args=args;e.offset=offset;
+        observe_dispatch(cmd,e);
+    }
+    next(cmd,args,offset);
+}
+
+// The first bound range of each requested size. Read at the end of the
+// frame from host-visible memory, after the game filled it for this frame.
+void Hunting::note_uniforms(const CommandState &s,const GraphicsPipeline &p) {
+    for (const auto *shader:{&p.vs,&p.ps}) for (const auto &slot:shader->bindings) {
+        if (slot.type!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && slot.type!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) continue;
+        u32 dynamic{};
+        const auto *value=descriptor(s,slot,dynamic);
+        if (!value || !value->buffer.buffer) continue;
+        const auto size=value->buffer.range;
+        if (std::find(filter.uniforms.begin(),filter.uniforms.end(),size)==filter.uniforms.end() ||
+            std::any_of(blocks.begin(),blocks.end(),[&](const Block &b){return b.size==size;})) continue;
+        const auto found=rt->buffers.find(value->buffer.buffer);
+        blocks.push_back({value->buffer.buffer,value->buffer.offset+dynamic,u32(size),
+                          found==rt->buffers.end()?0:found->second.serial});
+    }
+}
+
+void Hunting::write_uniforms(std::ostream &log,u32 frame) {
+    for (const auto &b:blocks) {
+        log<<"hunt uniform frame="<<frame<<" block=b"<<b.serial<<'/'<<b.offset<<'/'<<b.size;
+        const auto bytes=mapped_bytes({b.buffer,b.offset},b.size);
+        if (bytes.size()!=b.size) {log<<" unmapped\n";continue;}
+        log<<" floats=";
+        const auto precision=log.precision(9);
+        for (u32 i=0;i<b.size/4;++i) {
+            float value;
+            std::memcpy(&value,bytes.data()+size_t(i)*4,4);
+            log<<(i?",":"")<<value;
+        }
+        log.precision(precision);
+        log<<'\n';
+    }
+    blocks.clear();
 }
 
 void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start) {

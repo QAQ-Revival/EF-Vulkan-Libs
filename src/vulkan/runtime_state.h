@@ -54,6 +54,8 @@ struct Runtime {
     struct CommandOwner {VkCommandPool pool{};bool primary{};};
     std::unordered_map<VkCommandBuffer,CommandOwner> pools;
     std::unordered_map<VkPipeline, GraphicsPipeline> pipelines;
+    std::unordered_map<VkPipeline,ComputePipeline> computePipelines;
+    std::atomic_uint postfxTwins{};
     DescriptorState desc;
     ttl::SamplerCache replaySamplers;
     std::shared_ptr<ttl::LiveDevice> transparency;

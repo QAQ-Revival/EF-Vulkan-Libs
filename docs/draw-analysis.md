@@ -66,9 +66,9 @@ After the pass ends, the runtime appends one compute dispatch per image to the s
 hunt luminance frame=8 recording=50 pass=1 seq=2 slot=pst0.6 image=i43/64x32/10/0/0/0 texels=2048 lumaBelow=60 lumaAbove=0 channelBelow=60 channelAbove=0 negative=2 nonfinite=2 top=40 luma=20:1024,2,0,0,384,512 channel=20:1024,0,2,0,0,512
 ```
 
-`seq` names the consuming `hunt draw` row of that frame. `luma` is a histogram of Rec. 709 weighted values and `channel` of the largest colour component. Bucket *i* covers values from 2^(*i*/2 − 12) up to the next half stop, so bucket 24 starts at 1.0. The text gives the first nonzero bucket, then consecutive counts. `top` is the largest finite component. The values are those the view returns, in the image's own encoding and before any exposure the consumer applies. The rows hold counts only, with no positions or pixels.
+`seq` names the consuming `hunt draw` row of that frame. `luma` is a histogram of Rec. 709 weighted values and `channel` of the largest colour component. Bucket *i* covers values from 2^(*i*/2 − 12) up to the next half stop, so bucket 24 starts at 1.0. The text gives the first nonzero bucket, then consecutive counts. `top` is the largest finite component. From 0.1.0.216, `alphaZero` and `alphaOne` count texels whose alpha is at most 0 or at least 1. Formats without alpha read as 1. The values are those the view returns, in the image's own encoding and before any exposure the consumer applies. The rows hold counts only, with no positions or pixels.
 
-A frame measures at most 96 images, and a recording at most 32. A row with `skipped=` names why an image has no counts.
+A frame measures at most 192 images, and a recording at most 96. A row with `skipped=` names why an image has no counts.
 
 | Reason | Meaning |
 | --- | --- |
@@ -80,6 +80,28 @@ A frame measures at most 96 images, and a recording at most 32. A row with `skip
 | `discarded`, `unfinished`, `unadopted` | The recording never ran, was reset inside the pass, or was never executed by a parent. |
 
 `shaders=1` also writes the fragment program of each candidate draw to `ShaderCache/EF-Vulkan-Libs/hunting/<psHash>.frag.spv` beside the active DLL, once per program. Programs already rewritten for visibility are left out. Use `python tools/hdr/luminance.py ef-vulkan.log --text` to [review the rows](../tools/hdr/README.md#measured-luminance). Neither option works with `temporary=1`. Both add work to the captured frame, so leave them off for timing comparisons.
+
+### Compute dispatches
+
+From 0.1.0.216, add `dispatches=1` to record the game's compute work in the same capture. Each dispatch adds a row between the draws it was recorded among. `after=` names the last draw considered before it.
+
+```text
+hunt dispatch after=1497 kind=direct groups=240x135x1 recording=40486 cs=1a2b3c4d csHash=0123456789abcdef cst0.0=i16483/3840x2160/10/0/0/0 csu0.1=i16639/3840x2160/28/0/0/0 csb0.2=b195/1198272/1312
+```
+
+`groups=` gives the group counts. An indirect dispatch gives `args=` instead, the buffer range holding them. `cst` is a sampled image, `csu` a storage image, `csb` a buffer read and `csw` a writable storage buffer, all by set and binding. `bindings=untracked` means the recording began before capture was configured. `bindings=partial` means it also used push descriptors, descriptor buffers or a set the runtime could not follow. The header adds `computed=` and `computeDropped=`. A frame keeps at most 8,192 dispatch rows.
+
+With `shaders=1`, the program of each recorded dispatch is saved once as `<csHash>.comp.spv` beside the fragment programs. Programs created before the settings file was read are not kept. Restart the game after adding the option.
+
+The same option records image copies, blits, resolves and clears as `hunt transfer after=… kind=copy|blit|resolve|clear src=… dst=…`, including writes to swapchain images. Images are named by their image, not a view: `i<serial>/WxH/format` or `swap<id>/WxH/vkFormat`. The header adds `transfers=`.
+
+Draw rows also give the blend equation of each blended colour slot, for example `blend0=1,7,0,1,7,0,15`. The values are the Vulkan source and destination factors and the operation for colour, then for alpha, then the write mask. A slot without blending that does not write all four channels shows `mask<n>=`.
+
+`python tools/draw_report.py ef-vulkan.log --dispatches` keeps dispatch and transfer rows in the output, and `--kind dispatch` selects only them. `--trace` always includes them, so an image written only by compute or by a copy, such as an upscaler output or the swapchain image, now has a producer.
+
+`uniforms=1312,784` prints, for each listed size, the first uniform range of that size bound by a recorded draw in the frame, as `hunt uniform frame=… block=b<serial>/<offset>/<size> floats=…`. Up to four sizes, each a multiple of 4 between 16 and 65536. The values are read from host-visible memory when the frame ends. A range in device-local memory shows `unmapped`. Use it for per-frame camera or lighting blocks, never for buffers holding text or account data.
+
+Independently of captures, every swapchain creation logs one `Swapchain create` line with the calling module, the requested format, colour space, usage and present mode, and the format and colour-space pairs that the display offers. The first present from each module logs `Present caller=`. Frame generation presents from its own module.
 
 ## Resource bindings
 

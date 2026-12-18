@@ -22,6 +22,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     LUMA_FN(CreateDescriptorSetLayout);LUMA_FN(DestroyDescriptorSetLayout);
     LUMA_FN(CreatePipelineLayout);LUMA_FN(DestroyPipelineLayout);LUMA_FN(DestroyPipeline);
     LUMA_FN(CmdBindPipeline);LUMA_FN(CmdBindDescriptorSets);LUMA_FN(CmdExecuteCommands);
+    LUMA_FN(CreateComputePipelines);LUMA_FN(CmdDispatch);
 #undef LUMA_FN
     const auto &m=rt->memory;
     const auto memory=[&](const VkMemoryRequirements &req,VkMemoryPropertyFlags wanted,VkDeviceMemory &out) {
@@ -76,6 +77,12 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
 
     // The game's own compute program writes one marker word.
     std::string error;
+    // Configure first: compute programs are kept only while a capture saves them.
+    const auto root=std::filesystem::path("gpu-case/hunting");
+    std::ofstream(root/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\nluminance=1\nshaders=1\ndispatches=1\n";
+    auto &hunt=rt->hunting;
+    hunt.configure(root,rt->log);
+    CHECK(hunt.measures() && hunt.traces_compute() && hunt.saves_shaders() && !hunt.records_dispatches());
     const auto code=ef::compile_hlsl("RWStructuredBuffer<uint> Out : register(u0);\n"
         "[numthreads(1,1,1)] void main() {Out[0]=0x5a17;}\n",VK_SHADER_STAGE_COMPUTE_BIT,error);
     CHECK(!code.empty());
@@ -96,7 +103,9 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,module,"main"};
     ci.layout=gameLayout;
     VkPipeline game{};
-    VK(vkCreateComputePipelines(d,nullptr,1,&ci,nullptr,&game));
+    VK(CreateComputePipelines(d,nullptr,1,&ci,nullptr,&game));
+    const auto computeHash=rt->computePipelines.at(game).cs.moduleHash;
+    CHECK(computeHash && rt->computePipelines.at(game).words);
     vkDestroyShaderModule(d,module,nullptr);
     bi.size=16;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     VkBuffer marker{};
@@ -162,12 +171,8 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(submit(setup));
     FreeCommandBuffers(d,allocate.commandPool,1,&setup);
 
-    const auto root=std::filesystem::path("gpu-case/hunting");
-    std::ofstream(root/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\nluminance=1\nshaders=1\n";
-    auto &hunt=rt->hunting;
-    hunt.configure(root,rt->log);
-    CHECK(hunt.measures());
     hunt.advance(rt->frame-1,rt->log,true,true,false);
+    CHECK(hunt.records_dispatches());
     const auto log=[] {
         rt->log.flush();
         std::ifstream file("gpu-case/ef-vulkan.log");
@@ -183,7 +188,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
         bind(cmd,sets[0]);
         CmdDraw(cmd,3,1,0,0);
         CmdEndRenderPass(cmd);
-        vkCmdDispatch(cmd,1,1,1);
+        CmdDispatch(cmd,1,1,1);
         VK(vkEndCommandBuffer(cmd));
         CHECK(rt->recordings.at(cmd).luminance && has_luminance_requests());
         if (run) CHECK(submit(cmd));
@@ -221,7 +226,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     // Executed recordings leave compute state undefined, so the game binds again.
     CmdBindPipeline(parent,VK_PIPELINE_BIND_POINT_COMPUTE,game);
     CmdBindDescriptorSets(parent,VK_PIPELINE_BIND_POINT_COMPUTE,gameLayout,0,1,&sets[1],0,nullptr);
-    vkCmdDispatch(parent,1,1,1);
+    CmdDispatch(parent,1,1,1);
     VK(vkEndCommandBuffer(parent));
     CHECK(submit(parent));
     FreeCommandBuffers(d,allocate.commandPool,1,&parent);
@@ -236,7 +241,8 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(rows.find(" skipped=unadopted")==rows.npos && rows.find(" skipped=parent")==rows.npos);
     CHECK(rows.find(" slot=pst0.6 image=i")!=rows.npos && rows.find("/64x32/10/0/0/")!=rows.npos);
     CHECK(rows.find(" skipped=discarded\n")!=rows.npos);
-    CHECK(rows.find(" texels=2048 lumaBelow=60 lumaAbove=0 channelBelow=60 channelAbove=0 negative=2 nonfinite=2 top=40"
+    CHECK(rows.find(" texels=2048 lumaBelow=60 lumaAbove=0 channelBelow=60 channelAbove=0 negative=2 nonfinite=2"
+                    " alphaZero=0 alphaOne=2048 top=40"
                     " luma=20:1024,2,0,0,384,512,0,0,0,0,0,0,0,0,64"
                     " channel=20:1024,0,2,0,0,512,0,0,0,384,0,0,0,0,64\n")!=rows.npos);
     // Both sampled bindings name one view. It is measured once per pass.
@@ -244,6 +250,24 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     std::ostringstream name;
     name<<std::hex<<std::setfill('0')<<std::setw(16)<<rt->pipelines.at(pipeline).ps.moduleHash<<".frag.spv";
     CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EF-Vulkan-Libs/hunting/"+name.str())>20);
+
+    // The game's dispatches appear in recording order with their writable buffer.
+    // The runtime's own summary dispatches are not game work and stay out.
+    std::ostringstream program,binding;
+    program<<std::hex<<std::setfill('0')<<std::setw(16)<<computeHash;
+    binding<<" cs="<<std::hex<<rt->computePipelines.at(game).cs.fingerprint<<std::dec<<" csHash="<<program.str()
+           <<" csw0."<<entry.binding<<"=b";
+    size_t dispatches=0;
+    for (auto at=rows.find("hunt dispatch after=");at!=rows.npos;at=rows.find("hunt dispatch after=",at+1)) {
+        const auto row=rows.substr(at,rows.find('\n',at)-at);
+        CHECK(row.find(" kind=direct groups=1x1x1 recording=")!=row.npos && row.find(binding.str())!=row.npos &&
+              row.ends_with("/0/16") && row.find("bindings=")==row.npos);
+        ++dispatches;
+    }
+    CHECK(dispatches==3 && rows.find(" computed=3 computeDropped=0 transfers=0\n")!=rows.npos);
+    CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EF-Vulkan-Libs/hunting/"+program.str()+".comp.spv")>20);
+    hunt.configure(root/"none",rt->log);
+    CHECK(!hunt.traces_compute() && !hunt.records_dispatches());
 
     vkUnmapMemory(d,markerMemory);
     DestroyPipeline(d,game,nullptr);
@@ -254,7 +278,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     DestroyImageView(d,sceneView,nullptr);DestroyImage(d,scene,nullptr);
     for (auto block:{markerMemory,uploadMemory,sceneMemory}) vkFreeMemory(d,block,nullptr);
     std::cout<<"Luminance summary: one float target per pass, discarded recording reported, "
-               "secondary recording adopted, compute bindings restored\n";
+               "secondary recording adopted, compute bindings restored, dispatches recorded\n";
     return 0;
 }
 }

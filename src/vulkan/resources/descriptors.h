@@ -5,6 +5,7 @@
 #include "shader/glow_input.h"
 #include "shader/rain.h"
 #include "shader/predicates.h"
+#include "shader/postfx.h"
 #include "vulkan/ttl/pass.h"
 #include <map>
 #include <deque>
@@ -80,6 +81,8 @@ struct GraphicsShader {
     std::map<std::tuple<u32,FragmentMode,bool,bool>,VkShaderModule> variants;
     bool replayable{},effects{},visibilityEdit{};
     std::optional<GlowInput> glowInput;
+    // A game post-processing effect that a twin pipeline can leave out.
+    std::shared_ptr<const ef::PostfxEdit> postfx;
     ~GraphicsShader() {
         if (replica) api.DestroyShaderModule(device,replica,nullptr);
         for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);
@@ -90,6 +93,8 @@ struct DescriptorState {
     uint64_t nextVersion{};
     u32 spanningWrites{},spanningCopies{},spanningTemplates{};
     std::unordered_map<VkShaderModule,std::shared_ptr<GraphicsShader>> graphicsShaders;
+    // Kept only while a capture saves programs.
+    std::unordered_map<VkShaderModule,std::shared_ptr<const std::vector<u32>>> computeShaders;
     struct UVReference {std::weak_ptr<PipelineRecipe> recipe;std::weak_ptr<GraphicsShader> pixel;};
     std::unordered_multimap<u32,UVReference> uvSources;
     struct MaskProof {
@@ -165,4 +170,6 @@ inline bool buffer_type(VkDescriptorType t) {
 
 struct CommandState;
 const Descriptor *descriptor(const CommandState &s,const ef::Register &slot,u32 &offset);
+struct ComputeTrace;
+const Descriptor *compute_descriptor(const ComputeTrace &trace,const ef::Register &slot,u32 &offset);
 } // namespace ef::vk

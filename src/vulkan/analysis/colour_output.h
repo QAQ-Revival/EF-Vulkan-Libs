@@ -9,6 +9,8 @@ namespace ef::vk {
 struct ColourOutput {
     enum class Mode : std::uint8_t { Unknown, Direct, Blend, Partial, Disabled, Logic };
     std::array<Mode,8> slots{};
+    // Factors and write mask of each inspected slot, for capture rows.
+    std::array<VkPipelineColorBlendAttachmentState,8> blends{};
     static ColourOutput inspect(const VkGraphicsPipelineCreateInfo &info,std::uint32_t bound);
     const char *name(std::uint32_t index) const noexcept;
 };

@@ -28,6 +28,11 @@ int main() {
     CHECK(summaries.valid && summaries.luminance && summaries.shaders && !summaries.filtered());
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1").luminance);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nluminance=2").valid);
+    CHECK(DrawSelector::parse("[hunting]\nenabled=1\ndispatches=1").dispatches);
+    CHECK((DrawSelector::parse("[hunting]\nenabled=1\nuniforms=1312, 784").uniforms==std::vector<ef::u32>{1312,784}));
+    for (auto bad:{"uniforms=13","uniforms=8","uniforms=16,16,16,16,16","uniforms=","uniforms=1312\nuniforms=784"})
+        CHECK(!DrawSelector::parse(std::string("[hunting]\nenabled=1\n")+bad).valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\ndispatches=yes").valid);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nshaders=1\nshaders=0").valid);
     CHECK(DrawSelector::parse("[hunting]\nenabled=1\nkind=direct").filtered());
     CHECK(DrawSelector::parse("[hunting]\nenabled=1\nfirst=0").filtered());
@@ -173,7 +178,8 @@ int main() {
 
     const std::string once="[hunting]\nenabled=1\nframes=1\ntemporary=1\n";
     CHECK(DrawSelector::parse(once).valid);
-    for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct","luminance=1","shaders=1"})
+    for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct","luminance=1","shaders=1","dispatches=1",
+                     "uniforms=1312"})
         CHECK(!DrawSelector::parse(once+extra).valid);
     std::ofstream(file)<<once;
     h.configure(root,log);

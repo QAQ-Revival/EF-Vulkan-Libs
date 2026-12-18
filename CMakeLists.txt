@@ -161,6 +161,7 @@ add_library(efruntime STATIC
   src/shader/regex.cpp src/shader/regex.h
   src/shader/rain.cpp src/shader/rain.h
   src/shader/camera_fade.cpp src/shader/camera_fade.h
+  src/shader/postfx.cpp src/shader/postfx.h
   src/shader/sample_graph.h
   src/shader/single_shadow.cpp src/shader/single_shadow.h
   src/shader/normal_gate.cpp src/shader/normal_gate.h
@@ -303,7 +304,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_fill rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)
@@ -498,6 +499,10 @@ target_include_directories(camera_fade_tests PRIVATE vendor/SPIRV-Headers/includ
 target_compile_definitions(camera_fade_tests PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(camera_fade_tests PRIVATE efruntime SPIRV-Tools-static user32)
 add_test(NAME camera_fade COMMAND camera_fade_tests)
+add_executable(postfx_tests tests/postfx.cpp)
+target_include_directories(postfx_tests PRIVATE vendor/SPIRV-Headers/include)
+target_link_libraries(postfx_tests PRIVATE efruntime SPIRV-Tools-static)
+add_test(NAME postfx COMMAND postfx_tests)
 add_executable(ui_tests tests/ui.cpp)
 target_link_libraries(ui_tests PRIVATE efruntime)
 add_test(NAME ui COMMAND ui_tests)

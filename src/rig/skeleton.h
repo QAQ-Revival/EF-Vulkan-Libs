@@ -10,6 +10,13 @@ struct Component {
     std::vector<View> remaps;
     // Optional row-major 4x4 basis changes in component bone order per LOD.
     std::vector<View> corrections;
+    // Optional per LOD, R16 or R32: for each component bone, 0xFFFF keeps the
+    // imported matrix, any other value names the destination bone whose
+    // matrix it reuses. A lower LOD can then drive a full-detail mesh.
+    std::vector<View> fills;
+    // Prepared from fills: rows borrowed from another component's bones.
+    struct Borrow {u32 bone{},source{},component{};};
+    std::vector<std::vector<Borrow>> borrowed;
 };
 
 struct Layout {
@@ -48,6 +55,9 @@ struct Selection {
     u32 written{};
     float currentScale=1,historyScale=1;
     u32 shortSource{};
+    // Borrowed bones whose supplier had not been imported yet this frame.
+    // They keep the matrix their remap imported until the supplier arrives.
+    u32 lateRows{};
     bool scaled(u32 lanes,float scale) const {
         return (!(lanes&1) || currentScale==scale) && (!(lanes&2) || historyScale==scale);
     }
@@ -77,5 +87,6 @@ public:
 private:
     struct State;
     std::unique_ptr<State> state;
+    u32 borrow(const Input &in,u32 written,u32 base,u32 poseRows);
 };
 }

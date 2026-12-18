@@ -5,6 +5,8 @@
 #include "depth_cutout.h"
 #include "shader/discard.h"
 #include "shader/camera_fade.h"
+#include "shader/postfx.h"
+#include "variant_build.h"
 #include <algorithm>
 
 namespace ef::vk {
@@ -25,11 +27,17 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
     }
     if (result==VK_SUCCESS && d==active.load()) {
         try {
+            ef::PostfxEdit post;
+            if (!ci->flags && !ci->pNext && !(ci->codeSize%4))
+                post=visible.words.empty()?ef::postfx_edit({ci->pCode,ci->codeSize/4}):ef::postfx_edit(visible.words);
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
-            if (reflected.stage==VK_SHADER_STAGE_VERTEX_BIT || reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT)
+            if (reflected.stage==VK_SHADER_STAGE_VERTEX_BIT || reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT ||
+                reflected.stage==VK_SHADER_STAGE_COMPUTE_BIT)
                 reflected.moduleHash=module_hash({ci->pCode,ci->codeSize/4});
             std::unique_lock lock(rt->guard);
+            if (reflected.stage==VK_SHADER_STAGE_COMPUTE_BIT && rt->hunting.saves_shaders())
+                rt->desc.computeShaders[*out]=std::make_shared<const std::vector<u32>>(ci->pCode,ci->pCode+ci->codeSize/4);
             if (visible.modes&VisibleShader::Distance) {
                 reflected.cameraFade=true;
                 ++rt->metrics.screenFade;
@@ -65,6 +73,7 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                     source->fadeOperand=0; // Already visible. Do not build duplicate pipelines.
                 }
                 source->rain=rain;
+                if (!post.words.empty()) source->postfx=std::make_shared<const ef::PostfxEdit>(std::move(post));
                 rt->desc.graphicsShaders[*out]=std::move(source);
             }
             rt->desc.shaders[*out]=std::move(reflected);
@@ -76,6 +85,7 @@ void VKAPI_CALL onDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAlloca
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
         rt->desc.graphicsShaders.erase(m);
+        rt->desc.computeShaders.erase(m);
         rt->desc.shaders.erase(m);
     }
     api.DestroyShaderModule(d,m,a);
@@ -113,6 +123,32 @@ VkResult VKAPI_CALL onCreatePipelineLayout(VkDevice d,const VkPipelineLayoutCrea
 void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const VkAllocationCallbacks *a) {
     if (d==active.load()) {std::unique_lock lock(rt->guard);rt->layouts.erase(layout);}
     api.DestroyPipelineLayout(d,layout,a);
+}
+
+// The create info is still live here. One extra pipeline per recognised
+// program lets a switch take effect at the next bind, including after F10.
+static void build_postfx(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,GraphicsPipeline &layout) {
+    const auto &edit=*layout.pixelSource->postfx;
+    PipelineOverrides custom;
+    custom.ps=variant_module(edit.words);
+    if (!custom.ps) return;
+    layout.postfx=build_variant(layout,info,cache,false,nullptr,false,false,&custom);
+    if (!layout.postfx) {
+        rt->log<<"Postfx "<<ef::postfx_name(edit.effect)<<" pipeline unavailable"<<std::endl;
+        return;
+    }
+    layout.postfxEffect=edit.effect;
+    if (!rt->postfxTwins.fetch_add(1,std::memory_order_relaxed) || ++rt->metrics.postfxBuilt<=4)
+        rt->log<<"Postfx "<<ef::postfx_name(edit.effect)<<" ready"<<std::endl;
+}
+
+VkPipeline game_pipeline(VkPipeline p) {
+    if (!rt || !rt->postfxTwins.load(std::memory_order_relaxed)) return p;
+    const auto it=rt->pipelines.find(p);
+    if (it==rt->pipelines.end() || !it->second.postfx) return p;
+    const auto &options=rt->scripts.options();
+    const bool keep=it->second.postfxEffect!=ef::Postfx::RadialBlur || options.radialBlur;
+    return keep?p:it->second.postfx;
 }
 
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
@@ -212,10 +248,30 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         }
         rt->link_shaders(layout);
         if (layout.fixed) plan_variants(info[i],cache,layout,pass);
+        if (layout.pixelSource && layout.pixelSource->postfx) build_postfx(info[i],cache,layout);
         rt->pipelines[out[i]] = std::move(layout);
     }
     frame.record_driver(ns,count,edited,cache!=nullptr,selected!=cache);
     return r;
+}
+// Capture rows name compute programs by their module hash and bindings.
+VkResult VKAPI_CALL onCreateComputePipelines(VkDevice d,VkPipelineCache cache,u32 count,
+        const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out) {
+    const auto result=api.CreateComputePipelines(d,cache,count,info,a,out);
+    if (d!=active.load() || !out) return result;
+    try {
+        std::unique_lock lock(rt->guard);
+        for (u32 i=0;i<count;++i) {
+            if (!out[i]) continue;
+            auto &entry=rt->computePipelines[out[i]];
+            entry={};
+            const auto shader=rt->desc.shaders.find(info[i].stage.module);
+            if (shader!=rt->desc.shaders.end() && shader->second.stage==VK_SHADER_STAGE_COMPUTE_BIT) entry.cs=shader->second;
+            const auto words=rt->desc.computeShaders.find(info[i].stage.module);
+            if (words!=rt->desc.computeShaders.end()) entry.words=words->second;
+        }
+    } catch (...) {}
+    return result;
 }
 void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) {
     if (track_meshes.load() && d == active.load()) {
@@ -224,12 +280,15 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
         if (it!=rt->pipelines.end()) {
             forget_uv_source(it->second);
             forget_capture(p);
+            if (it->second.postfx) rt->postfxTwins.fetch_sub(1,std::memory_order_relaxed);
             it->second.release_variants(d);
             rt->pipelines.erase(it);
-        } else if (rt->hunting.measures()) {
+        } else {
+            rt->computePipelines.erase(p);
             // A destroyed compute program must not be bound again.
-            for (auto &[_,state]:rt->commands)
-                if (state.compute && state.compute->pipeline==p) state.compute->pipeline=nullptr;
+            if (rt->hunting.traces_compute())
+                for (auto &[_,state]:rt->commands)
+                    if (state.compute && state.compute->pipeline==p) state.compute->pipeline=nullptr;
         }
     }
     api.DestroyPipeline(d, p, a);

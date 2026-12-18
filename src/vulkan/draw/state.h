@@ -54,6 +54,11 @@ struct CommandState {
     PFN_vkCmdBindVertexBuffers2 bindVertices2{};
 };
 struct PipelineRecipe;
+// Reflection of a compute program, for capture rows only.
+struct ComputePipeline {
+    ef::Interface cs;
+    std::shared_ptr<const std::vector<u32>> words;
+};
 struct GraphicsPipeline {
     RestorePipeline restore;
     PassTargets targets;
@@ -91,6 +96,8 @@ struct GraphicsPipeline {
     std::shared_ptr<CustomPipeline> visibleScripts[2];
     Variant rain{FragmentMode::Rain},shadow{FragmentMode::TranslucentShadow};
     std::map<std::tuple<FragmentMode,bool,bool>,VkPipeline> noFade;
+    VkPipeline postfx{};
+    ef::Postfx postfxEffect{};
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
         if (cutout) return masked;
         if (emission) return glow;
@@ -112,6 +119,7 @@ struct GraphicsPipeline {
         clear_script(device);
         if (wide) api.DestroyPipeline(device,wide,nullptr);
         for (auto &[_,handle]:noFade) if (handle) api.DestroyPipeline(device,handle,nullptr);
+        if (postfx) api.DestroyPipeline(device,postfx,nullptr);
         for (auto *variant:{&glow,&masked,&rain,&shadow})
             for (const auto &width:variant->pipeline) for (auto handle:width)
                 if (handle) api.DestroyPipeline(device,handle,nullptr);

@@ -81,6 +81,11 @@ void VKAPI_CALL onDestroyPipelineLayout(VkDevice d,VkPipelineLayout layout,const
 VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, u32 count,
         const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out);
 void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a);
+// The pipeline to bind for a game pipeline: its twin while a switch removes
+// a post-processing effect. Caller holds the registry lock.
+VkPipeline game_pipeline(VkPipeline p);
+VkResult VKAPI_CALL onCreateComputePipelines(VkDevice d,VkPipelineCache cache,u32 count,
+        const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *a,VkPipeline *out);
 
 // draw/render_targets.cpp
 VkResult VKAPI_CALL onCreateRenderPass(VkDevice d,const VkRenderPassCreateInfo *i,const VkAllocationCallbacks *a,VkRenderPass *pass);
@@ -126,6 +131,10 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
 
 // draw/indexed_draw.cpp
 void onCmdDraw(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 start);
+// analysis/hunting.cpp
+void onCmdDispatch(PFN_vkCmdDispatch next,VkCommandBuffer cmd,u32 x,u32 y,u32 z);
+void onCmdDispatchBase(PFN_vkCmdDispatchBase next,VkCommandBuffer cmd,u32 bx,u32 by,u32 bz,u32 x,u32 y,u32 z);
+void onCmdDispatchIndirect(PFN_vkCmdDispatchIndirect next,VkCommandBuffer cmd,VkBuffer args,VkDeviceSize offset);
 void onCmdDrawIndirect(PFN_vkCmdDrawIndirect next,VkCommandBuffer cmd,VkBuffer args,
                        VkDeviceSize offset,u32 count,u32 stride);
 void onCmdDrawIndirectCount(PFN_vkCmdDrawIndirectCount next,VkCommandBuffer cmd,VkBuffer args,
@@ -150,4 +159,5 @@ void VKAPI_CALL onDestroySwapchainKHR(VkDevice d,VkSwapchainKHR chain,const VkAl
 VkResult VKAPI_CALL onQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo *submits,VkFence fence);
 VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitInfo2 *submits,VkFence fence);
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info);
+std::string caller_module(const void *address);
 } // namespace ef::vk

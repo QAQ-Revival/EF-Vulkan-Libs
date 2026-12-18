@@ -51,7 +51,7 @@ struct Proportions {
     Address config,vertices,field,palette;
 };
 struct SkeletonLayout {
-    struct Part {u32 offset{},bones{};std::vector<Id> maps,corrections;};
+    struct Part {u32 offset{},bones{};std::vector<Id> maps,corrections,fills;};
     struct Weight {u32 rows{},columns{};Id resource{};};
     u32 bones{},instances{};
     std::vector<Part> parts;

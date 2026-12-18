@@ -83,6 +83,9 @@ material=textures
     CHECK(!vm.options().glow && vm.options().rain && vm.options().hudKey.empty() && vm.options().noFade);
     load("[native]\nno_fade=off\n");
     CHECK(vm.options().valid && !vm.options().noFade && vm.options().glow);
+    CHECK(vm.options().radialBlur);
+    load("[native]\nradial_blur=off\n");
+    CHECK(vm.options().valid && !vm.options().radialBlur && vm.options().noFade);
     load("[native]\nglow=off\n");
     for (const auto &bad:{"[native]\nglow=on\nglow=off","[native]\nmenu=no","[native]\nhud_key=f10",
                          "[native]\ninvalid=on","[native]\nmenu=off\n;\xff"}) {

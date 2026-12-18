@@ -1,7 +1,11 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "frame/frame.h"
+#include <windows.h>
+#include <intrin.h>
 #include <algorithm>
+#include <set>
+#include <string>
 #include <type_traits>
 
 namespace ef::vk {
@@ -58,6 +62,16 @@ VkResult onQueueSubmit2(PFN_vkQueueSubmit2 next,VkQueue q,u32 n,const VkSubmitIn
 }
 VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info) {
     ++rt->metrics.presents;
+    // Report each module that presents once, e.g. the game or frame generation.
+    static thread_local const void *lastCaller{};
+    if (const auto *caller=_ReturnAddress();caller!=lastCaller && active.load()) {
+        lastCaller=caller;
+        const auto name=caller_module(caller);
+        std::unique_lock lock(rt->guard);
+        static std::set<std::string> callers;
+        if (callers.size()<16 && callers.insert(name).second)
+            rt->log<<"Present caller="<<name<<" thread="<<GetCurrentThreadId()<<std::endl;
+    }
     VkPresentInfoKHR display=*info;
     VkSemaphore done{};
     MemoryBudget sample;

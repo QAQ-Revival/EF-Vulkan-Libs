@@ -66,6 +66,9 @@ def describe(row):
             return dict(item, skipped=row["skipped"])
         item.update({key: int(row[key]) for key in COUNTS})
         item["top"] = float(row["top"])
+        for key in ("alphaZero", "alphaOne"):
+            if key in row:
+                item[key] = int(row[key])
         luma, channel = histogram(row["luma"]), histogram(row["channel"])
     except (KeyError, ValueError):
         return None

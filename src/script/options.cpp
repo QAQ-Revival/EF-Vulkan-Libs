@@ -51,6 +51,7 @@ NativeOptions read_options(const std::filesystem::path &base,const NativeOptions
         else if (key=="menu") selected.menu=enabled;
         else if (key=="proportions") selected.proportions=enabled;
         else if (key=="no_fade") selected.noFade=enabled;
+        else if (key=="radial_blur") selected.radialBlur=enabled;
         else return invalid();
     }
     return seen.empty()?invalid():selected;

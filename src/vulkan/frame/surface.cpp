@@ -1,6 +1,9 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include <windows.h>
+#include <intrin.h>
 #include <algorithm>
+#include <set>
 
 namespace ef::vk {
 uint64_t Surface::serial(VkImage image) const noexcept {
@@ -81,8 +84,47 @@ void VKAPI_CALL onGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2 *info,VkQu
         rt->queues[*q]=info->queueFamilyIndex;
     }
 }
+// Only the module file name, never a path.
+std::string caller_module(const void *address) {
+    HMODULE module{};
+    wchar_t path[MAX_PATH]{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            static_cast<LPCWSTR>(address),&module) ||
+        !GetModuleFileNameW(module,path,MAX_PATH)) return "-";
+    std::wstring name(path);
+    name=name.substr(name.find_last_of(L"\\/")+1);
+    return std::string(name.begin(),name.end());
+}
+
+// Which colour spaces the display offers, and what the game or Streamline asked for.
+static void describe_swapchain(const VkSwapchainCreateInfoKHR &ci,const std::string &caller) {
+    auto &log=rt->log;
+    log<<"Swapchain create caller="<<caller<<" format="<<ci.imageFormat<<" colorSpace="<<ci.imageColorSpace
+       <<" images="<<ci.minImageCount<<" usage=0x"<<std::hex<<ci.imageUsage<<" flags=0x"<<ci.flags<<std::dec
+       <<" present="<<ci.presentMode<<" alpha="<<ci.compositeAlpha<<" sharing="<<ci.imageSharingMode
+       <<" old="<<(ci.oldSwapchain!=VK_NULL_HANDLE)<<" chain=";
+    auto next=static_cast<const VkBaseInStructure *>(ci.pNext);
+    if (!next) log<<'-';
+    for (bool first=true;next;next=next->pNext,first=false) log<<(first?"":",")<<next->sType;
+    log<<" formats=";
+    u32 count=0;
+    if (rt->physical && api.GetPhysicalDeviceSurfaceFormatsKHR &&
+        api.GetPhysicalDeviceSurfaceFormatsKHR(rt->physical,ci.surface,&count,nullptr)==VK_SUCCESS && count && count<=256) {
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        if (api.GetPhysicalDeviceSurfaceFormatsKHR(rt->physical,ci.surface,&count,formats.data())==VK_SUCCESS)
+            for (u32 i=0;i<count;++i) log<<(i?",":"")<<formats[i].format<<'/'<<formats[i].colorSpace;
+    } else log<<'-';
+    log<<std::endl;
+}
+
 VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *a,VkSwapchainKHR *out) {
+    const auto caller=caller_module(_ReturnAddress());
     auto result=api.CreateSwapchainKHR(d,ci,a,out);
+    if (d==active.load()) {
+        std::unique_lock lock(rt->guard);
+        try {describe_swapchain(*ci,caller);} catch (...) {}
+        if (result!=VK_SUCCESS) rt->log<<"Swapchain create result="<<result<<std::endl;
+    }
     if (result==VK_SUCCESS && d==active.load() && (ci->imageUsage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
         && ci->imageArrayLayers==1) {
         std::unique_lock lock(rt->guard);

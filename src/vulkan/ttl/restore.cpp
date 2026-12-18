@@ -1,4 +1,5 @@
 #include "restore.h"
+#include "vulkan/hooks.h"
 #include <cmath>
 #include <cstring>
 
@@ -12,7 +13,7 @@ bool Restore::capture(VkCommandBuffer cmd,const LiveBindings &live,VkDevice devi
     auto p=live.pipelines.find(s.pipeline);
     if (p==live.pipelines.end() || !p->second.restore.serial || !p->second.layout ||
         p->second.layout->d!=device) return false;
-    pipeline=s.pipeline;layout=p->second.layout;
+    pipeline=vk::game_pipeline(s.pipeline);layout=p->second.layout;
     base=layout->layout;count=layout->restoreSets;
     fixed=p->second.restore;trace=s.restore;
     touched=overwritten|fixed.vertices|trace.strides;

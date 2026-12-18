@@ -1,4 +1,5 @@
 #include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
 #include "vulkan/ttl/replay.h"
 #include "packet.h"
 #include "variants.h"
@@ -188,7 +189,7 @@ void record_packet(VkCommandBuffer cmd, const CommandState &s, const GraphicsPip
             s.sized[i]?&s.sizes[i]:nullptr,draw.stride[i]?&s.strides[i]:nullptr);
         else api.CmdBindVertexBuffers(cmd,i,1,&s.vb[i].buffer,&s.vb[i].offset);
     }
-    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipeline);
+    if (draw.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,game_pipeline(s.pipeline));
     if (draw.blendConstants && layout.dynamicBlend) api.CmdSetBlendConstants(cmd,s.blendConstants->data());
     for (auto &set:draw.sets) {
         auto &offsets=s.sets[set.slot].offsets;

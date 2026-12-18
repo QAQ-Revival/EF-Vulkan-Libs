@@ -9,7 +9,7 @@ void Compiler::load_skeleton(const Section &section) {
     SkeletonLayout layout;
     bool wide=false;
     struct Correction {u32 component,lod;Id resource;};
-    std::vector<Correction> corrections;
+    std::vector<Correction> corrections,fills;
     for (const auto &line:section.lines) {
         auto [key,value]=pair_of(line);
         if (key=="identify" && !layout.identification) {
@@ -42,6 +42,12 @@ void Compiler::load_skeleton(const Section &section) {
                 !fields[2].starts_with("resource")) throw Fault{"invalid bind correction"};
             corrections.push_back({u32(number(fields[0])),u32(number(fields[1])),resolve(fields[2])});
             program.stats.features.bindCorrection=true;
+        } else if (key=="fill") {
+            const auto fields=split(lower(value));
+            if (fields.size()!=3 || number(fields[0])<0 || number(fields[1])<0 ||
+                !fields[2].starts_with("resource")) throw Fault{"invalid skeleton fill"};
+            fills.push_back({u32(number(fields[0])),u32(number(fields[1])),resolve(fields[2])});
+            program.stats.features.lodFill=true;
         } else if (key=="weighted") {
             weight_map(layout,value);
         } else if (key=="mesh_scale" && !layout.meshScale) {
@@ -76,7 +82,7 @@ void Compiler::load_skeleton(const Section &section) {
         uint64_t(layout.bones)*layout.instances>((256ull<<20)/16-1536)/6)
         throw Fault{"invalid skeleton capacity"};
     if ((layout.meshScale && layout.weights.empty()) ||
-        (!layout.weights.empty() && (!layout.parts.empty() || layout.identification || !corrections.empty())))
+        (!layout.weights.empty() && (!layout.parts.empty() || layout.identification || !corrections.empty() || !fills.empty())))
         throw Fault{"weighted skeleton requires a separate explicit layout"};
     std::vector<bool> assigned(layout.bones);
     if (wide && (!layout.identification || layout.parts.size()>layout.identityLods.size()))
@@ -109,6 +115,13 @@ void Compiler::load_skeleton(const Section &section) {
         part.corrections.resize(part.maps.size());
         if (lod>=part.maps.size() || part.corrections[lod]) throw Fault{"duplicate or unknown correction LOD"};
         part.corrections[lod]=resource;
+    }
+    for (auto [component,lod,resource]:fills) {
+        if (component>=layout.parts.size()) throw Fault{"unknown fill component"};
+        auto &part=layout.parts[component];
+        part.fills.resize(part.maps.size());
+        if (lod>=part.maps.size() || part.fills[lod]) throw Fault{"duplicate or unknown fill LOD"};
+        part.fills[lod]=resource;
     }
     if (!program.skeletons.emplace(resolve(section.name),std::move(layout)).second)
         throw Fault{"duplicate skeleton"};
@@ -207,6 +220,18 @@ void Compiler::check_skeletons() const {
             std::error_code ec;
             if (!d.path.empty() && (fs::file_size(d.path,ec)!=uint64_t(part.bones)*64 || ec))
                 throw Fault{"invalid bind correction size"};
+        }
+    for (const auto &[id,layout]:program.skeletons)
+        for (const auto &part:layout.parts) for (auto fill:part.fills) {
+            if (!fill) continue;
+            auto it=program.declarations.find(fill);
+            if (it==program.declarations.end()) throw Fault{"missing skeleton fill"};
+            const auto &d=it->second;
+            auto width=d.fmt=="r16_uint"?2u:d.fmt=="r32_uint"?4u:0u;
+            if (d.image || !width || (d.path.empty() && d.initial.empty())) throw Fault{"invalid skeleton fill resource"};
+            std::error_code ec;
+            if (!d.path.empty() && (fs::file_size(d.path,ec)<uint64_t(part.bones)*width || ec))
+                throw Fault{"missing or short skeleton fill"};
         }
     for (const auto &[id,layout]:program.skeletons)
         for (const auto &part:layout.parts) for (auto map:part.maps) {

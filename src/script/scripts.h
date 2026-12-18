@@ -108,6 +108,7 @@ struct MaterialFeatures {
     bool glow{},cutout{},rain{},state{},active{},discard{},skeleton{},shape{},identity{},proportions{},menu{},cameraFade{};
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
     bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{},translucentDraws{},proportionControls{};
+    bool lodFill{};
     bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{},identityConfirmed{},weightedBones{};
 };
 struct Statistics {
@@ -120,7 +121,7 @@ struct Statistics {
     size_t maskRules{},fadeRules{},singleRules{},materialRules{},normalRules{};
     bool opaqueTranslucency{};
     bool nativeTranslucency{};
-    uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{};
+    uint64_t skeletonImports{},skeletonReuses{},skeletonFallbacks{},lateFills{};
     uint64_t poseKeeps{};
     uint64_t identityOriginal{},identityAmbiguous{},identityRecycled{};
     uint64_t shapeBuilds{},shapeReuses{};

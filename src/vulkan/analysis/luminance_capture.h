@@ -2,6 +2,7 @@
 #include "vulkan/api.h"
 #include "efmi/rules.h"
 #include <array>
+#include <span>
 #include <vector>
 
 namespace ef::vk {
@@ -39,5 +40,6 @@ void finish_luminance(VkCommandBuffer cmd,Recording &record,const CommandState &
 void retire_luminance(Recording &record) noexcept;
 void release_luminance() noexcept;
 void save_fragment(const GraphicsPipeline &pipeline,const DrawEvent &event) noexcept;
+void save_program(uint64_t hash,std::span<const u32> code,const char *suffix) noexcept;
 void forget_compute(VkCommandBuffer cmd);
 }

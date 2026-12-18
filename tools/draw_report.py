@@ -22,9 +22,14 @@ def fields(text):
     return dict(token.split("=", 1) for token in text.split() if "=" in token)
 
 
-def parse(lines, arguments=False):
-    """Discard incomplete captures, including a partially written final frame."""
+def parse(lines, arguments=False, dispatches=False):
+    """Discard incomplete captures, including a partially written final frame.
+
+    With dispatches, compute rows (kind=dispatch) stay between the draws they
+    were recorded among. The capture's draw count still checks completeness.
+    """
     pending, draws, samples, presents = None, [], [], {}
+    ordered = []
     observed = {}
     for raw in lines:
         if not raw.endswith("\n"):
@@ -45,13 +50,17 @@ def parse(lines, arguments=False):
                 presents.setdefault(present["frame"], []).append(present)
         elif line.startswith("hunt begin "):
             head = fields(line)
-            pending = []
+            pending, ordered = [], []
         elif pending is not None and line.startswith("hunt draw "):
             pending.append(fields(line))
+            ordered.append(pending[-1])
+        elif pending is not None and dispatches and line.startswith(("hunt dispatch ", "hunt transfer ")):
+            row = fields(line)
+            ordered.append(dict(row, operation=row.get("kind"), kind=line.split()[1]))
         elif pending is not None and line.startswith("hunt end "):
             frame = fields(line).get("frame")
             if (frame and frame == head.get("frame") and head.get("records") == str(len(pending))):
-                draws.append((frame, head, pending))
+                draws.append((frame, head, ordered if dispatches else pending))
             pending = None
         elif line.startswith("passes ") and not draws:
             match = PASS.match(line)
@@ -119,7 +128,8 @@ def main():
                "recording", "pass", "seq", "indirect")
     for key in numbers:
         p.add_argument("--" + key, type=int)
-    p.add_argument("--kind", choices=("indexed", "direct", "sample"))
+    p.add_argument("--kind", choices=("indexed", "direct", "sample", "dispatch", "transfer"))
+    p.add_argument("--dispatches", action="store_true", help="keep recorded dispatches and image transfers in order")
     p.add_argument("--action", choices=("replace", "append", "conditional", "fallback", "original", "skip", "suppress"))
     p.add_argument("--failure")
     p.add_argument("--route", choices=ROUTES, help="require at least one packet on this shader path")
@@ -147,7 +157,8 @@ def main():
     if not args.image and (args.trace or args.mip is not None or args.layer is not None):
         p.error("--trace, --mip and --layer require --image")
     with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
-        frames = parse(stream, arguments=args.arguments)
+        frames = parse(stream, arguments=args.arguments,
+                       dispatches=args.dispatches or args.trace or args.kind in ("dispatch", "transfer"))
     if not frames:
         p.error("no complete draw records")
     if args.frame is not None:
