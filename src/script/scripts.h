@@ -109,6 +109,7 @@ struct MaterialFeatures {
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
     size_t nativeEntries{},fallbackPacks{},graphicsPasses{};
+    size_t privatePasses{};
     size_t shaderOverrides{},shaderConflicts{};
     size_t vertexSelectors{};
     size_t shaderPredicates{},unsupportedRegex{};
@@ -138,7 +139,7 @@ struct OverlayItem {
     u32 textInstances{};
     bool widget{};
     u32 instances=1,firstInstance{};
-    struct Image {int16_t source;View view;};
+    struct Image {int16_t source;View view;bool operator==(const Image &) const=default;};
     std::vector<Image> textures;
     // An attachment without vertices clears the private layer.
     View target;
@@ -147,6 +148,7 @@ struct OverlayItem {
 namespace script { struct Machine; }
 class Scripts {
     friend class ScriptReload;
+    friend class ScriptSetup;
     std::unique_ptr<script::Machine> impl;
 public:
     Scripts();

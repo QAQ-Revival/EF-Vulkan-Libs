@@ -26,6 +26,7 @@ class RedirectBatch {
     Scene pendingScene{},stagedScene{};
     std::vector<TargetCommand> commands;
     bool active{};
+    const bool privateOnly;
     bool capture(const Input &source,u32 frame);
     bool matchesCopy(const Input &copy,u32 frame) const;
     bool finish(const Input &source,const Output &ordinary,u32 frame);
@@ -33,6 +34,7 @@ class RedirectBatch {
     bool stage(size_t before,const std::array<View,9> &targets,std::unique_ptr<Packet> packet);
     virtual bool accept(const Input &source,const Output &ordinary,std::span<const TargetCommand> batch) noexcept=0;
 public:
+    explicit RedirectBatch(bool privateColours=false):privateOnly(privateColours) {}
     virtual ~RedirectBatch()=default;
     // The recording owner must retire the batch on reset, reload or device loss.
     void retire() noexcept {if (!active) pendingScene={};}

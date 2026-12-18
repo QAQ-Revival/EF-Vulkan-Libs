@@ -124,6 +124,49 @@ draw=from_caller
 
 To keep more outputs, save each view and bind it to the same slot. The renderer compares the slot, view generation, format and extent. `set_viewport` requires a verified full-size viewport. The runtime can use zero write masks for unbound colour slots and disable depth and stencil tests for an unbound depth slot. A stale view, a sampled alias of an attachment, a different destination or an unsupported pipeline state keeps the original draw. This path never reads the contents of the attachments on the CPU.
 
+### Private colour images before a game draw
+
+A draw override can render one or more colour images and use them in the same invocation. This example draws a full-screen triangle into an 8 × 8 image and supplies the result to the original mesh. The vertex shader generates positions from `SV_VertexID`. The pixel shader writes one colour.
+
+```ini
+[ShaderOverrideExample]
+hash=0123456789abcdef
+handling=skip
+clear=ResourceMask
+run=CustomShaderMakeMask
+ps-t0=ref ResourceMask
+draw=from_caller
+
+[ResourceMask]
+type=Texture2D
+width=8
+height=8
+array=1
+mips=1
+msaa=1
+format=R16G16B16A16_FLOAT
+bind_flags=render_target shader_resource
+
+[CustomShaderMakeMask]
+vs=triangle.hlsl
+ps=mask.hlsl
+run=BuiltInCommandListUnbindAllRenderTargets
+o0=set_viewport ResourceMask
+topology=triangle_list
+cull=none
+blend=disable
+depth_enable=false
+draw=3,0
+```
+
+Clear each destination to zero before writing. A later pass can sample an earlier image, for example with `ps-t1=ref ResourceMask`. Finish the private passes before the first game draw. Each batch can use up to eight single-layer, single-sample, single-mip images and 64 clears and draws combined. The allocation budget is 96 MiB per set. Older recordings pin their own images. If more than 96 MiB is already pinned, new sets must wait for those recordings to retire.
+
+The private shaders support generated vertices, script parameters and up to eight sampled file or intermediate textures. A missing input, a feedback loop, a game attachment, a depth target or an unsupported shader cancels the script transaction and leaves the original draw available.
+
+At device creation the runtime can reserve a graphics-capable queue for these passes and compute work. Check `privatePasses` and `privateGraphics` in the startup log. If the first such Mod is added on F10 and the reserved queue only supports compute, restart the game to request a graphics queue. A cache miss submits the private passes together and waits for their fence. An identical consecutive batch reuses the result. The `private passes` interval reports submissions, reuse, rejections and total wait time in milliseconds.
+
+### Depth-copy composition
+
 Run `redirect_tests.exe` for the synthetic scope and rollback cases. Pass the directory containing the EFM TTL script as its only argument to verify the eight resource-target passes against the compiled VM. This optional probe uses a temporary caller, synthetic input pixels and a CPU reference compositor. It checks clear order, layer reuse, rejection, depth-view identity and retirement without changing the installed scripts.
 
 A recording owner can supply an `ef::RedirectBatch` for a synchronous transaction. The ordered commands use `beforeDraw` to preserve their position among normal draws. The receiver must reserve the complete batch before accepting it. The post-copy entry additionally checks the frame, dimensions and exact attachment view generations. A rejected transaction restores the previous bindings and keeps the original draw available.

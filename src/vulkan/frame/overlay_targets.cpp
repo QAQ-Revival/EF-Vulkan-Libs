@@ -109,7 +109,7 @@ void OverlayTargets::prepare(const std::vector<OverlayItem> &items) {
     for (size_t i=0;i<count;++i) {
         auto &layer=pool[i];
         const auto &target=*outputs[i];
-        if (layer && (layer->color.width!=target.data->width || layer->color.height!=target.data->height ||
+        if (layer && (layer.use_count()>1 || layer->color.width!=target.data->width || layer->color.height!=target.data->height ||
                       layer->color.format!=image_format(target.viewFormat))) layer.reset();
         if (layer) remaining-=layer->color.allocation;
     }
@@ -117,7 +117,7 @@ void OverlayTargets::prepare(const std::vector<OverlayItem> &items) {
         const auto &target=*outputs[i];
         auto &layer=pool[i];
         if (!layer) {
-            auto fresh=std::make_unique<OverlayLayer>();
+            auto fresh=std::make_shared<OverlayLayer>();
             if (!fresh->create(target,remaining)) continue;
             remaining-=fresh->color.allocation;
             layer=std::move(fresh);
@@ -125,5 +125,27 @@ void OverlayTargets::prepare(const std::vector<OverlayItem> &items) {
         layer->ready=false;
         bindings.at(target.data.get()).layer=layer.get();
     }
+}
+
+// Draw bindings in the game use GENERAL. Publish the complete batch
+// only after all its writers succeeded, including inter-layer samples.
+bool OverlayTargets::publish(VkCommandBuffer cmd) const {
+    if (!api.CmdPipelineBarrier || pool.empty() || pool.size()!=bindings.size() || pool.size()>8) return false;
+    std::array<VkImageMemoryBarrier,8> images{};
+    u32 n=0;
+    for (const auto &layer:pool) {
+        if (!layer || !layer->ready) return false;
+        auto &b=images[n++];
+        b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT;
+        b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT;
+        b.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+        b.image=layer->color.image;
+        b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    }
+    api.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                           0,0,nullptr,0,nullptr,n,images.data());
+    return true;
 }
 } // namespace ef::vk

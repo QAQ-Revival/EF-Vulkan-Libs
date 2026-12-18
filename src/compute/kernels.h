@@ -10,7 +10,8 @@ struct ComputeQueue {
     std::vector<u32> families;
     u32 timestampBits{};
     float timestampPeriod{};
-    bool reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &create, PFN_vkGetPhysicalDeviceQueueFamilyProperties properties);
+    bool reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &create, PFN_vkGetPhysicalDeviceQueueFamilyProperties properties,
+                 bool preferGraphics=false);
 };
 // CPU wall time, including the wait for the private queue. Image staging
 // uses that same queue but can also happen outside a compute dispatch.

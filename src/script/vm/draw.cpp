@@ -203,7 +203,8 @@ Output Machine::execute(const Input &draw) {
         }
         collectingRoutes=false;
         if (!routes.empty()) resolve_routes();
-        if (result.matched && result.draws.empty() && !result.skip && !redirects.pending()) {
+        if (result.matched && result.draws.empty() && !result.skip &&
+            (!redirects.pending() || draw.redirect->privateOnly)) {
             // Height and material helpers may replace a binding and rely on
             // the caller's original draw. Capture it before post restores.
             if (changed_bindings(slots) || (native && native->bind(draw,nullptr)) ||

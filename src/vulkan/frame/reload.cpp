@@ -56,6 +56,8 @@ void reload_scripts(bool pressed) {
            <<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
     if (stats.nativeTranslucency) rt->log<<"TTL: validated depth-copy replay enabled with opaque fallback\n";
     else if (stats.opaqueTranslucency) rt->log<<"TTL: opaque fallback from first draw (capture inactive)\n";
+    if (stats.privatePasses && !rt->privateQueue)
+        rt->log<<"Private colour passes require a graphics-capable private queue at startup. Keeping original draws.\n";
     if (stats.fallbackPacks) rt->log<<rt->scripts.diagnostics(8);
     const auto done=Clock::now();
     auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};

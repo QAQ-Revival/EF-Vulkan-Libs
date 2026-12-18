@@ -1,4 +1,5 @@
 #include "script/scripts.h"
+#include "script/redirect.h"
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -177,6 +178,12 @@ drawindexed=6,0,0
     }
     // Both layouts own slot zero. A reversed shared draw must keep their
     // palettes independent even though the two records use the same CB.
+    // Another Mod can have private colour passes enabled on the device.
+    struct Private final : RedirectBatch {
+        Private():RedirectBatch(true) {}
+        bool accept(const Input &,const Output &,std::span<const TargetCommand>) noexcept override {return false;}
+    } batch;
+    in.redirect=&batch;
     auto shared=draw(0x14530240,88,8,17);
     CHECK(!shared.failed && shared.skip && shared.draws.size()==2 && vm.stats().skeletonImports==2);
     CHECK(shared.draws[0].draw.count==12 && shared.draws[1].draw.count==6);

@@ -77,6 +77,8 @@ struct Surface {
 };
 
 bool make_surface(VkSwapchainKHR chain,Surface &surface,uint32_t family);
+bool make_overlay_layout(Surface &surface);
+bool make_overlay_slot(SurfaceSlot &slot,uint32_t family);
 void close_surface(Surface &surface);
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present);
 } // namespace ef::vk

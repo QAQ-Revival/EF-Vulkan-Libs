@@ -1,6 +1,7 @@
 #pragma once
 #include "shader_override_fixture.h"
 #include "target_binding_fixture.h"
+#include "private_pass_fixture.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -88,6 +89,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(rows.find("/48/16 count=0 instances=1 first=0 base=0 start=0")!=rows.npos);
     CHECK(!check_overrides(d,get,queue,allocate,pass,data,pipeline,bind));
     CHECK(!check_outputs(d,get,queue,allocate,pass,targets,pipeline,bind));
+    CHECK(!private_fixture::run(d,get,queue,allocate,pass,pipeline,bind));
     DestroyBuffer(d,data,nullptr);
     vkFreeMemory(d,memory,nullptr);
     std::cout<<"Pass-end arguments: two indexed records, zero batch, GPU vertex count, discarded recording ignored\n";

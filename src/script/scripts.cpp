@@ -1,4 +1,5 @@
 #include "vm/machine.h"
+#include "setup.h"
 #include "compiler/compiler.h"
 #include <algorithm>
 #include <set>
@@ -12,12 +13,19 @@ Scripts::Scripts() : impl(std::make_unique<script::Machine>()) {}
 Scripts::~Scripts()=default;
 Scripts::Scripts(Scripts &&) noexcept=default;
 Scripts &Scripts::operator=(Scripts &&) noexcept=default;
-void Scripts::load(const fs::path &mods) {
-    auto next=std::make_unique<script::Machine>();
-    next->dispatch=impl->dispatch;
+ScriptSetup::ScriptSetup(const fs::path &mods)
+    :root(fs::absolute(mods).parent_path()),next(std::make_unique<script::Machine>()) {
     script::Compiler(next->program).load(mods);
-    next->initialize(fs::absolute(mods).parent_path());
-    impl=std::move(next);
+}
+ScriptSetup::~ScriptSetup()=default;
+bool ScriptSetup::needs_graphics() const {return next->program.stats.privatePasses!=0;}
+void ScriptSetup::activate(Scripts &scripts) {
+    next->dispatch=scripts.impl->dispatch;
+    next->initialize(root);
+    scripts.impl=std::move(next);
+}
+void Scripts::load(const fs::path &mods) {
+    ScriptSetup(mods).activate(*this);
 }
 void Scripts::set_dispatch(Dispatch d) { impl->dispatch=std::move(d); }
 bool Scripts::reads_game_texture(u32 width,u32 height) const {

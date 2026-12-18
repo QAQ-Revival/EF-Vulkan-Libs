@@ -43,7 +43,8 @@ void Machine::emit(const Instruction &cmd) {
         if (instanced) {instances=positive(eval(a[1]));start=positive(eval(a[4]));}
     }
     if (instances && d.count) {
-        if (drawing && drawing->graphics && drawing->graphics->redirected && input->redirect) {
+        if (drawing && drawing->graphics && drawing->graphics->redirected && input->redirect &&
+            (!input->redirect->privateOnly || targets[0].original<0)) {
             auto redirected=std::make_unique<Packet>(slots,d,instances,start);
             redirected->graphics=drawing->graphics;
             redirected->params=std::make_shared<std::array<float,1024>>(cs.params);

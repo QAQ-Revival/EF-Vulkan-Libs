@@ -241,6 +241,7 @@ ${end} = OpLabel\n
     fade_fixture::write("gpu-case/Mods",ef::crc32c(indices+30,6));
     BlendFixture::write(ef::crc32c(indices+30,6));
     vertex_draw_fixture(ef::crc32c(vertices,sizeof(vertices)));
+    private_fixture::sources("gpu-case/Mods",!retain);
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),"gpu-case"));
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};

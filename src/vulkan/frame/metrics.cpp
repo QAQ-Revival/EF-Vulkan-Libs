@@ -119,6 +119,12 @@ void log_frame() {
                <<" rejected="<<std::exchange(m.customRejected,0ull)
                <<" recorded="<<std::exchange(m.customDraws,0ull)
                <<" retainedMesh="<<std::exchange(m.customKept,0ull)<<'\n';
+    if (m.privateDraws || m.privateHits || m.privateMisses) {
+        rt->log<<"private passes submissions="<<std::exchange(m.privateDraws,0ull)
+               <<" reused="<<std::exchange(m.privateHits,0ull)
+               <<" rejected="<<std::exchange(m.privateMisses,0ull)
+               <<" waitMs="<<m.privateWait.per(1)<<'\n';
+    }
     if (m.indirectCalls) {
         const auto miss=std::exchange(m.indirectMiss,{});
         rt->log<<"indirect calls="<<std::exchange(m.indirectCalls,0ull)<<" known="<<std::exchange(m.indirectKnown,0ull)

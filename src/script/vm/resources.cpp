@@ -112,6 +112,9 @@ void Machine::init_view(Id id) {
     texture_desc(*data,d);
     auto ext=lower(utf(d.path.extension()));
     data->image=d.image || ext==".dds" || ext==".png" || ext==".jpg";
+    // Only explicit single-layer colour allocations can leave a draw's
+    // recording. A copied game description never grants this permission.
+    data->privateColor=d.private_color() && data->mips==1 && (!d.array || eval(d.array)==1);
     if (!data->image && data->file.empty() && !d.initial.empty()) {
         initial_buffer(d,*data,d.array?positive(eval(d.array)):0);
     } else if (!data->image && data->file.empty() && d.array) {

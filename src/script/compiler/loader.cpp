@@ -153,6 +153,29 @@ void Compiler::find_compute_inputs() {
     }
 }
 
+// Explicit, private colour writers are distinct from saved game views,
+// copy_desc targets and the native depth-copy compositor.
+static size_t private_passes(const Program &p) {
+    if (p.triggers.empty() && p.shaderOverrides.empty() && p.pipelinePredicates.empty()) return 0;
+    size_t count=0;
+    for (const auto &[_,list]:p.lists) {
+        const auto &g=list.graphics;
+        if (!g || g->unsupported || g->vertex.empty() || g->pixel.empty() ||
+            g->target.route!=TargetRoute::Resource || g->target.references!=1 || !g->target.viewport ||
+            g->target.depth || g->target.secondaryMask) continue;
+        for (const auto &i:list.code) {
+            if (i.op!=Op::Bind) continue;
+            const auto &t=p.transfers[i.a];
+            if (p.symbols[t.to.name].name!="o0") continue;
+            auto it=p.declarations.find(t.from.name);
+            if (it==p.declarations.end()) continue;
+            if (it->second.private_color()) ++count;
+            break;
+        }
+    }
+    return count;
+}
+
 void Compiler::load(const fs::path &mods,std::stop_token stop) {
     root=fs::absolute(mods).parent_path();
     RecursiveIncludes search(fs::absolute(mods));
@@ -173,6 +196,7 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
         if (p.materialScope || p.single || p.fade || p.compositePoint) continue;
         if (p.commands.before || p.commands.after) program.pipelinePredicates.push_back(p);
     }
+    program.stats.privatePasses=private_passes(program);
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
     program.imageCommands.clear();

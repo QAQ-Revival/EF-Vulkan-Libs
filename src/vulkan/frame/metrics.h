@@ -29,6 +29,8 @@ struct Metrics {
     std::atomic_uint64_t scripted{},fallback{};
     u32 patched{},patchFailed{};
     uint64_t painted{},menuRecordings{},menuReplays{};
+    uint64_t privateDraws{},privateHits{},privateMisses{};
+    Timing privateWait;
     uint64_t hashBytes{},streamBytes{},constantBytes{},storageBytes{},lastCoreNs{},reusedZeros{};
     uint64_t reusedBlocks{};
     std::atomic_uint sampleStart{};

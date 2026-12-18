@@ -25,6 +25,7 @@
 
 namespace ef::vk {
 namespace fs = std::filesystem;
+class PrivateRenderer;
 
 // One active game device. The registry lock also protects borrowed mappings
 // and script execution. Driver calls that may block on submission happen outside it.
@@ -65,6 +66,10 @@ struct Runtime {
     u32 maxTexels{};
     ef::View transparent,opaque;
     std::unordered_map<VkSwapchainKHR,Surface> surfaces;
+    std::shared_ptr<PrivateRenderer> offscreen;
+    std::shared_ptr<uint64_t> privateBytes;
+    VkQueue privateQueue{};
+    u32 privateFamily=UINT32_MAX;
     std::unordered_map<VkQueue,u32> queues;
     std::vector<VkQueueFamilyProperties> families;
     std::atomic_bool reloadUI{};

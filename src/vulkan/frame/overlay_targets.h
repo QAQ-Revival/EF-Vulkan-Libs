@@ -20,8 +20,9 @@ struct OverlayTargets {
     // Its readers must never sample an older version or a blank substitute.
     struct Binding {OverlayLayer *layer{};};
     std::unordered_map<const Data *,Binding> bindings;
-    std::vector<std::unique_ptr<OverlayLayer>> pool;
+    std::vector<std::shared_ptr<OverlayLayer>> pool;
     void prepare(const std::vector<OverlayItem> &items);
     const Binding *find(const Data *key) const;
+    bool publish(VkCommandBuffer cmd) const;
 };
 }

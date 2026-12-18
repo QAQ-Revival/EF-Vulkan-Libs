@@ -26,6 +26,7 @@ void pin_script(VkCommandBuffer cmd,GraphicsPipeline &layout,bool wide) {
 // Predicate commands contain VM-local IDs, so relink them on every reload.
 // Only the ordered shader rewrites affect the compiled script variants.
 void reload_graphics(bool rulesChanged) {
+    rt->offscreen.reset();
     rt->watchViewport.store(rt->scripts.stats().graphicsPasses!=0,std::memory_order_relaxed);
     rt->watchVertices.store(rt->scripts.stats().vertexSelectors!=0,std::memory_order_relaxed);
     rt->watchShaderCommands=false;

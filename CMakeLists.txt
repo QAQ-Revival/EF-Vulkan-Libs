@@ -239,6 +239,8 @@ add_library(efruntime STATIC
   src/vulkan/frame/frame_clock.h
   src/vulkan/frame/frame_trace.h
   src/vulkan/frame/menu_renderer.cpp
+  src/vulkan/frame/private_renderer.cpp src/vulkan/frame/private_renderer.h
+  src/vulkan/frame/private_layers.cpp src/vulkan/frame/private_layers.h
   src/vulkan/frame/overlay_bindings.cpp src/vulkan/frame/overlay_bindings.h
   src/vulkan/frame/overlay_targets.cpp src/vulkan/frame/overlay_targets.h
   src/vulkan/frame/menu_shader.h
@@ -464,6 +466,7 @@ if(EF_GPU_TEST)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
     tests/indirect_capture_fixture.h tests/shader_override_fixture.h
     tests/target_binding_fixture.h
+    tests/private_pass_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)
   target_link_libraries(gpu_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static)
   foreach(stage IN ITEMS vert frag)

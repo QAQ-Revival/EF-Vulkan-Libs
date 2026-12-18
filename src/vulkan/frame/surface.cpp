@@ -129,6 +129,40 @@ void VKAPI_CALL onDestroySwapchainKHR(VkDevice d,VkSwapchainKHR chain,const VkAl
     api.DestroySwapchainKHR(d,chain,a);
 }
 
+bool make_overlay_layout(Surface &sc) {
+    auto d=rt->device;
+    constexpr auto stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutBinding bindings[2+OverlayPipeline::capacity]{};
+    bindings[0]={15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,stages};
+    bindings[1]={224,VK_DESCRIPTOR_TYPE_SAMPLER,1,stages};
+    for (u32 i=0;i<OverlayPipeline::capacity;++i)
+        bindings[2+i]={OverlayPipeline::firstImage+i,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,stages};
+    VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    di.bindingCount=std::size(bindings);di.pBindings=bindings;
+    if (api.CreateDescriptorSetLayout(d,&di,nullptr,&sc.descriptors)!=VK_SUCCESS) return false;
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount=1;pi.pSetLayouts=&sc.descriptors;
+    if (api.CreatePipelineLayout(d,&pi,nullptr,&sc.layout)!=VK_SUCCESS) return false;
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter=sampler.minFilter=VK_FILTER_LINEAR;
+    sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sampler.maxLod=VK_LOD_CLAMP_NONE;
+    sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (api.CreateSampler(d,&sampler,nullptr,&sc.sampler)!=VK_SUCCESS) return false;
+    return true;
+}
+
+bool make_overlay_slot(SurfaceSlot &slot,u32 family) {
+    auto d=rt->device;
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.queueFamilyIndex=family;
+    if (api.CreateCommandPool(d,&pool,nullptr,&slot.pool)!=VK_SUCCESS) return false;
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandPool=slot.pool;ai.commandBufferCount=1;
+    if (api.AllocateCommandBuffers(d,&ai,&slot.command)!=VK_SUCCESS) return false;
+    VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    return api.CreateFence(d,&ci,nullptr,&slot.complete)==VK_SUCCESS;
+}
+
 bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     auto d=rt->device;
     sc.family=family;
@@ -153,23 +187,7 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rp.attachmentCount=1;rp.pAttachments=&color;rp.subpassCount=1;rp.pSubpasses=&subpass;rp.dependencyCount=1;rp.pDependencies=&dep;
     if (api.CreateRenderPass(d,&rp,nullptr,&sc.pass)!=VK_SUCCESS) return false;
-    constexpr auto stages=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutBinding bindings[2+OverlayPipeline::capacity]{};
-    bindings[0]={15,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,stages};
-    bindings[1]={224,VK_DESCRIPTOR_TYPE_SAMPLER,1,stages};
-    for (u32 i=0;i<OverlayPipeline::capacity;++i)
-        bindings[2+i]={OverlayPipeline::firstImage+i,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,stages};
-    VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    di.bindingCount=std::size(bindings);di.pBindings=bindings;
-    if (api.CreateDescriptorSetLayout(d,&di,nullptr,&sc.descriptors)!=VK_SUCCESS) return false;
-    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pi.setLayoutCount=1;pi.pSetLayouts=&sc.descriptors;
-    if (api.CreatePipelineLayout(d,&pi,nullptr,&sc.layout)!=VK_SUCCESS) return false;
-    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    sampler.magFilter=sampler.minFilter=VK_FILTER_LINEAR;
-    sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sampler.maxLod=VK_LOD_CLAMP_NONE;
-    sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (api.CreateSampler(d,&sampler,nullptr,&sc.sampler)!=VK_SUCCESS) return false;
+    if (!make_overlay_layout(sc)) return false;
     sc.slots.resize(n);
     for(u32 i=0;i<n;++i) {
         auto &slot=sc.slots[i];slot.image=images[i];
@@ -181,16 +199,9 @@ bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
         fi.attachmentCount=1;fi.pAttachments=&slot.view;fi.renderPass=sc.pass;
         fi.width=sc.extent.width;fi.height=sc.extent.height;fi.layers=1;
         if(api.CreateFramebuffer(d,&fi,nullptr,&slot.framebuffer)!=VK_SUCCESS) return false;
-        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        pool.queueFamilyIndex=family;
-        if (api.CreateCommandPool(d,&pool,nullptr,&slot.pool)!=VK_SUCCESS) return false;
-        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ai.commandPool=slot.pool;ai.commandBufferCount=1;
-        if (api.AllocateCommandBuffers(d,&ai,&slot.command)!=VK_SUCCESS) return false;
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        VkFenceCreateInfo ci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         if (api.CreateSemaphore(d,&si,nullptr,&slot.ready)!=VK_SUCCESS ||
-            api.CreateFence(d,&ci,nullptr,&slot.complete)!=VK_SUCCESS) return false;
+            !make_overlay_slot(slot,family)) return false;
     }
     return true;
 }

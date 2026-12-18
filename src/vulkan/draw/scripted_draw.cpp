@@ -2,6 +2,7 @@
 #include "vulkan/hooks.h"
 #include "packet.h"
 #include "pipeline_recipe.h"
+#include "vulkan/frame/private_renderer.h"
 #include "pose_sample.h"
 #include "uid/service.h"
 #include "vulkan/slot.h"
@@ -98,7 +99,9 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         return v;
     };
     route_glow(layout,in);
+    if (rt->privateQueue && rt->scripts.stats().privatePasses) begin_private(in);
     auto result=[&]{ Timing::Measure timer{rt->metrics.scriptCost};return rt->scripts.execute(in); }();
+    if (in.redirect) apply_private(cmd,result);
     if (!vertices && rt->metrics.sampleStart && (result.failed || result.draws.empty())) sample_draw(s,layout,in,result);
     Timing::Measure bindTimer{rt->metrics.bindCost};
     ++rt->metrics.scripted;

@@ -197,7 +197,7 @@ void Machine::run(Id id,unsigned depth) {
             break;
         case Op::Wide: slots.wideBlend=true;break;
         case Op::CaptureOrOpaque: {
-            if (!input || !out || !input->redirect || input->redirectAfterCopy || !input->depth ||
+            if (!input || !out || !input->redirect || input->redirect->privateOnly || input->redirectAfterCopy || !input->depth ||
                 (input->outputs!=1 && input->outputs!=3) || read(program.translucency.kind)!=1 ||
                 target(i.a)!=i.a || target(i.b)!=i.b) {
                 run(i.a,depth+1);

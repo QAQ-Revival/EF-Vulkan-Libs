@@ -32,6 +32,8 @@ OPTIONAL_COUNTS = {
     **MATERIAL_COUNTS,
     "compute batches=": {"batches": "compute_batches", "deviceLocal": "device_batches",
                          "avoidedSubmissions": "avoided_submissions"},
+    "private passes submissions=": {"submissions": "private_submissions", "reused": "private_reused",
+                                    "rejected": "private_rejected", "waitMs": "private_wait_ms"},
     "indirect calls=": {"calls": "indirect_calls", "known": "indirect_known",
                         "expandedDraws": "expanded_draws", "unresolved": "indirect_unknown",
                         "drawIndex": "indirect_draw_index", "state": "indirect_state",

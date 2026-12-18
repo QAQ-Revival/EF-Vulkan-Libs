@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "script/setup.h"
 #include "uid/service.h"
 
 namespace ef::vk {
@@ -10,8 +11,10 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
     if (active.load() || p.vendorID != 0x10de || p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         return api.CreateDevice(gpu,info,allocator,device);
     auto request=*info;
+    std::optional<ScriptSetup> setup;
+    try {setup.emplace(rt->base/"Mods");} catch (...) {}
     ef::ComputeQueue queue;
-    bool reserved=queue.reserve(gpu,request,api.GetPhysicalDeviceQueueFamilyProperties);
+    bool reserved=queue.reserve(gpu,request,api.GetPhysicalDeviceQueueFamilyProperties,setup && setup->needs_graphics());
     auto result=api.CreateDevice(gpu,&request,allocator,device);
     if (result!=VK_SUCCESS && reserved) {
         queue.family=UINT32_MAX;
@@ -70,7 +73,19 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             ++cost.calls;
             return result;
         });
-        rt->scripts.load(rt->base / "Mods");
+        if (setup) setup->activate(rt->scripts);
+        else rt->scripts.load(rt->base/"Mods");
+        if (queue.family<rt->families.size() && (rt->families[queue.family].queueFlags&VK_QUEUE_GRAPHICS_BIT)) {
+            // Work on the same private queue as compute. Do not submit to or
+            // wait for an application queue, or cross graphics families.
+            bool compatible=true;
+            for (const auto i:queue.families)
+                if (i!=queue.family && (rt->families[i].queueFlags&VK_QUEUE_GRAPHICS_BIT)) compatible=false;
+            if (compatible) {
+                rt->privateFamily=queue.family;
+                api.GetDeviceQueue(*device,queue.family,queue.index,&rt->privateQueue);
+            }
+        }
         rt->kernels.prewarm(rt->scripts.compute_files());
         rt->activity.configure(rt->scripts);
         rt->uiProbe.configure(rt->base,rt->log);
@@ -83,6 +98,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors
                <<" callbacks="<<stats.callbacks<<" compute_family="<<queue.family
+               <<" privatePasses="<<stats.privatePasses<<" privateGraphics="<<bool(rt->privateQueue)
                <<" nativeEntries="<<stats.nativeEntries<<" fallbackPacks="<<stats.fallbackPacks
                <<" shaderPredicates="<<stats.shaderPredicates<<" unsupportedRegex="<<stats.unsupportedRegex
                <<" shaderOverrides="<<stats.shaderOverrides<<" shaderConflicts="<<stats.shaderConflicts<<std::endl;
@@ -116,6 +132,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->reloadKey=false;
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();
+        rt->offscreen.reset();rt->privateBytes.reset();rt->privateQueue={};rt->privateFamily=UINT32_MAX;
         rt->activity.close();
         if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini"))
             rt->log<<"Could not save pending settings on device shutdown"<<std::endl;

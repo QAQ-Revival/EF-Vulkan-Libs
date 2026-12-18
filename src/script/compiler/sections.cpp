@@ -30,8 +30,10 @@ void Compiler::load_resource(const Section &s,const fs::path &dir) {
             else if (k=="format") {take(v,"dxgi_format_");d.fmt=v;d.viewFormat=format_code(v);}
             else if (k=="type") {
                 d.image=v.find("texture")!=string::npos;
+                d.texture2D=v=="texture2d";
                 d.structured=v.find("structured")!=string::npos;
             }
+            else if (k=="msaa" || k=="msaa_quality") d.multisample|=number(v)!=(k=="msaa"?1:0);
             else if (k=="data") d.initial=raw;
             else if (k=="array") d.array=expression(v);
             else if (k=="stride") d.stride=expression(v);

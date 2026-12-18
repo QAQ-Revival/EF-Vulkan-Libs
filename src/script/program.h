@@ -96,7 +96,10 @@ struct Decl {
     string fmt,initial;
     uint16_t viewFormat{};
     Id array{},stride{},width{},height{},mips{},widthMultiplier{},heightMultiplier{};
-    bool image{},structured{};
+    bool image{},structured{},texture2D{},multisample{};
+    bool private_color() const {
+        return texture2D && !multisample && path.empty() && initial.empty() && viewFormat && width && height;
+    }
 };
 struct Pool {
     std::unordered_map<int,float> values;

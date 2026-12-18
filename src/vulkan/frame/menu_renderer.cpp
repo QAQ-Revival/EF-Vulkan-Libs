@@ -74,7 +74,7 @@ static const OverlayPipeline &menu_pipeline(Surface &sc,const OverlayItem &item,
     return it->second;
 }
 
-static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::OverlayItem> &items) {
+bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> &items,bool privateOnly) {
     auto d=rt->device;
     auto cmd=slot.command;
     if (api.ResetCommandPool(d,slot.pool,0)!=VK_SUCCESS) return false;
@@ -122,9 +122,13 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
     size_t index=0;
     for(const auto &item:items) {
         OverlayLayer *layer{};
+        if (privateOnly && !item.target) return false;
         if (item.target) {
             const auto *entry=slot.targets->find(item.target.data.get());
-            if (!entry || !entry->layer) continue;
+            if (!entry || !entry->layer) {
+                if (privateOnly) return false;
+                continue;
+            }
             layer=entry->layer;
             if (!item.count) {
                 start(layer,true);
@@ -133,14 +137,19 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
                 continue;
             }
             // A failed writer invalidates this layer until its next clear.
-            if (!layer->ready) continue;
+            if (!layer->ready) {
+                if (privateOnly) return false;
+                continue;
+            }
             layer->ready=false;
         }
         const auto &program=menu_pipeline(sc,item,layer);
         const auto pipeline=program.handle;
-        if (!pipeline) continue;
         auto set=slot.sets[index++];
-        if (!bind_overlay(cmd,sc,set,program,item,slot.targets.get())) continue;
+        if (!pipeline || !bind_overlay(cmd,sc,set,program,item,slot.targets.get())) {
+            if (privateOnly) return false;
+            continue;
+        }
         start(layer,false);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
@@ -151,7 +160,8 @@ static bool record_menu(Surface &sc,SurfaceSlot &slot,const std::vector<ef::Over
         } else visible=true;
     }
     if (window) api.CmdEndRenderPass(cmd);
-    return api.EndCommandBuffer(cmd)==VK_SUCCESS && visible;
+    if (privateOnly && (!slot.targets || !slot.targets->publish(cmd))) return false;
+    return api.EndCommandBuffer(cmd)==VK_SUCCESS && (privateOnly || visible);
 }
 
 VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
@@ -189,7 +199,7 @@ VkSemaphore paint(VkQueue queue,const VkPresentInfoKHR &present) {
     // commands after that specific image's previous submission completed.
     if (slot.recordedFrame!=rt->frame || !slot.recordedFrame) {
         slot.recordedFrame=0;
-        if (!record_menu(sc,slot,items)) return {};
+        if (!record_layers(sc,slot,items,false)) return {};
         slot.recordedFrame=rt->frame;
         ++rt->metrics.menuRecordings;
     } else {

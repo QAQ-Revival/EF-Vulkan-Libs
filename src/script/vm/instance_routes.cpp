@@ -1,4 +1,5 @@
 #include "machine.h"
+#include "script/redirect.h"
 #include <algorithm>
 #include <cmath>
 
@@ -59,7 +60,8 @@ void Machine::resolve_routes() {
     if (out->skip || !out->draws.empty() || aborted) return;
     const auto count=input->instances;
     if (!count || count>rig::IdentityPool::limit || count-1>UINT32_MAX-input->start ||
-        !materialStack.empty() || !snapshots.empty() || input->redirect) return;
+        !materialStack.empty() || !snapshots.empty() ||
+        (input->redirect && (!input->redirect->privateOnly || !input->redirect->commands.empty()))) return;
     // Every layout must decide ownership from the same incoming window,
     // even if another participant already changed its script bindings.
     if (!input->resolve || routes.empty()) return;

@@ -5,16 +5,19 @@
 namespace ef {
 // Ask the game device for one unused queue so render passes never have to
 // be interrupted for a compute dispatch. The game's queue indices stay put.
-bool ComputeQueue::reserve(VkPhysicalDevice gpu, VkDeviceCreateInfo &ci, PFN_vkGetPhysicalDeviceQueueFamilyProperties get) {
+bool ComputeQueue::reserve(VkPhysicalDevice gpu,VkDeviceCreateInfo &ci,
+                           PFN_vkGetPhysicalDeviceQueueFamilyProperties get,bool preferGraphics) {
     if (!get || !ci.queueCreateInfoCount) return false;
     u32 n=0;
     get(gpu,&n,nullptr);
     std::vector<VkQueueFamilyProperties> props(n);
     get(gpu,&n,props.data());
     infos.assign(ci.pQueueCreateInfos,ci.pQueueCreateInfos+ci.queueCreateInfoCount);
-    for (unsigned pass=0;pass<2;++pass) for (u32 i=0;i<n;++i) {
-        if (!(props[i].queueFlags&VK_QUEUE_COMPUTE_BIT) || (!pass && (props[i].queueFlags&VK_QUEUE_GRAPHICS_BIT))) continue;
+    for (unsigned pass=preferGraphics?0:1;pass<3;++pass) for (u32 i=0;i<n;++i) {
+        const bool graphics=(props[i].queueFlags&VK_QUEUE_GRAPHICS_BIT)!=0;
+        if (!(props[i].queueFlags&VK_QUEUE_COMPUTE_BIT) || (pass==1 && graphics) || (!pass && !graphics)) continue;
         auto it=std::find_if(infos.begin(),infos.end(),[&](auto &x){return x.queueFamilyIndex==i;});
+        if (!pass && it==infos.end()) continue;
         if (it==infos.end()) {
             infos.push_back({VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO});
             it=infos.end()-1;
