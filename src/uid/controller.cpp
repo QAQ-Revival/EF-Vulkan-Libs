@@ -99,7 +99,7 @@ void Controller::frame(Scene &scene,Settings next,std::uint64_t now) {
     // Existing labels may already be on screen. New labels are observed
     // during mesh generation, before their first draw.
     nextSearch=now+2000;
-    for (auto target:{Target::Watermark,Target::Menu,Target::Card})
+    for (auto target:{Target::Watermark,Target::Menu,Target::Card,Target::MenuName,Target::CardName})
         if (settings.manages(target) && !((controlled()|failed)&unsigned(target))) observe(scene,scene.find(target));
 }
 }

@@ -123,9 +123,10 @@ LegacyPlan classify_legacy(const script::File &file) {
         if (!selector(sections[i+1],rule)) return conflict("legacy UID selector or flag logic differs");
         switch (rule.role) {
         case Role::Hud: plan.skips.push_back({i+1,3,LegacyField::Hud}); break;
+        case Role::Nickname: plan.skips.push_back({i+1,3,LegacyField::MenuName}); break;
         case Role::Menu: plan.skips.push_back({i+1,3,LegacyField::Menu}); break;
         case Role::Card: case Role::CardEnd: plan.skips.push_back({i+1,3,LegacyField::Card}); break;
-        default: break; // Preserve the nickname consumer and both flag producers.
+        default: break; // Preserve both flag producers.
         }
     }
     if (!hud(file,1+std::size(selectors))) return conflict("legacy HUD key or shader group differs");

@@ -22,18 +22,26 @@ bool UnityScene::flag(Object method,Object instance,bool &value,Object *args) {
 
 Object UnityScene::find(Target target) {
     if (!methods.find || !methods.component) return nullptr;
-    const char *path=nullptr;
+    auto label=[&](const char *path)->Object {
+        Object key=api.string_new(path);
+        auto go=key?call(methods.find,nullptr,&key):nullptr;
+        if (!go) return nullptr;
+        Object type=api.string_new("TextMeshProUGUI");
+        return type?call(methods.component,go,&type):nullptr;
+    };
     switch (target) {
-    case Target::Watermark: path="UINode/UIRoot/UIDPanelPanel/Main/TextNode/Text";break;
-    case Target::Menu: path="ManagerNumber";break;
-    case Target::Card: path="PlayerUidTxt";break;
+    case Target::Watermark: return label("UINode/UIRoot/UIDPanelPanel/Main/TextNode/Text");
+    case Target::Menu: return label("ManagerNumber");
+    case Target::Card: return label("PlayerUidTxt");
+    case Target::MenuName: case Target::CardName:
+        for (auto key:{"ManagerName","NameText","NameTxt"}) {
+            if (target==Target::CardName && !std::strcmp(key,"ManagerName")) continue;
+            auto object=label(key);
+            if (object && identify_object(object)==target) return object;
+        }
+        return nullptr;
     default: return nullptr;
     }
-    Object key=api.string_new(path);
-    auto go=key?call(methods.find,nullptr,&key):nullptr;
-    if (!go) return nullptr;
-    Object type=api.string_new("TextMeshProUGUI");
-    return type?call(methods.component,go,&type):nullptr;
 }
 
 Target UnityScene::identify_object(Object object) {
@@ -51,7 +59,8 @@ Target UnityScene::identify_object(Object object) {
         path[n]={names[n].data(),size_t(len)};
         if (n==1 && path[0]==u"Text" && path[1]!=u"TextNode") return Target::Other;
         if (!n) {
-            if (path[0]!=u"Text" && path[0]!=u"ManagerNumber" && path[0]!=u"PlayerUidTxt") return Target::Other;
+            if (path[0]!=u"Text" && path[0]!=u"ManagerNumber" && path[0]!=u"PlayerUidTxt" &&
+                !name_candidate(path[0])) return Target::Other;
             node=call(methods.transform,object);
             if (!node) return Target::Other;
         }

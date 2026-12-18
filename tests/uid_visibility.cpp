@@ -42,9 +42,17 @@ int main() {
     if (target({u"ManagerNumber"})!=Target::Menu || target({u"PlayerUidTxt"})!=Target::Card ||
         target({u"ManagerNumber",u"WatchPanel"})!=Target::Menu ||
         target({u"PlayerUidTxt",u"PersonalInfoNode"})!=Target::Card) return 5;
-    for (auto leaf:{u"ManagerName",u"NameText",u"NameTxt",u"PingCon",u"DelayText",u"MsText",
+    for (auto leaf:{u"ManagerName",u"PingCon",u"DelayText",u"MsText",
                     u"ManagerNumberExtra",u"PlayerUidTxt(Clone)",u"playeruidtxt",u""})
         if (target({leaf,u"PersonalInfoNode",u"WatchPanel"})!=Target::Other) return 6;
+    for (auto leaf:{u"NameText",u"NameTxt"}) {
+        if (target({leaf,u"PersonalInfoNode",u"WatchPanel"})!=Target::CardName ||
+            target({leaf,u"Panel",u"WatchPanel"})!=Target::MenuName ||
+            target({leaf,u"MessagePanel"})!=Target::Other ||
+            target({leaf,u"PingCon",u"WatchPanel"})!=Target::Other) return 20;
+    }
+    if (target({u"ManagerName",u"WatchPanel"})!=Target::MenuName ||
+        target({u"ManagerName"})!=Target::Other) return 21;
 
     for (int limit:{0,1,37,-1,std::numeric_limits<int>::max()})
         for (bool culled:{false,true}) if (!round_trip({limit,culled})) return 7;

@@ -42,7 +42,7 @@ int observation_windows() {
     Controller c;
     ObservationWindow window;
     const Settings hide{7,7};
-    const auto request=hide.controlled|(hide.hidden<<3);
+    const auto request=hide.bits();
     window.select(request);
     const auto first=window.request();
     c.frame(s,hide,1);
@@ -85,6 +85,21 @@ int observation_windows() {
 
 int main() {
     if (observation_windows()) return 1;
+    const auto names=parse_names("[names]\nmenu=show\ncard=hide\n");
+    CHECK(names.valid && names.controlled==24 && names.hidden==16);
+    CHECK(!parse_names("[uid]\nmenu=show\ncard=hide").valid);
+    CHECK(!parse_names("[names]\nmenu=show\ncard=hide\nwatermark=inherit").valid);
+    CHECK(!parse_names("[names]\nmenu=show\nmenu=hide\ncard=show").valid);
+    CHECK(read_names("uid-nonexistent").controlled==0);
+    ObservationWindow active;
+    const Settings all{31,21};
+    active.select(all.bits());
+    auto request=active.request();
+    CHECK(Settings::decode(request.settings())==all);
+    CHECK(active.record(request,{31,21,10}));
+    CHECK((active.snapshot().masks==Observation{31,21,10}));
+    active.select(names.bits());
+    CHECK(!active.record(request,{7,7,0}) && Settings::decode(active.request().settings())==names);
     auto mixed=parse_settings("\xef\xbb\xbf[uid]\r\nwatermark=hide\nmenu = show\n; note\ncard=inherit\n");
     CHECK(mixed.valid && mixed.controlled==3 && mixed.hidden==1);
     CHECK(!parse_settings("[uid]\nmenu=hide\nmenu=show").valid);

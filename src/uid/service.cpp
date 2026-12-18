@@ -8,6 +8,7 @@
 
 namespace ef::uid {
 namespace {
+constexpr unsigned expiryShift=ObservationWindow::selectionBits+targetBits;
 enum class State { Idle, Pending, Connecting, Unavailable, Conflict, Waiting, Ready };
 constexpr const char *labels[]={"off","waiting for Unity","starting","unavailable","external controller","waiting for canvas","active"};
 struct Ui {
@@ -42,7 +43,7 @@ void publish(Ui &s,uint64_t now) {
     const auto mask=event.seen;
     // Include the exact settings that produced the acknowledgement so
     // a reload cannot mistake an old "show" for a confirmed "hide".
-    s.lease.store(mask?((now+1000)<<9)|(s.applied.settings()<<3)|mask:0,std::memory_order_release);
+    s.lease.store(mask?((now+1000)<<expiryShift)|(s.applied.settings()<<targetBits)|mask:0,std::memory_order_release);
 }
 
 void tick(Ui &s) {
@@ -53,7 +54,7 @@ void tick(Ui &s) {
     if (s.applied==request && now<s.nextFrame) return;
     s.nextFrame=now+125;
     s.applied=request;
-    s.controller.frame(s.scene,{desired&7,(desired>>3)&7},now);
+    s.controller.frame(s.scene,Settings::decode(desired),now);
     publish(s,now);
 }
 
@@ -143,10 +144,17 @@ void report_window(Ui &s,std::ostream &log,ObservationWindow::Snapshot window,un
 }
 
 void configure(const std::filesystem::path &base,std::ostream &log) {
-    auto settings=read_settings(base);
-    if (!settings.valid) {log<<"UID settings unrecognised; previous selection retained\n";return;}
     auto &s=ui();
-    const auto desired=settings.controlled|(settings.hidden<<3);
+    const auto previousSelection=Settings::decode(s.window.request().settings());
+    auto group=[&](Settings selected,unsigned mask,const char *name) {
+        if (selected.valid) return selected;
+        log<<name<<" settings unrecognised; previous selection retained\n";
+        return Settings{previousSelection.controlled&mask,previousSelection.hidden&mask};
+    };
+    const auto ids=group(read_settings(base),uidMask,"UID");
+    const auto names=group(read_names(base),nameMask,"Nickname");
+    const Settings settings{ids.controlled|names.controlled,ids.hidden|names.hidden};
+    const auto desired=settings.bits();
     if (s.window.request().settings()!=desired) {
         // Flush the previous window even if a reload preceded the 10 s log.
         const auto mask=confirmed().controlled;
@@ -188,11 +196,11 @@ void suspend() {
 Settings confirmed() noexcept {
     const auto &s=ui();
     const auto lease=s.lease.load(std::memory_order_acquire);
-    const auto applied=unsigned(lease>>3)&63;
-    if (!lease || GetTickCount64()>=(lease>>9) ||
+    const auto applied=unsigned(lease>>targetBits)&ObservationWindow::selectionMask;
+    if (!lease || GetTickCount64()>=(lease>>expiryShift) ||
         applied!=s.window.request().settings()) return {};
-    const auto mask=unsigned(lease)&7;
-    return {mask,mask&(applied>>3)};
+    const auto mask=unsigned(lease)&targetMask;
+    return {mask,mask&Settings::decode(applied).hidden};
 }
 void report(std::ostream &log) {
     auto &s=ui();

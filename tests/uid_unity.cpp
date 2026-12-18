@@ -184,7 +184,9 @@ bool paths_and_restore() {
     Node profile{u"PersonalInfoNode"},card{u"PlayerUidTxt",&profile,{0,false}},name{u"NameText",&profile};
     Node avatar{u"AvatarPage"},other{u"Text",&avatar},wrong{u"ManagerNumber(Clone)",&avatar};
     Node misplaced{u"ManagerNumber",&ping},album{u"TextNode",&avatar},caption{u"Text",&album};
-    const auto nonTargets={&ms,&nickname,&name,&other,&wrong,&misplaced,&caption};
+    CHECK(s.identify_object(&nickname.text)==Target::MenuName);
+    CHECK(s.identify_object(&name.text)==Target::CardName);
+    const auto nonTargets={&ms,&other,&wrong,&misplaced,&caption};
     for (auto *label:nonTargets)
         CHECK(s.identify_object(&label->text)==Target::Other);
     Node longName{std::u16string(49,u'X')},unknown{u"PlayerUidTxt",&longName};
@@ -216,6 +218,31 @@ bool paths_and_restore() {
     CHECK((c.observation()==Observation{5,0,1}));
     c.frame(s,{},4);
     CHECK(!c.tracking() && w.handles.empty() && w.released==3 && !w.badCall);
+    return true;
+}
+
+bool names_and_reuse() {
+    World w;
+    auto &s=w.scene;
+    CHECK(s.discover(&w));
+    Node page{u"WatchPanel"},profile{u"PersonalInfoNode",&page},chat{u"ChatPanel"};
+    Node id{u"ManagerNumber",&page},card{u"PlayerUidTxt",&profile};
+    Node menu{u"ManagerName",&page},name{u"NameTxt",&profile},unrelated{u"NameText",&chat};
+    w.open={&unrelated,&menu,&id,&card,&name};
+    Controller c;
+    c.frame(s,{31,10},1);
+    CHECK(c.controlled()==30 && !card.display.culled && id.display.culled);
+    CHECK(menu.display.culled && !name.display.culled && !unrelated.display.culled);
+    c.frame(s,{24,16},2);
+    CHECK(c.controlled()==24 && !id.display.culled && !menu.display.culled && name.display.culled);
+    name.parent=&chat;
+    c.before_mesh(s,&name.text);
+    CHECK(!name.display.culled && name.display.limit==23 && c.controlled()==8);
+    name.parent=&profile;
+    c.before_mesh(s,&name.text);
+    CHECK(c.controlled()==24 && name.display.culled);
+    c.frame(s,{},3);
+    CHECK(!name.display.culled && !c.tracking() && w.handles.empty() && !w.badCall);
     return true;
 }
 
@@ -327,7 +354,7 @@ bool alive_error() {
 
 int main() {
     bool ok=true;
-    for (auto test:{discovery,paths_and_restore,lifetime,invocation_errors,parent_error,alive_error})
+    for (auto test:{discovery,paths_and_restore,names_and_reuse,lifetime,invocation_errors,parent_error,alive_error})
         if (!test()) ok=false;
     return ok?0:1;
 }

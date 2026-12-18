@@ -107,20 +107,24 @@ int main() {
             skip(0,0xa53d815a,138);
         }
     }
+    skip(8,0xd3609291,150);
+    CHECK(!skip(8,0x621e2daa,90) && skip(8,0x1ad9c553,108));
+    skip(16,0xd3609291,150);
+    CHECK(skip(16,0x621e2daa,90) && skip(16,0x1ad9c553,108));
     CHECK(!vm.stats().errors);
     const auto plan=classify_legacy(source);
-    CHECK(plan.status==LegacyStatus::Verified && plan.reason.empty() && plan.skips.size()==24);
+    CHECK(plan.status==LegacyStatus::Verified && plan.reason.empty() && plan.skips.size()==25);
     for (size_t i=0;i<plan.skips.size();++i) {
         auto location=plan.skips[i];
-        // Four HUD selectors, then the menu ID, then all 19 card consumers.
-        CHECK(location.section==(i<4?i+1:i==4?7:i+4) && location.line==3);
-        CHECK(location.field==(i<4?LegacyField::Hud:i==4?LegacyField::Menu:LegacyField::Card));
+        // Four watermarks, the menu name and ID, then the card consumers.
+        CHECK(location.section==(i<5?i+1:i==5?7:i+3) && location.line==3);
+        CHECK(location.field==(i<4?LegacyField::Hud:i==4?LegacyField::MenuName:i==5?LegacyField::Menu:LegacyField::Card));
         const auto &lines=source.sections.at(location.section).lines;
         auto [key,value]=ef::script::pair_of(lines.at(location.line));
         CHECK(key=="handling" && ef::script::lower(value)=="skip");
     }
     CHECK(std::none_of(plan.skips.begin(),plan.skips.end(),[](LegacySkip p) {
-        return p.section==5 || p.section>=28; // Never tag nickname, key or HUD commands.
+        return p.section==6 || p.section==8 || p.section>=28; // No flag producers or HUD commands.
     }));
 
     auto file=source;

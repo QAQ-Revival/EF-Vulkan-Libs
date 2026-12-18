@@ -3,9 +3,23 @@
 #include <array>
 
 namespace ef::uid {
+bool name_candidate(std::u16string_view name) noexcept {
+    return name==u"ManagerName" || name==u"NameText" || name==u"NameTxt";
+}
+
 Target identify(std::span<const std::u16string_view> leafToRoot) noexcept {
     if (leafToRoot.empty()) return Target::Other;
     const auto leaf=leafToRoot.front();
+    auto ancestor=[&](std::u16string_view name) {
+        return std::find(leafToRoot.begin(),leafToRoot.end(),name)!=leafToRoot.end();
+    };
+    if (ancestor(u"PingCon")) return Target::Other;
+    if (name_candidate(leaf)) {
+        // A profile can be opened over the menu. Give the inner profile
+        // ownership and leave unrelated labels with generic names alone.
+        if (ancestor(u"PersonalInfoNode")) return leaf==u"ManagerName"?Target::Other:Target::CardName;
+        return ancestor(u"WatchPanel")?Target::MenuName:Target::Other;
+    }
     Target target;
     if (leaf==u"ManagerNumber") target=Target::Menu;
     else if (leaf==u"PlayerUidTxt") target=Target::Card;
@@ -17,8 +31,6 @@ Target identify(std::span<const std::u16string_view> leafToRoot) noexcept {
             !std::equal(watermark.begin(),watermark.end(),leafToRoot.begin())) return Target::Other;
         target=Target::Watermark;
     }
-    // Never claim a label inside the latency indicator.
-    if (std::find(leafToRoot.begin(),leafToRoot.end(),u"PingCon")!=leafToRoot.end()) return Target::Other;
     return target;
 }
 
