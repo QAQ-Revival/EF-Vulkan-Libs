@@ -21,7 +21,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     LUMA_FN(AllocateDescriptorSets);LUMA_FN(UpdateDescriptorSets);LUMA_FN(DestroyDescriptorPool);
     LUMA_FN(CreateDescriptorSetLayout);LUMA_FN(DestroyDescriptorSetLayout);
     LUMA_FN(CreatePipelineLayout);LUMA_FN(DestroyPipelineLayout);LUMA_FN(DestroyPipeline);
-    LUMA_FN(CmdBindPipeline);LUMA_FN(CmdBindDescriptorSets);
+    LUMA_FN(CmdBindPipeline);LUMA_FN(CmdBindDescriptorSets);LUMA_FN(CmdExecuteCommands);
 #undef LUMA_FN
     const auto &m=rt->memory;
     const auto memory=[&](const VkMemoryRequirements &req,VkMemoryPropertyFlags wanted,VkDeviceMemory &out) {
@@ -195,8 +195,45 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     ef::u32 written{};
     std::memcpy(&written,markerBytes,4);
     CHECK(written==0x5a17);
+
+    // A secondary recording inside its parent's pass cannot end that pass.
+    // The recording that executes it takes the request and measures it.
+    auto nested=allocate;
+    nested.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+    VkCommandBuffer child{},parent{};
+    VK(AllocateCommandBuffers(d,&nested,&child));
+    VK(AllocateCommandBuffers(d,&allocate,&parent));
+    VkCommandBufferInheritanceInfo inherited{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+    inherited.renderPass=pass.renderPass;inherited.framebuffer=pass.framebuffer;
+    auto inside=begin;
+    inside.flags|=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+    inside.pInheritanceInfo=&inherited;
+    VK(BeginCommandBuffer(child,&inside));
+    bind(child,sets[0]);
+    CmdDraw(child,3,1,0,0);
+    VK(vkEndCommandBuffer(child));
+    std::memset(markerBytes,0,16);
+    VK(BeginCommandBuffer(parent,&begin));
+    CmdBeginRenderPass(parent,&pass,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    CmdExecuteCommands(parent,1,&child);
+    CHECK(rt->recordings.at(parent).luminance);
+    CmdEndRenderPass(parent);
+    // Executed recordings leave compute state undefined, so the game binds again.
+    CmdBindPipeline(parent,VK_PIPELINE_BIND_POINT_COMPUTE,game);
+    CmdBindDescriptorSets(parent,VK_PIPELINE_BIND_POINT_COMPUTE,gameLayout,0,1,&sets[1],0,nullptr);
+    vkCmdDispatch(parent,1,1,1);
+    VK(vkEndCommandBuffer(parent));
+    CHECK(submit(parent));
+    FreeCommandBuffers(d,allocate.commandPool,1,&parent);
+    FreeCommandBuffers(d,allocate.commandPool,1,&child);
+    CHECK(!has_luminance_requests());
+    std::memcpy(&written,markerBytes,4);
+    CHECK(written==0x5a17);
     hunt.advance(rt->frame,rt->log,true,false,false);
     const auto rows=log();
+    const auto adopted=rows.find(" parent=");
+    CHECK(adopted!=rows.npos && rows.find(" texels=2048 lumaBelow=60 ",adopted)<rows.find('\n',adopted));
+    CHECK(rows.find(" skipped=unadopted")==rows.npos && rows.find(" skipped=parent")==rows.npos);
     CHECK(rows.find(" slot=pst0.6 image=i")!=rows.npos && rows.find("/64x32/10/0/0/")!=rows.npos);
     CHECK(rows.find(" skipped=discarded\n")!=rows.npos);
     CHECK(rows.find(" texels=2048 lumaBelow=60 lumaAbove=0 channelBelow=60 channelAbove=0 negative=2 nonfinite=2 top=40"
@@ -216,7 +253,8 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     DestroyBuffer(d,marker,nullptr);DestroyBuffer(d,upload,nullptr);
     DestroyImageView(d,sceneView,nullptr);DestroyImage(d,scene,nullptr);
     for (auto block:{markerMemory,uploadMemory,sceneMemory}) vkFreeMemory(d,block,nullptr);
-    std::cout<<"Luminance summary: one float target per pass, discarded recording reported, compute bindings restored\n";
+    std::cout<<"Luminance summary: one float target per pass, discarded recording reported, "
+               "secondary recording adopted, compute bindings restored\n";
     return 0;
 }
 }
