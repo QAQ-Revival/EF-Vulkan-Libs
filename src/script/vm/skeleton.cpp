@@ -100,21 +100,38 @@ void Machine::import_skeleton(Id command) {
     if (pose.status==rig::Status::Fallback) {
         ++program.stats.skeletonFallbacks;
         if (op.observe) return;
-        if (pose.shortSource && out) {
+        const auto &layout=program.skeletons.at(op.layout);
+        if (out && (pose.shortSource || !layout.weights.empty())) {
             // Preserve the aggregate fault code while identifying the
             // unsampled draw. No transform, account or position data.
             const auto prior=it->second.selected(frameNo,*poseSlot,event.component);
             const auto rolling=event.source==rig::Source::Rolling;
-            const auto &part=program.skeletons.at(op.layout).parts.at(event.component);
             std::ostringstream detail;
             detail<<"skeleton "<<pose.reason<<" ib="<<std::hex<<input->hash<<std::dec
                   <<" first="<<input->first<<" count="<<input->count<<" part="<<event.component
                   <<" lod="<<event.lod<<" record="<<event.drawIndex<<" instances="<<input->instances
                   <<" source="<<(rolling?"rolling":"inline")<<" configBytes="<<event.config.size()
-                  <<" sourceRows="<<(rolling?event.matrices:event.config).size()/16
-                  <<" bones="<<part.bones<<" mapped="<<bool(part.maps.at(event.lod))
-                  <<" short="<<pose.shortSource<<" prior="<<prior.mask()
-                  <<" sameScale="<<prior.scaled(prior.mask(),event.scale);
+                  <<" sourceRows="<<(rolling?event.matrices:event.config).size()/16;
+            if (layout.weights.empty()) {
+                const auto &part=layout.parts.at(event.component);
+                detail<<" bones="<<part.bones<<" mapped="<<bool(part.maps.at(event.lod))
+                      <<" short="<<pose.shortSource<<" prior="<<prior.mask()
+                      <<" sameScale="<<prior.scaled(prior.mask(),event.scale);
+            } else {
+                const auto &maps=layout.weights;
+                if (auto found=maps.find({event.component,event.lod});found!=maps.end())
+                    detail<<" weightedRows="<<found->second.rows<<" columns="<<found->second.columns;
+                else {
+                    auto first=maps.lower_bound({event.component,0});
+                    detail<<" declaredLods=";
+                    unsigned count=0;
+                    while (first!=maps.end() && first->first.first==event.component && count<8) {
+                        if (count++) detail<<',';
+                        detail<<first++->first.second;
+                    }
+                    if (!count) detail<<"none";
+                }
+            }
             out->reason=detail.str();
         }
         throw Fault{"skeleton "+std::string(pose.reason)};

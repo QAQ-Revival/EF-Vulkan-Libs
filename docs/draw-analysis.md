@@ -184,6 +184,7 @@ Build `ef_audit` with GPU tests enabled. The scene probe loads the active script
 ```powershell
 ef_audit.exe <Mods> --scene-probe --steady=240 <folder1> <folder2>
 ef_audit.exe <Mods> --scene-probe --indirect --steady=240 <folder1> <folder2>
+ef_audit.exe <Mods> --scene-probe --motion=96 <folder1> <folder2>
 ef_audit.exe <Mods> --text-probe
 ```
 
@@ -192,6 +193,10 @@ The scene uses synthetic 3840×2160 inputs, including colour, shadow, depth and 
 Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names the remaining GPU dispatches. File image bytes cover only the runtime's file texture cache.
 
 `--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
+
+`--motion=N` replaces the steady interval with N animated frames. A 96-frame cycle includes two instances swapping order, single-instance intervals, four missed frames per group and a focus change. The simulation moves roots and supplies matching current and previous matrix translations. Each frame visits the selected ranges in four passes, with output masks 0, 31, 1 and 3. These model depth-only drawing, a 2048-square target, a half-size colour target and the full 4K colour target. Each pass has a distinct pose identifier.
+
+The report counts callers left visible, suppressed calls with no packets, emitted packets, 256-byte private vertex configurations and sampled current and history matrices. It includes the configuration bytes and first referenced matrices in the digest, without logging their contents. Unavailable, implicit and game-owned inputs provide no matrix sample. It checks every frame across the reload. The timing includes generating motion and calculating the digest. A matching digest covers only the sampled data.
 
 The text probe compares the recognised EFMI text layout with the installed HLSL program using the same font atlas. It checks line offsets, counts and coordinates for all alignments, short and long text, line breaks, wrapping and DPI changes. The CPU path uses advances from the immutable uploaded atlas. Unknown programs, unsupported formats, rewritten images or layouts that cannot be represented use the compute shader.
 

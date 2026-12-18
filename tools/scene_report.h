@@ -2,6 +2,7 @@
 #include "material_report.h"
 #include "reload_report.h"
 #include "scene_inputs.h"
+#include "scene_motion.h"
 
 namespace ef::audit {
 struct SceneResult {
@@ -35,7 +36,8 @@ struct SceneStep {
 };
 
 inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &groups,
-                              std::vector<u32> &coverage,const SceneStep &step,bool indirect) {
+                              std::vector<u32> &coverage,const SceneStep &step,bool indirect,
+                              MotionReport *motion=nullptr) {
     SceneResult total;
     MaterialReport materials;
     const auto [frame,group,outputs,paired,reverse,toggle,focused]=step;
@@ -52,12 +54,16 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
         materials.word(quad.start);
         materials.image(quad.image);
     }
-    for (u32 k=0;k<groups.size();++k) {
-        const auto g=reverse?u32(groups.size())-k-1:k;
-        if (group!=UINT32_MAX && g!=group) continue;
+    auto visit=[&](u32 g,const SceneInput &source,MotionReport::Pass *pass,u32 ordinal) {
         const auto &actor=groups[g];
-        const auto &source=reverse && paired?actor.reversed:actor.regular;
-        auto in=source.make(scripts,outputs,paired?2:1,frame+1);
+        auto in=source.make(scripts,pass?pass->outputs:outputs,paired?2:1,pass?4ull*frame+ordinal+1:frame+1);
+        if (pass) {
+            materials.word(pass->outputs);
+            if (pass->outputs) {
+                in.targetWidth=int(pass->width);
+                in.targetHeight=int(pass->height);
+            }
+        }
         in.indirect=indirect;
         materials.word(g);
         for (size_t i=0;i<actor.draws.size();++i) {
@@ -65,6 +71,11 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
             in.hash=hash;in.first=first;in.count=count;
             if (!scripts.interested(hash,in.arguments())) continue;
             auto result=scripts.execute(in);
+            if (pass) {
+                ++pass->inputs;
+                pass->original+=!result.skip;
+                pass->hidden+=result.skip && result.draws.empty();
+            }
             ++total.inputs;
             total.failed+=result.failed;
             total.missing+=result.missingTexture;
@@ -75,6 +86,7 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
             materials.word(result.skip);materials.word(u32(result.draws.size()));
             for (const auto &packet:result.draws) {
                 materials.add(in,packet);
+                if (pass) MotionReport::sample(materials,packet,*pass);
                 materials.word(bool(packet.graphics));
                 materials.word(packet.namedMaterial);
                 materials.word(packet.slots.wideBlend);
@@ -84,6 +96,23 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
                 std::cerr<<"Failed frame="<<frame<<" group="<<g<<" ib="<<std::hex<<hash
                          <<std::dec<<" count="<<count<<" first="<<first<<" reason="<<result.reason<<'\n';
         }
+    };
+    if (motion) {
+        const MotionStep tick{frame-begin};
+        motion->pairs+=paired;
+        motion->reversals+=paired && reverse;
+        for (u32 g=0;g<groups.size();++g) {
+            if (tick.present(g)) tick.animate(motion->input(g,tick),g);
+            else ++motion->departures;
+        }
+        for (u32 p=0;p<motion->passes.size();++p) for (u32 k=0;k<groups.size();++k) {
+            const u32 g=reverse?u32(groups.size())-1-k:k;
+            if (tick.present(g)) visit(g,motion->input(g,tick),&motion->passes[p],p);
+        }
+    } else for (u32 k=0;k<groups.size();++k) {
+        const auto g=reverse?u32(groups.size())-k-1:k;
+        if (group!=UINT32_MAX && g!=group) continue;
+        visit(g,reverse && paired?groups[g].reversed:groups[g].regular,nullptr,0);
     }
     total.digest=materials.digest;
     return total;
@@ -93,7 +122,7 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
 // persistence target. Compare packets, not the driver's timing or object IDs.
 inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::span<wchar_t *> paths) {
     u32 steady=0;
-    bool indirect=false;
+    bool indirect=false,moving=false;
     while (!paths.empty()) {
         const std::wstring_view option=paths.front();
         if (option==L"--indirect" && !indirect) {
@@ -101,7 +130,9 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
             paths=paths.subspan(1);
             continue;
         }
-        if (!option.starts_with(L"--steady=") || steady) break;
+        if (!option.starts_with(L"--steady=") && !option.starts_with(L"--motion=")) break;
+        if (steady) return 2;
+        moving=option.starts_with(L"--motion=");
         for (wchar_t c:std::wstring_view(paths[0]).substr(9)) {
             if (c<L'0' || c>L'9' || steady>10000) return 2;
             steady=steady*10+(c-L'0');
@@ -147,29 +178,42 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
         std::vector<double> times;
         times.reserve(steady);
         ComputeStats compute{};
+        MotionReport motion;
+        if (moving) motion.prepare(u32(groups.size()));
         for (u32 frame=0;frame<warm+steady;++frame) {
-            const SceneStep event(frame,u32(groups.size()));
+            SceneStep event(frame,u32(groups.size()));
+            const bool active=moving && frame>=warm;
+            if (active) {
+                const MotionStep movement{frame-warm};
+                event.paired=movement.paired();
+                event.reverse=movement.reverse();
+                event.focused=movement.tick%96!=71;
+            }
             const auto start=std::chrono::steady_clock::now();
-            auto step=scene_step(scripts,groups,coverage,event,indirect);
+            auto step=scene_step(scripts,groups,coverage,event,indirect,active?&motion:nullptr);
             if (frame+1==warm) compute=kernels.take_stats();
             if (frame>=warm) times.push_back(std::chrono::duration<double,std::milli>(
                 std::chrono::steady_clock::now()-start).count());
             if (event.group!=UINT32_MAX) solo[event.group]+=step.packets;
             if (!round) baseline.push_back(step);
-            else if (baseline[frame]!=step) ++changes;
+            else if (baseline[frame]!=step) {
+                if (++changes<=4) std::cerr<<"Changed frame="<<frame<<" expected="<<std::hex
+                    <<baseline[frame].digest<<" actual="<<step.digest<<std::dec<<'\n';
+            }
             if (step.failed || step.missing) ok=false;
             if (frame>=warm && frame+1<warm+steady && !step.failed && !step.missing) continue;
-            std::cout<<"Frame "<<frame<<" group="<<int(event.group)<<" outputs="<<event.outputs
+            std::cout<<"Frame "<<frame<<" group="<<int(event.group)<<" outputs="<<(active?"multi":std::to_string(event.outputs))
                      <<" instances="<<(event.paired?2:1)<<" inputs="<<step.inputs<<" packets="<<step.packets
                      <<" skips="<<step.skipped<<" errors="<<step.failed<<" missing="<<step.missing
                      <<" overlay="<<step.overlays<<" widgets="<<step.widgets<<" digest="<<std::hex
                      <<step.digest<<std::dec<<std::endl;
         }
+        if (moving) motion.print(round);
         if (steady) {
             const auto t=kernels.take_stats();
             std::sort(times.begin(),times.end());
             auto ms=[&](size_t percent){return times[(times.size()*percent+99)/100-1];};
-            std::cout<<"Steady "<<round<<" frames="<<steady<<" p50Ms="<<ms(50)<<" p95Ms="<<ms(95)
+            std::cout<<(moving?"Moving ":"Steady ")<<round<<" frames="<<steady<<" p50Ms="<<ms(50)<<" p95Ms="<<ms(95)
                      <<" p99Ms="<<ms(99)<<" maxMs="<<times.back()<<" GPU="<<t.dispatches
                      <<" reused="<<t.replays<<" compared="<<t.comparisons<<" staged="<<t.inputBytes
                      <<" readback="<<t.readbackBytes<<" waitMs="<<(t.waitNs+t.imageWaitNs)/1e6
@@ -188,7 +232,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
         if (changes || stats.invalid || stats.fallbackPacks || stats.errors ||
             std::find(solo.begin(),solo.end(),0u)!=solo.end()) ok=false;
     }
-    if (steady) {
+    if (steady && !moving) {
         // Isolate one additional diagnostic step from the timed frames.
         // Report basenames only. Leave uploads, variables and files intact.
         scripts.set_dispatch([&](auto &file,auto &cs) {

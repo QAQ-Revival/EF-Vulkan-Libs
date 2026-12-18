@@ -124,7 +124,10 @@ drawindexed=6,0,0
     in.base=1;
     CHECK(draw(0,1,1536,1545).failed); // no mixing of scales after the first successful write
     in.base=0;
-    CHECK(draw(3,1,1536,1545).failed);
+    const auto absent=draw(3,1,1536,1545);
+    CHECK(absent.failed && absent.draws.empty() && !absent.skip);
+    CHECK(absent.reason.find("part=3 lod=1 record=1")!=std::string::npos);
+    CHECK(absent.reason.find("declaredLods=none")!=std::string::npos);
     table("near.buf",{2,.25f,.75f, 2,1,0});
     CHECK(canLoad() && draw(0,1,1536,1545).failed);
     std::cout<<"Weighted palette: two slots, lane order, moving targets and snapshot checks passed\n";
