@@ -11,6 +11,7 @@
 #include "vulkan/runtime_state.h"
 #include "overlay_fixture.h"
 #include "present_layers.h"
+#include "present_palette.h"
 namespace fs=std::filesystem;
 #define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
 #define VK(x) CHECK((x)==VK_SUCCESS)
@@ -20,7 +21,9 @@ int main(int argc,char **argv) {
     const bool native=argc==2 && std::string_view(argv[1])=="--native";
     const bool layers=argc==2 && std::string_view(argv[1])=="--layers";
     const bool passes=argc==2 && std::string_view(argv[1])=="--passes";
-    fs::path root=native?"native-present-case":layers?"layered-present-case":passes?"passes-present-case":"menu-case";
+    const bool palette=argc==2 && std::string_view(argv[1])=="--palette";
+    fs::path root=native?"native-present-case":layers?"layered-present-case":passes?"passes-present-case":
+        palette?"palette-present-case":"menu-case";
     fs::create_directories(root/"Mods");
     if (native) {
         std::ofstream(root/"Mods/ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu,menu-visuals\nentry=menu.ini\n";
@@ -35,6 +38,7 @@ filename=icon.dds
 )";
     } else if (layers) overlay_fixture::write(root/"Mods");
     else if (passes) overlay_fixture::multipass(root/"Mods");
+    else if (palette) overlay_fixture::palette(root/"Mods");
     else std::ofstream(root/"Mods/menu.ini")<<R"([Present]
 run=CustomShaderUI
 [CustomShaderUI]
@@ -46,7 +50,7 @@ draw=4,0
 [ResourceIcon]
 filename=icon.dds
 )";
-    if (!native && !layers && !passes) std::ofstream(root/"Mods/ui.hlsl")<<R"(
+    if (!native && !layers && !passes && !palette) std::ofstream(root/"Mods/ui.hlsl")<<R"(
 Texture1D<float4> IniParams : register(t120);
 struct V { float4 pos:SV_Position0; float2 uv:TEXCOORD1; };
 #ifdef VERTEX_SHADER
@@ -236,6 +240,11 @@ void main(V v,out float4 c:SV_Target0){
             if (native) {
                 const int red=format.format==VK_FORMAT_R8G8B8A8_UNORM?0:2;
                 CHECK(c[red]>=250 && c[1]<5 && c[2-red]<5);
+            } else if (palette) {
+                // The sample is inside the red quadrant of the built-in
+                // wheel. The untextured panel alone must not satisfy it.
+                const auto red=format.format==VK_FORMAT_B8G8R8A8_UNORM?2u:0u;
+                CHECK(c[red]>=245 && c[1]>140 && c[1]<191 && c[2-red]>130 && c[2-red]<178);
             } else if (passes) {
                 // High=2.0, Low=0.25, High+=Low, Low+=High/9, window=Low+0.125.
                 CHECK(c[1]>=158 && c[1]<=162 && !c[0] && !c[2]);
@@ -254,6 +263,11 @@ void main(V v,out float4 c:SV_Target0){
         } else shown[index]=true;
     }
     CHECK(checked);
+    if (palette) {
+        const auto &scripts=ef::vk::rt->scripts;
+        CHECK(!scripts.stats().errors && scripts.stats().features.menuPalette);
+        CHECK(scripts.overlay().size()==6 && !scripts.overlay()[1].image.data);
+    }
     if (passes) {
         const auto &scripts=ef::vk::rt->scripts;
         CHECK(!scripts.stats().errors && !scripts.stats().invalid && scripts.overlay().size()==11);

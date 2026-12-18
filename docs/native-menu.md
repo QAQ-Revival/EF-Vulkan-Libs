@@ -1,5 +1,7 @@
 # Native outfit menus
 
+See [Native colour palette](native-palette.md) for a hue wheel, strength slider, target buttons and author-defined colour actions.
+
 ## Publishing menu state to other scripts
 
 Add `menu-state` alongside `menu` in the manifest to publish any of these optional outputs from a native menu. Use a distinct nonpersistent variable for each output. Existing script consumers can keep their original namespace.

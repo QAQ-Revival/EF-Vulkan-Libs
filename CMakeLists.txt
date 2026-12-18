@@ -38,6 +38,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 # The script interpreter and reference kernels also run without Vulkan.
 add_library(efrules STATIC
   src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
+  src/menu/palette.cpp src/menu/palette.h src/script/palette.h
   src/rig/skeleton.cpp src/rig/skeleton.h
   src/rig/weighted.cpp src/rig/weighted.h
   src/rig/pose_links.h
@@ -77,6 +78,7 @@ add_library(efrules STATIC
   src/script/compiler/shape.cpp
   src/script/compiler/proportions.cpp
   src/script/compiler/menu.cpp
+  src/script/compiler/menu_palette.cpp
   src/script/compiler/menu_actions.cpp
   src/script/compiler/compiler.h
   src/script/compiler/entries.cpp src/script/compiler/entries.h
@@ -124,6 +126,7 @@ add_library(efrules STATIC
   src/script/vm/proportions.cpp
   src/script/redirect.h src/script/vm/redirect.cpp
   src/script/vm/menu.cpp
+  src/script/vm/menu_palette.cpp
   src/script/vm/persistence.cpp
   src/script/vm/pools.cpp
   src/script/vm/resources.cpp
@@ -437,6 +440,9 @@ add_test(NAME buffer_checks COMMAND buffer_check_tests)
 add_executable(script_clear_tests tests/script_clear.cpp)
 target_link_libraries(script_clear_tests PRIVATE efrules)
 add_test(NAME script_clear COMMAND script_clear_tests)
+add_executable(menu_palette_tests tests/menu_palette.cpp)
+target_link_libraries(menu_palette_tests PRIVATE efrules)
+add_test(NAME menu_palette COMMAND menu_palette_tests)
 add_executable(script_indirect_tests tests/script_indirect.cpp)
 target_link_libraries(script_indirect_tests PRIVATE efrules)
 add_test(NAME script_indirect COMMAND script_indirect_tests)
@@ -524,13 +530,14 @@ if(EF_GPU_TEST)
   if(DEFINED ENV{VULKAN_SDK})
     set_property(TEST ttl_compositor ttl_capture ttl_replay APPEND PROPERTY ENVIRONMENT "VK_LAYER_PATH=$ENV{VULKAN_SDK}/Bin")
   endif()
-  add_executable(present_tests tests/present.cpp tests/overlay_fixture.h tests/present_layers.h)
+  add_executable(present_tests tests/present.cpp tests/overlay_fixture.h tests/present_layers.h tests/present_palette.h)
   target_link_libraries(present_tests PRIVATE efruntime Vulkan::Vulkan user32)
   add_test(NAME present COMMAND present_tests)
   add_test(NAME native_present COMMAND present_tests --native)
+  add_test(NAME palette_present COMMAND present_tests --palette)
   add_test(NAME layered_present COMMAND present_tests --layers)
   set_tests_properties(layered_present PROPERTIES PASS_REGULAR_EXPRESSION "Layered overlay textures=3 instances=2 firstVertex=7 firstInstance=3")
   add_test(NAME multipass_present COMMAND present_tests --passes)
   set_tests_properties(multipass_present PROPERTIES PASS_REGULAR_EXPRESSION "Two private layers with feedback rejection and clear recovery")
-  set_tests_properties(gpu retained_texture present native_present layered_present multipass_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
+  set_tests_properties(gpu retained_texture present native_present layered_present multipass_present palette_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
 endif()

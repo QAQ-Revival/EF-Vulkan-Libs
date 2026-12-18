@@ -54,6 +54,7 @@ private:
     void weight_map(SkeletonLayout &layout,string value);
     void check_weights(const SkeletonLayout &layout) const;
     void load_menu(const File &file,const Section &section);
+    Instruction palette_command(bool draw,SV value,const fs::path &dir);
     void check_menu_commands() const;
     Instruction import_skeleton(SV value);
     Instruction identity_query(SV value,bool route);

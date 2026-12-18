@@ -5,6 +5,7 @@
 #include "syntax.h"
 #include "rig/identity.h"
 #include "menu/controller.h"
+#include "palette.h"
 #include <climits>
 #include <deque>
 #include <map>
@@ -29,7 +30,7 @@ enum class Op : unsigned char {
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
     Abort, ResetLimit, CheckRange, FillPool, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
-    DrawIndirect, RenderIndirect, DispatchIndirect
+    DrawIndirect, RenderIndirect, DispatchIndirect, Palette
 };
 struct Instruction {
     Op op;
@@ -251,6 +252,7 @@ struct Program {
     std::vector<ShaderPredicate> predicates;
     std::vector<ShaderPredicate> pipelinePredicates;
     std::vector<NativeMenu> menus;
+    std::unordered_map<Id,PaletteBindings> palettes;
     std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;
     struct { Id mask{},alpha{},channel{},invert{},kind{},composite{}; } translucency;

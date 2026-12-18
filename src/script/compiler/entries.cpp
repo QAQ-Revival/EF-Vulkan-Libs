@@ -64,6 +64,7 @@ struct Manifest {
                     else if (feature=="menu-actions" && !features.menuActions) features.menuActions=true;
                     else if (feature=="menu-input" && !features.menuInput) features.menuInput=true;
                     else if (feature=="menu-state" && !features.menuState) features.menuState=true;
+                    else if (feature=="menu-palette" && !features.menuPalette) features.menuPalette=true;
                     else if (feature=="menu-visuals" && !features.menuVisuals) features.menuVisuals=true;
                     else if (feature=="screen-opener" && !features.screenOpener) features.screenOpener=true;
                     else if (feature=="entry-parts" && !allowParts) allowParts=true;

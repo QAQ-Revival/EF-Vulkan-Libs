@@ -94,6 +94,7 @@ struct Machine {
     std::unordered_map<const Data *,uint16_t> clearedLayers;
     ef::menu::Focus menuFocus;
     void update_menus();
+    void palette_command(Id id,bool draw,unsigned depth);
     const MaterialRule *material{};
     void capture_legacy(Packet &packet);
     bool smooth_normal_enabled() const;

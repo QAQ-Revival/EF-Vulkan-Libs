@@ -83,7 +83,11 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             auto [key,value]=pair_of(line);
             if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
                 key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
-            if (native && (key=="height" || key=="head")) {
+            if (native && (key=="palette.layout" || key=="palette.draw")) {
+                if (section.name!="present" && !section.name.starts_with("commandlist"))
+                    throw Fault{"expected palette in Present or a command list"};
+                code.push_back(palette_command(key=="palette.draw",pair_of(raw).second,dir));
+            } else if (native && (key=="height" || key=="head")) {
                 code.push_back(load_proportions(key=="head",value));
             } else if (native && (key=="shape" || key=="shape.sparse" || key=="shape.quantized")) {
                 code.push_back(load_shape(value,key));
