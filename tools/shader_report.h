@@ -45,7 +45,8 @@ inline int shader_report(const std::filesystem::path &mods) {
     std::cout<<"Converted DXBC masks="<<vm.stats().maskRules<<" fade="<<vm.stats().fadeRules
              <<" single="<<vm.stats().singleRules<<" material="<<vm.stats().materialRules
              <<" normal="<<vm.stats().normalRules<<" shaderOverrides="<<vm.stats().shaderOverrides
-             <<" shaderConflicts="<<vm.stats().shaderConflicts<<"\n";
+             <<" shaderConflicts="<<vm.stats().shaderConflicts
+             <<" pipelinePredicates="<<vm.pipeline_predicates().size()<<"\n";
     const auto dir=mods.parent_path()/"ShaderCache";
     if (!std::filesystem::is_directory(dir)) {std::cerr<<"Missing ShaderCache\n";return 2;}
     size_t modules=0,vertices=0,skipped=0,matched=0,unknown=0,copies=0,fades=0,singles=0;

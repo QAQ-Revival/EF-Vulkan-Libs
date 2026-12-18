@@ -79,6 +79,17 @@ endif
     CHECK(out.matched && out.skip && !out.failed && vm.value("$\\predicate\\ok")==1);
     CHECK(vm.value("$\\predicate\\order")==123456);
     CHECK(!vm.stats().errors);
+    // A declaration hook can run independently. It still gets both phases
+    // in vertex/pixel order when there is no readable geometry selector.
+    vm.load(root);
+    auto standalone=match_declarations(vs,ps,vm.pipeline_predicates());
+    CHECK(standalone.commands.size()==3);
+    Input unbound{};
+    unbound.vertices=3;
+    unbound.shaderCommands=standalone.commands;
+    auto plain=vm.execute(unbound);
+    CHECK(plain.matched && !plain.failed && !plain.skip && plain.draws.empty());
+    CHECK(vm.value("$\\predicate\\order")==123456 && vm.value("$\\predicate\\ok")==0);
     std::string error;
     auto code=compile_hlsl(R"(
         Texture2D<float4> Image : register(t0);

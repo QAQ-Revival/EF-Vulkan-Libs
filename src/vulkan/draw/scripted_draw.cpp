@@ -3,7 +3,6 @@
 #include "packet.h"
 #include "pipeline_recipe.h"
 #include "pose_sample.h"
-#include "shader/camera_fade.h"
 #include "uid/service.h"
 #include "vulkan/slot.h"
 #include "vulkan/frame/frame.h"
@@ -42,45 +41,7 @@ bool scripted_draw(VkCommandBuffer cmd,CommandState &s,u32 hash,const DrawArgs &
         }
     }
     material_bindings(s,layout,in);
-    if (rt->scripts.stats().shaderPredicates) {
-        if (!layout.shaderMatches) {
-            const auto &rules=rt->scripts.shader_predicates();
-            if (auto &source=layout.pixelSource;source && !layout.ps.cameraFade &&
-                rt->scripts.stats().fadeRules && layout.ps.outputs<=1) {
-                if (!source->fadeOperand) source->fadeOperand=camera_fade_operand(source->original);
-                layout.ps.cameraFade=*source->fadeOperand!=0;
-            }
-            std::span<const TextureSample> samples;
-            if (auto source=layout.pixelSource;source && !layout.ps.sampled.empty() &&
-                std::any_of(rules.begin(),rules.end(),[](const auto &r){return !r.samples.empty();})) {
-                if (!source->samples) source->samples=direct_samples(source->original,layout.ps);
-                samples=*source->samples;
-            }
-            ShadowSample single;
-            if (layout.pixelSource && layout.ps.outputs==1 && rt->scripts.stats().singleRules) {
-                single=single_shadow(layout.pixelSource->original,layout.ps);
-                if (single.slot>=0) {
-                    const auto &image=layout.ps.t[single.slot];
-                    for (const auto &b:layout.vs.bindings)
-                        if (b.binding==image.binding && b.set==image.set) {single={};break;}
-                }
-            }
-            std::span<const u32> code;
-            if (layout.pixelSource) code=layout.pixelSource->original;
-            layout.shaderMatches=match_declarations(layout.vs,layout.ps,rules,samples,single,code);
-        }
-        const auto &matched=*layout.shaderMatches;
-        in.shaderCommands=matched.commands;
-        in.normalChecks=matched.normalChecks;
-        in.fade=matched.fade;
-        if (matched.single) {
-            in.single=matched.single;
-            if (matched.single->role==SingleShadow::Diffuse) in.materials[0]=matched.shadowSlot;
-            else in.discardSlot=matched.shadowSlot;
-        }
-        if (matched.vertex) {in.vertexFilter=*matched.vertex;in.vertex.filterSet=true;}
-        if (matched.pixel && in.pixelFilter==-1.f) {in.pixelFilter=*matched.pixel;in.pixel.filterSet=true;}
-    }
+    bind_shader_commands(layout,in);
     auto declare=[](auto &shader,auto &sizes,auto &stage) {
         stage.declared=true;
         stage.bound=shader.stage!=0;

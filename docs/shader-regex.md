@@ -25,6 +25,22 @@ For direct 2D samples the compiler tracks which original components reach reads 
 
 ## Resource and input declarations
 
+A matching ShaderRegex command list can run without an index-buffer hash, a vertex-buffer match or a separate ShaderOverride. The runtime checks the pipeline at creation and relinks on F10. A filter with no commands remains available to slot and shader expressions without scheduling extra draws. Material-specific shadow, fade and translated translucency work stays with its owning material pass.
+
+```ini
+[ShaderRegexCheckOutput]
+shader_model=ps_5_0
+filter_index=31
+if ps == 31
+    pre checktextureoverride=ps-t[0:0]
+endif
+
+[ShaderRegexCheckOutput.Pattern]
+dcl_output o0\.xyzw\n
+```
+
+This example checks the first pixel texture only on a program with the specified output. An unresolved indirect call still uses the original draw when a callback might read an argument or change script state. The shader probe reports the number of independently scheduled rules as `pipelinePredicates`.
+
 Declaration filters can distinguish signed, unsigned and floating-point views. The projected resource lines cover typed buffers, read-only structured buffers, 1D and 2D images and their arrays, volumes, cubes and cube arrays. Multisampled images expose their dimension to scripts. Their DXBC declaration is omitted because the SPIR-V image type alone does not establish the sample count.
 
 For a pixel input filter, the compiler inspects the original SPIR-V when it first matches the pipeline. It tracks the input lanes selected by loads, extracts, shuffles, basic arithmetic and direct texture coordinates. It preserves constant, nonperspective, centroid and sample interpolation. This mapping reserves v0 for fragment position and starts ordinary locations at v1. Packed inputs, unresolved aliases and unsupported uses prevent the match. An input declared as a four-component vector can therefore match a two-channel DXBC read without matching an unrelated four-channel filter.

@@ -26,9 +26,17 @@ inline int check_overrides(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,
     VK(vkCreateQueryPool(d,&ci,nullptr,&queries));
     const auto skipped=rt->metrics.indirectMiss.shaderSkips;
     u32 base[3]{};
-    for (u32 mode=0;mode<6;++mode) {
+    for (u32 mode=0;mode<10;++mode) {
         std::ofstream settings(dir/"test.ini");
-        if (mode!=3) {
+        if (mode>=6) {
+            if (mode==9) settings<<"[ShaderOverrideAlongside]\nhash="<<std::hex<<std::setw(16)
+                                <<std::setfill('0')<<hash<<"\nhandling=skip\n";
+            settings<<"[ShaderRegexTarget]\nshader_model=ps_5_0\nfilter_index=23\n";
+            if (mode!=8) settings<<"if ps == "<<(mode==9?1:23)<<"\npre checktextureoverride=ps-t0\nendif\n";
+            settings<<"[ShaderRegexTarget.Pattern]\ndcl_output o"<<(mode==7?7:1)<<"\\.xyzw\\n\n";
+            settings<<"[TextureOverrideByFormat]\nmatch_format=R8G8B8A8_UNORM\n"
+                      "match_type=Texture2D\nmatch_width=1\nmatch_height=1\nhandling=skip\n";
+        } else if (mode!=3) {
             settings<<"[ShaderOverrideTest]\nhash="<<std::hex<<std::setw(16)<<std::setfill('0')<<(hash^(mode==0))<<"\n";
             if (mode==2) settings<<"if vertex_count == 3 || index_count == 3\n";
             settings<<"handling=skip\n";
@@ -44,7 +52,9 @@ inline int check_overrides(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,
         rt->scripts.load(dir);
         CHECK(!rt->scripts.stats().invalid);
         reload_graphics(false);
-        CHECK(rt->pipelines.at(pipeline).shader_commands()==(mode!=0 && mode!=3));
+        CHECK(rt->pipelines.at(pipeline).shader_commands()==(mode==1 || mode==2 ||
+              mode==4 || mode==5 || mode==6 || mode==9));
+        CHECK(rt->pipelines.at(pipeline).regexCommands==(mode==6 || mode==9));
         VkCommandBuffer cmd{};
         VK(AllocateCommandBuffers(d,&allocate,&cmd));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -71,7 +81,7 @@ inline int check_overrides(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,
         std::cout<<"ShaderOverride mode="<<mode<<" samples="<<result[0]<<','<<result[1]<<','<<result[2]<<'\n';
         for (u32 i=0;i<3;++i) {
             if (mode==0) {base[i]=result[i];CHECK(base[i]);}
-            const bool skip=mode==1 || (mode==2 && i!=2);
+            const bool skip=mode==1 || ((mode==2 || mode==6 || mode==9) && i!=2);
             const auto repetitions=mode==4 && i!=2?2u:1u;
             CHECK(result[i]==(skip?0:base[i]*repetitions));
         }

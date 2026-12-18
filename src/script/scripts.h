@@ -162,6 +162,7 @@ public:
     const std::vector<ShaderRule> &shader_rules() const;
     const std::vector<ShaderIssue> &shader_issues() const;
     const std::vector<ShaderPredicate> &shader_predicates() const;
+    const std::vector<ShaderPredicate> &pipeline_predicates() const;
     bool persist(const std::filesystem::path &path);
     bool interested(u32 hash,const DrawArgs &draw) const;
     bool interested(u32 hash,u32 count,u32 first,int base=0) const {

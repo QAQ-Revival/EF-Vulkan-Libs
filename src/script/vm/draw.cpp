@@ -135,7 +135,7 @@ Output Machine::execute(const Input &draw) {
         if (!draw.redirect || !program.stats.opaqueTranslucency || !program.translucency.composite ||
             !draw.resolve || draw.vertices!=3 || draw.count || draw.first || draw.base || draw.start || draw.instances!=1 ||
             draw.outputs!=1 || draw.depth) return result;
-    } else if (triggers.empty() && overrides.empty()) return result;
+    } else if (triggers.empty() && overrides.empty() && draw.shaderCommands.empty()) return result;
     RedirectBatch::Scope redirects(draw.redirect);
     if (!redirects.owns(draw.redirect)) return result;
     // Clear the registers materialized by the last draw. Avoid building
@@ -186,7 +186,7 @@ Output Machine::execute(const Input &draw) {
         // legacy material callbacks only for draws with a legacy participant.
         result.nativeOnly=program.stats.nativeEntries && !triggers.empty() && std::none_of(triggers.begin(),triggers.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
-        result.matched=!overrides.empty();
+        result.matched=!overrides.empty() || !draw.shaderCommands.empty();
         for (auto hook:overrides) run(hook.before);
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         if (!draw.single) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {

@@ -168,6 +168,11 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     find_iterations();
     std::stable_sort(program.predicates.begin(),program.predicates.end(),
         [](const auto &a,const auto &b){return a.name<b.name;});
+    program.pipelinePredicates.clear();
+    for (const auto &p:program.predicates) {
+        if (p.materialScope || p.single || p.fade || p.compositePoint) continue;
+        if (p.commands.before || p.commands.after) program.pipelinePredicates.push_back(p);
+    }
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
     program.imageCommands.clear();

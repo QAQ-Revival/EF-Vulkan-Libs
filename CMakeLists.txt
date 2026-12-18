@@ -201,6 +201,7 @@ add_library(efruntime STATIC
   src/vulkan/draw/graphics_cache.h src/vulkan/draw/graphics_cache.cpp
   src/vulkan/draw/indexed_draw.cpp
   src/vulkan/draw/scripted_draw.cpp src/vulkan/draw/vertex_draw.cpp
+  src/vulkan/draw/shader_commands.cpp
   src/vulkan/draw/pose_gate.cpp src/vulkan/draw/pose_gate.h
   src/vulkan/draw/indirect.cpp src/vulkan/draw/indirect.h
   src/vulkan/draw/materials.cpp

@@ -223,6 +223,7 @@ struct Program {
     std::vector<ShaderRule> patches;
     std::vector<ShaderIssue> shaderIssues;
     std::vector<ShaderPredicate> predicates;
+    std::vector<ShaderPredicate> pipelinePredicates;
     std::vector<NativeMenu> menus;
     std::vector<Id> menuCommands;
     std::vector<MaterialRule> materials;

@@ -153,6 +153,7 @@ void Compiler::load_file(const File &f) {
         for (const auto &skip:uidPlan.skips)
             uidSkips.emplace(&f.sections[skip.section].lines[skip.line],unsigned(skip.field));
     }
+    const auto firstPredicate=program.predicates.size();
     load_shader_rules(f);
     for (const auto &s:f.sections) {
         ++program.stats.sections;
@@ -198,6 +199,16 @@ void Compiler::load_file(const File &f) {
         }
     }
     uidSkips.clear();
+    const bool owned=program.stats.nativeTranslucency;
     init_translucency(f);
+    if (!owned && program.stats.nativeTranslucency) {
+        // The verified translucency program already routes its material
+        // selectors on participant draws. Do not schedule its bookkeeping
+        // on every unrelated mesh using a similar sample sequence.
+        for (auto i=firstPredicate;i<program.predicates.size();++i) {
+            auto &p=program.predicates[i];
+            p.materialScope=p.signature || p.factor || !p.samples.empty();
+        }
+    }
 }
 } // namespace ef::script

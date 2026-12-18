@@ -59,7 +59,8 @@ struct GraphicsPipeline {
     ef::Interface vs,ps;
     std::optional<ShaderMatches> shaderMatches;
     std::shared_ptr<const ShaderHooks> overrides;
-    bool shader_commands() const {return overrides && !overrides->commands.empty();}
+    bool regexCommands{};
+    bool shader_commands() const {return regexCommands || (overrides && !overrides->commands.empty());}
     std::shared_ptr<GraphicsShader> pixelSource;
     std::shared_ptr<PipelineLayout> layout;
     std::shared_ptr<PipelineRecipe> recipe;

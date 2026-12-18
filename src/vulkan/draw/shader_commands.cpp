@@ -1,0 +1,72 @@
+#include "vulkan/runtime_state.h"
+#include "packet.h"
+#include "shader/camera_fade.h"
+#include <algorithm>
+
+namespace ef::vk {
+namespace {
+ShaderMatches evaluate(GraphicsPipeline &pipeline,std::span<const ShaderPredicate> rules,bool material) {
+    auto &ps=pipeline.ps;
+    const auto &source=pipeline.pixelSource;
+    const auto &stats=rt->scripts.stats();
+    if (source && material && !ps.cameraFade && stats.fadeRules && ps.outputs<=1) {
+        if (!source->fadeOperand) source->fadeOperand=camera_fade_operand(source->original);
+        ps.cameraFade=*source->fadeOperand!=0;
+    }
+    std::span<const TextureSample> samples;
+    if (source && !ps.sampled.empty() &&
+        std::any_of(rules.begin(),rules.end(),[](const auto &r){return !r.samples.empty();})) {
+        if (!source->samples) source->samples=direct_samples(source->original,ps);
+        samples=*source->samples;
+    }
+    ShadowSample single;
+    if (source && material && ps.outputs==1 && stats.singleRules) {
+        single=single_shadow(source->original,ps);
+        if (single.slot>=0) {
+            const auto &image=ps.t[single.slot];
+            for (const auto &b:pipeline.vs.bindings)
+                if (b.binding==image.binding && b.set==image.set) {single={};break;}
+        }
+    }
+    std::span<const u32> code;
+    if (source) code=source->original;
+    return match_declarations(pipeline.vs,ps,rules,samples,single,code);
+}
+}
+
+// Only a matching command list can request a draw without geometry
+// selectors. A filter index alone is queried by other command lists.
+void Runtime::link_shaders(GraphicsPipeline &pipeline) {
+    pipeline.overrides=scripts.shader_overrides(pipeline.vs.moduleHash,pipeline.ps.moduleHash);
+    pipeline.regexCommands=false;
+    const auto &rules=scripts.pipeline_predicates();
+    if (!rules.empty()) {
+        auto hits=evaluate(pipeline,rules,false);
+        pipeline.regexCommands=!hits.commands.empty();
+        // With no material-only rules the link already produced the
+        // complete result, including stage filters and callback order.
+        if (rules.size()==scripts.shader_predicates().size()) pipeline.shaderMatches=std::move(hits);
+    }
+    if (pipeline.shader_commands()) {
+        watchShaderCommands=true;
+        watchVertices.store(true,std::memory_order_relaxed);
+    }
+}
+
+void bind_shader_commands(GraphicsPipeline &pipeline,Input &in) {
+    if (!rt->scripts.stats().shaderPredicates) return;
+    if (!pipeline.shaderMatches)
+        pipeline.shaderMatches=evaluate(pipeline,rt->scripts.shader_predicates(),true);
+    const auto &matched=*pipeline.shaderMatches;
+    in.shaderCommands=matched.commands;
+    in.normalChecks=matched.normalChecks;
+    in.fade=matched.fade;
+    if (matched.single) {
+        in.single=matched.single;
+        if (matched.single->role==SingleShadow::Diffuse) in.materials[0]=matched.shadowSlot;
+        else in.discardSlot=matched.shadowSlot;
+    }
+    if (matched.vertex) {in.vertexFilter=*matched.vertex;in.vertex.filterSet=true;}
+    if (matched.pixel && in.pixelFilter==-1.f) {in.pixelFilter=*matched.pixel;in.pixel.filterSet=true;}
+}
+} // namespace ef::vk

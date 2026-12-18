@@ -75,13 +75,7 @@ struct Runtime {
     // Set only after a module actually matched. A legacy DX11 hash in a
     // loaded file must not add pipeline lookups to unrelated draws.
     bool watchShaderCommands{};
-    void link_shaders(GraphicsPipeline &pipeline) {
-        pipeline.overrides=scripts.shader_overrides(pipeline.vs.moduleHash,pipeline.ps.moduleHash);
-        if (pipeline.shader_commands()) {
-            watchShaderCommands=true;
-            watchVertices.store(true,std::memory_order_relaxed);
-        }
-    }
+    void link_shaders(GraphicsPipeline &pipeline);
     std::atomic_bool watchRestore{};
     // Caller holds guard. Only a subsequent successful primary begin may opt in.
     void setRestoreTracking(bool enabled) {
