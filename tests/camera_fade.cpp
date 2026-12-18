@@ -3,6 +3,8 @@
 #include "shader/patch.h"
 #include "shader/predicates.h"
 #include "script/scripts.h"
+#include "vulkan/runtime_state.h"
+#include "vulkan/draw/packet.h"
 #include <fstream>
 #include <iostream>
 #include <spirv/unified1/spirv.h>
@@ -197,5 +199,37 @@ drawindexed=3,9,0
     CHECK(!ef::fade_family(pass));
     pass.complexIO=false;pass.outputs=3;
     CHECK(!ef::fade_family(pass));
+
+    // The renderer makes the same choice per pipeline with no legacy rule
+    // loaded. It proves the instance fade of a depth pass on first use.
+    auto runtime=std::make_unique<ef::vk::Runtime>();
+    ef::vk::rt=runtime.get();
+    auto &scripts=ef::vk::rt->scripts;
+    scripts.load(mods);
+    CHECK(scripts.stats().nativeEntries==1 && !scripts.stats().fadeRules && scripts.options().noFade);
+    auto pipeline=[](std::vector<uint32_t> code) {
+        ef::vk::GraphicsPipeline result;
+        result.ps=ef::reflect(code);
+        result.pixelSource=std::make_shared<ef::vk::GraphicsShader>();
+        result.pixelSource->original=std::move(code);
+        return result;
+    };
+    auto covered=[](ef::vk::GraphicsPipeline &target,bool before) {
+        ef::Input probe;
+        probe.fadeFamily=before;
+        ef::vk::bind_shader_commands(target,probe);
+        return probe.fadeFamily;
+    };
+    auto depth=pipeline(depth_only());
+    CHECK(!depth.ps.outputs && !depth.ps.cameraFade && covered(depth,false) && depth.ps.cameraFade);
+    auto clipped=pipeline(ef::compile_hlsl("void main(float4 p:SV_Position){if (p.y<16) discard;}",
+        VK_SHADER_STAGE_FRAGMENT_BIT,error,false));
+    CHECK(!clipped.pixelSource->original.empty() && !clipped.ps.outputs && !covered(clipped,true));
+    auto colour=pipeline(assemble());
+    CHECK(colour.ps.outputs==3 && covered(colour,false));
+    std::ofstream(preference)<<"[native]\nno_fade=off\n";
+    scripts.load(mods);
+    CHECK(!scripts.options().noFade && !covered(depth,false) && covered(clipped,true));
+    fs::remove(preference);
     return 0;
 }
