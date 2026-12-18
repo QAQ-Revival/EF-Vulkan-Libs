@@ -187,6 +187,27 @@ Address Compiler::address(string text,bool ranges) {
     a.name=resolve(text);
     return a;
 }
+Instruction Compiler::indirect_command(SV key,SV value) {
+    const auto fields=split(value);
+    if (fields.size()!=2 || fields[0].empty() || fields[1].empty())
+        throw Fault{"expected indirect buffer and byte offset"};
+    const auto src=address(fields[0]);
+    const auto &name=program.symbols[src.name].name;
+    bool valid;
+    if (src.index) valid=name.starts_with("pool") || name=="vb" || range_limit(name)>0;
+    else {
+        valid=name.starts_with("resource") || name=="ib" || name=="this" || slot(name,"vb",16)>=0;
+        for (SV prefix:{"vs-t","ps-t","cs-t","vs-cb","ps-cb","cs-cb","cs-u"})
+            if (slot(name,prefix,range_limit(prefix))>=0) valid=true;
+    }
+    if (!valid) throw Fault{"invalid indirect buffer"};
+    const auto offset=expression(fields[1]);
+    const auto op=key=="dispatchindirect"?Op::DispatchIndirect:
+        key=="drawinstancedindirect"?Op::RenderIndirect:Op::DrawIndirect;
+    program.indirectSources.push_back(src);
+    return {op,Id(program.indirectSources.size()-1),offset};
+}
+
 Id Compiler::arguments(SV text) {
     auto parts=split(text);
     if (parts.size()>5) throw Fault{"argument count"};

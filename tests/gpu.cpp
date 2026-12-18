@@ -131,6 +131,10 @@ array=100992
 type=RWStructuredBuffer
 stride=4
 array=1
+[ResourceGroups]
+type=Buffer
+format=R32_UINT
+data=0 1 1 1
 [CustomShaderInit]
 cs=../Core/EFMI/Shaders/MergedSkeleton_BoneDataInitializer.hlsl
 cs-u0=ref ResourceBones
@@ -140,7 +144,7 @@ cs-u0=null
 cs=pose.hlsl
 cs-t0=ref ResourceBones
 cs-u0=ref ResourceAnswer
-dispatch=1,1,1
+dispatchindirect=ResourceGroups,4
 cs-u0=null
 cs-t0=null
 [CommandListCheckPose]

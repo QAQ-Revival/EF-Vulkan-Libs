@@ -7,9 +7,15 @@
 #include <cstring>
 
 namespace ef::script {
-void Machine::dispatch_shader(const List &list,Id arguments) {
-    auto &values=program.args[arguments];
-    for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
+void Machine::dispatch_shader(const List &list,const Instruction &i) {
+    if (i.op==Op::DispatchIndirect) {
+        const auto args=indirect_arguments(i);
+        if (!args[0] || !args[1] || !args[2]) return;
+        cs.groups={args[0],args[1],args[2]};
+    } else {
+        const auto &values=program.args[i.a];
+        for (size_t j=0;j<3;++j) cs.groups[j]=positive(eval(values[j]));
+    }
     const auto &path=list.shader;
     ++program.stats.dispatches;
     std::string_view coreReason;
@@ -217,9 +223,9 @@ void Machine::run(Id id,unsigned depth) {
         case Op::Shape: apply_shape(i.a);break;
         case Op::Proportions: apply_proportions(i.a);break;
         case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller:
-        case Op::AutoVertices: case Op::AutoIndexed: case Op::AutoInstanced:
+        case Op::AutoVertices: case Op::AutoIndexed: case Op::AutoInstanced: case Op::DrawIndirect:
             emit(i);break;
-        case Op::Dispatch: dispatch_shader(list->second,i.a);break;
+        case Op::Dispatch: case Op::DispatchIndirect: dispatch_shader(list->second,i);break;
         case Op::Check:
             if (i.b && program.symbols[i.a].name.starts_with("pool"))
                 check_texture(i.a,integer(eval(i.b)),depth,i.c);
@@ -234,7 +240,7 @@ void Machine::run(Id id,unsigned depth) {
             }
             break;
         }
-        case Op::Render:
+        case Op::Render: case Op::RenderIndirect:
             if (out) emit(i);
             else draw_overlay(i);
             break;

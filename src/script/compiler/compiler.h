@@ -43,6 +43,7 @@ private:
     Id expression(SV text);
     Address address(string text,bool ranges=false);
     Id arguments(SV text);
+    Instruction indirect_command(SV key,SV value);
     Instruction material_command(SV key,string value);
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void graphics_pass(List &list,const Section &section,const fs::path &dir);

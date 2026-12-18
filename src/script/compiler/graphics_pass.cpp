@@ -44,7 +44,8 @@ void Compiler::graphics_pass(List &list,const Section &section,const fs::path &d
     for (const auto &line:section.lines) {
         auto [key,raw]=pair_of(line);
         auto value=lower(raw);
-        if (key=="drawindexed" || key=="drawindexedinstanced" || key=="draw" || key=="drawinstanced") draws=true;
+        if (key=="drawindexed" || key=="drawindexedinstanced" || key=="draw" || key=="drawinstanced" ||
+            key=="drawindexedinstancedindirect" || key=="drawinstancedindirect") draws=true;
         if (key=="vs" || key=="ps") {
             auto &path=key=="vs"?list.vertex:list.pixel;
             if (value!="null") path=asset(root,dir,raw);

@@ -35,7 +35,9 @@ std::vector<fs::path> Scripts::compute_files() const {
     std::set<fs::path> files;
     for (const auto &[id,list]:impl->program.lists) {
         if (list.custom && !list.shader.empty() && (!list.core || list.textLayout) &&
-            std::any_of(list.code.begin(),list.code.end(),[](const auto &i){return i.op==script::Op::Dispatch;}))
+            std::any_of(list.code.begin(),list.code.end(),[](const auto &i) {
+                return i.op==script::Op::Dispatch || i.op==script::Op::DispatchIndirect;
+            }))
             files.insert(list.shader);
     }
     return {files.begin(),files.end()};

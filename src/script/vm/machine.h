@@ -189,7 +189,8 @@ struct Machine {
     View &range_view(const Range &range,u32 index);
     View &pool_item(Id id,int index);
     Pool &pool_state(Id id);
-    void dispatch_shader(const List &list,Id arguments);
+    std::array<u32,5> indirect_arguments(const Instruction &i);
+    void dispatch_shader(const List &list,const Instruction &i);
     void present_frame(const Frame &f);
     float eval(Id id);
     float read(Id id);

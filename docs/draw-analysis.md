@@ -49,6 +49,20 @@ In a legacy package, `draw_type` distinguishes direct vertex draws (3), direct i
 
 `draw=auto` emits one non-indexed instance starting at vertex zero. Its count is the number of whole vertices in the current VB0 byte window. A missing stride or empty range cancels that script transaction. `draw=from_caller` keeps the caller's draw kind and range.
 
+### Indirect commands in a script
+
+The following commands each read one record. The second argument is a byte offset from the start of the selected buffer window. It must be a multiple of four. Each record uses 32-bit words.
+
+| Command | Words in order |
+| --- | --- |
+| `drawindexedinstancedindirect=ResourceArgs,4` | Index count, instance count, first index, signed base vertex, first instance |
+| `drawinstancedindirect=ResourceArgs,24` | Vertex count, instance count, first vertex, first instance |
+| `dispatchindirect=ResourceArgs,40` | Group counts X, Y, Z |
+
+The VM reads the record when the command executes. A private compute result can supply arguments to the next command. Vertex draws also work in Present. An unbound source or a zero count emits no work. An invalid offset, a short record, a writable game buffer or inaccessible data cancels the draw transaction. The runtime never waits for a game queue to read these arguments. Existing draw filters and variables continue to describe the incoming call.
+
+### Indirect commands from the game
+
 A mixed batch can be split only when the command count is known, the argument buffer is safe to inspect, the program cannot observe the draw index and at least one known command is a script candidate. Complete records can use the normal override path. Unresolved ranges normally execute from the original indirect buffer in order, with their original offset and stride. A shader that needs the draw index, a GPU-writable argument buffer or an unknown counter normally keeps the entire call intact. No CPU wait or forced readback is involved.
 
 One exception is an exact [ShaderOverride](shader-regex.md#selection) whose only commands are unconditional skips. With Mods enabled it can suppress a whole indirect call or opaque records of a mixed batch. `shaderSkips` counts whole calls and `shaderRecords` counts omitted records inside split batches. A condition, a command-list call, a post command or any other operation rules out this shortcut.

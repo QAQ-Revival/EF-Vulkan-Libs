@@ -1,5 +1,6 @@
 #include "machine.h"
 #include "script/redirect.h"
+#include <bit>
 
 namespace ef::script {
 void Machine::emit(const Instruction &cmd) {
@@ -8,7 +9,7 @@ void Machine::emit(const Instruction &cmd) {
     if (out->draws.size()+(input->redirect?input->redirect->commands.size():0)>=1024) throw Fault{"draw count"};
     Draw d{};
     u32 instances=1,start=0;
-    const bool nonIndexed=cmd.op==Op::Render || cmd.op==Op::AutoVertices ||
+    const bool nonIndexed=cmd.op==Op::Render || cmd.op==Op::RenderIndirect || cmd.op==Op::AutoVertices ||
                           (cmd.op==Op::Caller && input->vertices);
     if (cmd.op==Op::Caller) {
         d=nonIndexed?Draw{input->vertices,u32(input->base),0}:Draw{input->count,input->first,input->base};
@@ -23,6 +24,10 @@ void Machine::emit(const Instruction &cmd) {
         const auto vertices=vb.size()/stride;
         if (!vertices || vertices>UINT32_MAX) throw Fault{"automatic vertex count"};
         d.count=u32(vertices);
+    } else if (cmd.op==Op::DrawIndirect || cmd.op==Op::RenderIndirect) {
+        const auto a=indirect_arguments(cmd);
+        d={a[0],a[2],nonIndexed?0:std::bit_cast<int>(a[3])};
+        instances=a[1];start=a[nonIndexed?3:4];
     } else if (cmd.op==Op::Render) {
         const auto &a=program.args[cmd.a];
         d={positive(eval(a[0])),positive(eval(a[cmd.b?2:1])),0};

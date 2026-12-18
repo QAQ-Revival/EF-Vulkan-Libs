@@ -104,6 +104,7 @@ add_library(efrules STATIC
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
   src/script/vm/emit.cpp
+  src/script/vm/indirect.cpp
   src/script/vm/active_graphics.cpp
   src/script/vm/evaluate.cpp
   src/script/vm/interpreter.cpp
@@ -428,6 +429,9 @@ add_test(NAME material_state COMMAND material_state_tests)
 add_executable(redirect_tests tests/redirect.cpp tests/redirect_probe.cpp tests/redirect_pixel.h)
 target_link_libraries(redirect_tests PRIVATE efrules)
 add_test(NAME redirect COMMAND redirect_tests)
+add_executable(script_indirect_tests tests/script_indirect.cpp)
+target_link_libraries(script_indirect_tests PRIVATE efrules)
+add_test(NAME script_indirect COMMAND script_indirect_tests)
 add_executable(scene_motion_tests tests/scene_motion.cpp)
 target_link_libraries(scene_motion_tests PRIVATE efrules)
 add_test(NAME scene_motion COMMAND scene_motion_tests)

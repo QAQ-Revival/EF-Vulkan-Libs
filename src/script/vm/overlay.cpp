@@ -77,14 +77,20 @@ void Machine::draw_overlay(const Instruction &i) {
         target=v.record();
         target.viewFormat=found->second;
     }
-    const auto &a=program.args[i.a];
-    const auto count=positive(eval(a[0])),start=positive(eval(a[i.b?2:1]));
+    u32 count,start,instances=1,first=0;
+    if (i.op==Op::RenderIndirect) {
+        const auto a=indirect_arguments(i);
+        count=a[0];instances=a[1];start=a[2];first=a[3];
+        if (!count || !instances) return;
+    } else {
+        const auto &a=program.args[i.a];
+        count=positive(eval(a[0]));start=positive(eval(a[i.b?2:1]));
+        if (i.b) {instances=positive(eval(a[1]));first=positive(eval(a[3]));}
+    }
     if (drawing->textDraw) {
         if (!target) draw_text(count,start);
         return;
     }
-    const u32 instances=i.b?positive(eval(a[1])):1;
-    const u32 first=i.b?positive(eval(a[3])):0;
     if (!count || count>65536 || !instances || count-1>UINT32_MAX-start || instances-1>UINT32_MAX-first) return;
     auto &item=menu.emplace_back(drawing->vertex,drawing->pixel,slots.ps[100].record(),cs.params,count,start);
     item.instances=instances;item.firstInstance=first;

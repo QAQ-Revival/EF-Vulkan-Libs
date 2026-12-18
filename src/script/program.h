@@ -28,7 +28,8 @@ enum class Op : unsigned char {
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
-    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer, IdentityQuery
+    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
+    DrawIndirect, RenderIndirect, DispatchIndirect
 };
 struct Instruction {
     Op op;
@@ -195,6 +196,7 @@ struct Program {
     std::vector<Expr> exprs{Expr{}};
     std::vector<Transfer> transfers;
     std::vector<Address> textureChecks;
+    std::vector<Address> indirectSources;
     std::vector<Iteration> iterations;
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;

@@ -139,6 +139,8 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                             "index_count,first_index,first_vertex";
                     code.push_back({op,arguments(value)});
                 }
+            } else if (key=="drawindexedinstancedindirect" || key=="drawinstancedindirect" || key=="dispatchindirect") {
+                code.push_back(indirect_command(key,value));
             } else if (key=="checktextureoverride") {
                 auto a=address(value,true);
                 const auto &name=program.symbols[a.name].name;
