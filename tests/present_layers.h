@@ -38,7 +38,7 @@ run=CustomShaderHigh
 x87=-1
 run=CustomShaderWindow
 ; A clear starts a fresh lifetime and permits sampling again.
-clear=ResourceHigh
+clear=ResourceHigh 0.75 0.25
 run=CustomShaderCheck
 ps-t1=null
 [CustomShaderSeed]
@@ -104,7 +104,7 @@ float4 main():SV_Target {
     float k=IniParams[87].x;
     float v=Input.Load(int3(10,12,0)).g;
     if (k==-1) return float4(1,v,0,1);
-    if (k==-2) return v==0 ? float4(0,0.125,0,1) : float4(1,0,0,1);
+    if (k==-2) return v==0.25 ? float4(0,0.125,0,1) : float4(1,0,0,1);
     return float4(0,v*k,0,1);
 }
 #endif

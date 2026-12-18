@@ -1,5 +1,4 @@
 #include "machine.h"
-#include <cstring>
 
 namespace ef::script {
 // Slot and pool ranges have inclusive endpoints. Region(offset, size)
@@ -102,20 +101,5 @@ void Machine::fill_pool(Id id,float value) {
     budget-=dst.count;
     auto &pool=program.pools.at(dst.name);
     for (u32 i=0;i<dst.count;++i) pool.values[write_element(dst.name,int(i),true)]=value;
-}
-
-void Machine::clear_resource(const Address &a) {
-    const auto clear=[&](View &dest) {
-        if (&dest==&program.symbols[none].resource) return;
-        auto bytes=dest.write();
-        if (bytes.empty()) throw Fault{"clear target"};
-        std::memset(bytes.data(),0,bytes.size());
-        if (bytes.size()==dest.data->bytes->size()) dest.data->zeroFrom=0;
-    };
-    if (!a.last) return clear(view(a.name,a.index));
-    const auto range=resolve_range(a);
-    if (budget<range.count) throw Fault{"command limit"};
-    budget-=range.count;
-    for (u32 i=0;i<range.count;++i) clear(range_view(range,i));
 }
 } // namespace ef::script

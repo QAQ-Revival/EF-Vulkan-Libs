@@ -5,11 +5,12 @@ namespace ef {
 namespace script {struct Machine;}
 
 // The target and sampled views refer to the same recorded versions. A null
-// packet clears the single private image in color to zero, including D32.
+// packet clears the private image. Depth-copy batches only accept zero.
 struct TargetCommand {
     size_t beforeDraw{};
     View color,depth;
     std::unique_ptr<const Packet> packet;
+    std::array<float,4> clearColor{};
 };
 
 // One synchronous transaction for one script invocation. The consumer
@@ -30,7 +31,7 @@ class RedirectBatch {
     bool capture(const Input &source,u32 frame);
     bool matchesCopy(const Input &copy,u32 frame) const;
     bool finish(const Input &source,const Output &ordinary,u32 frame);
-    bool zero(size_t before,const View &image);
+    bool clear(size_t before,const View &image,const std::array<float,4> &color);
     bool stage(size_t before,const std::array<View,9> &targets,std::unique_ptr<Packet> packet);
     virtual bool accept(const Input &source,const Output &ordinary,std::span<const TargetCommand> batch) noexcept=0;
 public:

@@ -28,7 +28,7 @@ enum class Op : unsigned char {
     MaterialTexture, ApplyTextures, ClearMaterial, GlowTexture, GlowParameter, ApplyEffects,
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
-    Abort, ResetLimit, CheckRange, FillPool, ClearZero, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
+    Abort, ResetLimit, CheckRange, FillPool, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
     DrawIndirect, RenderIndirect, DispatchIndirect
 };
 struct Instruction {
@@ -39,6 +39,12 @@ struct Instruction {
 enum Invocation : Id { Inherit, PostOnly, Together };
 constexpr Id allElements=UINT32_MAX;
 struct Address { Id name{}, index{}, offset{}, length{}, last{}; };
+struct ClearCommand {
+    Address dest;
+    std::array<float,4> values{};
+    std::array<u32,4> bits{};
+    bool integer{},outsideInteger{},depth{},stencil{},window{};
+};
 struct Proportions {
     Id output{},scale{},count{},bone{},weight{};
     Address config,vertices,field,palette;
@@ -197,6 +203,7 @@ struct Program {
     std::vector<Transfer> transfers;
     std::vector<Address> textureChecks;
     std::vector<Address> indirectSources;
+    std::vector<ClearCommand> clears;
     std::vector<Iteration> iterations;
     std::unordered_map<Id,SkeletonLayout> skeletons;
     std::vector<SkeletonImport> imports;

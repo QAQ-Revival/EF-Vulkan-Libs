@@ -70,6 +70,7 @@ add_library(efrules STATIC
   src/script/syntax.h
 
   src/script/compiler/compile_commands.cpp
+  src/script/compiler/clear.cpp
   src/script/compiler/graphics_pass.cpp
   src/script/compiler/skeleton.cpp
   src/script/compiler/weighted.cpp
@@ -104,6 +105,7 @@ add_library(efrules STATIC
   src/script/vm/bindings.cpp
   src/script/vm/draw.cpp
   src/script/vm/emit.cpp
+  src/script/vm/clear.cpp
   src/script/vm/indirect.cpp
   src/script/vm/active_graphics.cpp
   src/script/vm/evaluate.cpp
@@ -429,6 +431,9 @@ add_test(NAME material_state COMMAND material_state_tests)
 add_executable(redirect_tests tests/redirect.cpp tests/redirect_probe.cpp tests/redirect_pixel.h)
 target_link_libraries(redirect_tests PRIVATE efrules)
 add_test(NAME redirect COMMAND redirect_tests)
+add_executable(script_clear_tests tests/script_clear.cpp)
+target_link_libraries(script_clear_tests PRIVATE efrules)
+add_test(NAME script_clear COMMAND script_clear_tests)
 add_executable(script_indirect_tests tests/script_indirect.cpp)
 target_link_libraries(script_indirect_tests PRIVATE efrules)
 add_test(NAME script_indirect COMMAND script_indirect_tests)

@@ -10,7 +10,8 @@ namespace {
 bool same(const OverlayItem &a,const OverlayItem &b) {
     return a.target==b.target && a.style==b.style && a.count==b.count && a.start==b.start &&
         a.instances==b.instances && a.firstInstance==b.firstInstance && a.image==b.image &&
-        a.textures==b.textures && (!a.count || !memcmp(a.params.data(),b.params.data(),sizeof(a.params)));
+        a.textures==b.textures && (a.count?!memcmp(a.params.data(),b.params.data(),sizeof(a.params)):
+        !memcmp(a.clearColor.data(),b.clearColor.data(),sizeof(a.clearColor)));
 }
 }
 
@@ -24,7 +25,7 @@ bool same_layers(std::span<const OverlayItem> a,std::span<const OverlayItem> b) 
 bool private_layers(std::span<const TargetCommand> commands,const Output &ordinary,
                     std::vector<OverlayItem> &items) {
     if (commands.empty() || commands.size()>64 || ordinary.draws.empty()) return false;
-    std::unordered_set<const Data *> cleared,written;
+    std::unordered_set<const Data *> cleared;
     items.reserve(commands.size());
     for (const auto &command:commands) {
         const auto &color=command.color;
@@ -39,7 +40,7 @@ bool private_layers(std::span<const TargetCommand> commands,const Output &ordina
         item.target.viewFormat=fmt;
         if (!p) {
             cleared.insert(color.data.get());
-            written.erase(color.data.get());
+            item.clearColor=command.clearColor;
             if (cleared.size()>8) return false;
             continue;
         }
@@ -63,13 +64,11 @@ bool private_layers(std::span<const TargetCommand> commands,const Output &ordina
             if (binding.slot==100 && binding.stage==DrawSlots::PixelViews) item.image=std::move(input);
             else item.textures.push_back({DrawSlots::source_slot(binding.stage,binding.slot),std::move(input)});
         }
-        written.insert(color.data.get());
     }
     bool consumed=false;
     auto allowed=[&](const View &v) {
         if (!v.data || !cleared.contains(v.data.get())) return true;
-        if (!written.contains(v.data.get()) ||
-            (v.viewFormat && v.viewFormat!=script::format_code(v.data->format))) return false;
+        if (v.viewFormat && v.viewFormat!=script::format_code(v.data->format)) return false;
         consumed=true;
         return true;
     };

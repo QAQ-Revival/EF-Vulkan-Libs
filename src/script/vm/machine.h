@@ -185,7 +185,7 @@ struct Machine {
     Range resolve_range(const Address &address);
     void bind_range(const Transfer &transfer);
     void fill_pool(Id pool,float value);
-    void clear_resource(const Address &address);
+    void clear_resource(const ClearCommand &command);
     View &range_view(const Range &range,u32 index);
     View &pool_item(Id id,int index);
     Pool &pool_state(Id id);
@@ -207,7 +207,7 @@ struct Machine {
     void emit(const Instruction &cmd);
     void capture(Packet &packet);
     void draw_text(u32 count,u32 start);
-    bool clear_overlay(const View &view);
+    bool clear_overlay(const View &view,const std::array<float,4> &color);
     void draw_overlay(const Instruction &i);
     void check_texture(Id id,std::optional<int> element,unsigned depth,Id phase);
     void record_fault(const string &reason) {

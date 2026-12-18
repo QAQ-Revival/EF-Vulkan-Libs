@@ -106,15 +106,18 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     if (api.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS) return false;
     bool window=false,visible=false;
-    auto start=[&](const OverlayLayer *layer,bool clear) {
+    auto start=[&](const OverlayLayer *layer,const std::array<float,4> *clear) {
         if (window && !layer) return;
         if (window) api.CmdEndRenderPass(cmd);
-        VkClearValue zero{};
+        VkClearValue value{};
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rp.renderPass=layer?(clear?layer->clear:layer->load):sc.pass;
         rp.framebuffer=layer?layer->framebuffer:slot.framebuffer;
         rp.renderArea.extent=layer?VkExtent2D{layer->color.width,layer->color.height}:sc.extent;
-        if (clear) {rp.clearValueCount=1;rp.pClearValues=&zero;}
+        if (clear) {
+            std::copy(clear->begin(),clear->end(),value.color.float32);
+            rp.clearValueCount=1;rp.pClearValues=&value;
+        }
         api.CmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
         window=!layer;
     };
@@ -131,7 +134,7 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
             }
             layer=entry->layer;
             if (!item.count) {
-                start(layer,true);
+                start(layer,&item.clearColor);
                 api.CmdEndRenderPass(cmd);
                 layer->ready=true;
                 continue;
@@ -150,7 +153,7 @@ bool record_layers(Surface &sc,SurfaceSlot &slot,const std::vector<OverlayItem> 
             if (privateOnly) return false;
             continue;
         }
-        start(layer,false);
+        start(layer,nullptr);
         if (pipeline!=bound) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bound=pipeline);
         api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sc.layout,0,1,&set,0,nullptr);
         api.CmdDraw(cmd,item.count,item.textInstances?item.textInstances:item.instances,item.start,item.firstInstance);

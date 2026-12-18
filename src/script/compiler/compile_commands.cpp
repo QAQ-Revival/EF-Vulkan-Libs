@@ -156,12 +156,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 if (p.size()!=3) throw Fault{"store"};
                 code.push_back({Op::Store,resolve(p[0]),resolve(p[1]),expression(p[2])});
             } else if (key=="clear") {
-                auto name=split(value,' ')[0];
-                auto a=address(name,true);
-                const auto rest=trim(SV(value).substr(name.size()));
-                const bool zero=!a.last && name.starts_with("resource") &&
-                    (rest.empty() || rest=="0" || rest=="0.0");
-                code.push_back({zero?Op::ClearZero:Op::Clear,a.name,a.index,a.last});
+                code.push_back(clear_command(std::move(value),section.name=="present"));
             } else if (key.starts_with("commandlist") || (key.starts_with("pool") && key.find('[')==string::npos)) {
                 if (!take(value,"ref ")) take(value,"reference ");
                 code.push_back({Op::Alias,resolve(key),resolve(value)});

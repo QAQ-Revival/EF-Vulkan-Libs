@@ -152,7 +152,8 @@ void Machine::assign(const Transfer &transfer,View value,std::optional<int> elem
     // REF aliases storage, but each declared resource may have its
     // own interpretation of those bytes, including a sampled sRGB view
     // or a differently formatted texel buffer over the same window.
-    if (value.data && (value.data->image || (value.data->texelViewSerial && !transfer.copy))) {
+    if (value.data && (value.data->image || (!transfer.copy && (value.data->texelViewSerial ||
+        program.symbols[to.name].name.starts_with("resource") || program.symbols[to.name].name.starts_with("pool"))))) {
         auto it=program.declarations.find(target(to.name));
         if (it!=program.declarations.end() && it->second.viewFormat)
             value.viewFormat=it->second.viewFormat;

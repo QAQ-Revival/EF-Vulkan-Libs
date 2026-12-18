@@ -187,17 +187,7 @@ void Machine::run(Id id,unsigned depth) {
             set(i.a,v);
             break;
         }
-        case Op::ClearZero:
-            if (!out && clear_overlay(view(i.a,i.b))) break;
-            if (out && input) {
-                const auto &v=view(i.a,i.b);
-                if (v.data && v.data->image) {
-                    if (!input->redirect || !input->redirect->zero(out->draws.size(),v)) throw KeepOriginal{};
-                    break;
-                }
-            }
-            [[fallthrough]];
-        case Op::Clear: clear_resource({i.a,i.b,0,0,i.c});break;
+        case Op::Clear: clear_resource(program.clears.at(i.a));break;
         case Op::Skip:
             if (out && !(input->uidControlled&i.a)) out->skip=true;
             break;

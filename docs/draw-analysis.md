@@ -173,7 +173,13 @@ depth_enable=false
 draw=3,0
 ```
 
-Clear each destination to zero before writing. A later pass can sample an earlier image, for example with `ps-t1=ref ResourceMask`. Finish the private passes before the first game draw. Each batch can use up to eight single-layer, single-sample, single-mip images and 64 clears and draws combined. The allocation budget is 96 MiB per set. Older recordings pin their own images. If more than 96 MiB is already pinned, new sets must wait for those recordings to retire.
+Clear each destination before writing. A later pass can sample an earlier image, for example with `ps-t1=ref ResourceMask`. Finish the private passes before the first game draw. Each batch can use up to eight single-layer, single-sample, single-mip images and 64 clears and draws combined. The allocation budget is 96 MiB per set. Older recordings pin their own images. If more than 96 MiB is already pinned, the caller keeps its original draw.
+
+### Clear values
+
+`clear=ResourceMask` clears to zero. Supply one to four space-separated values to fill a private colour image or a script buffer. The last value repeats across the remaining channels. For example, `clear=ResourceMask 2 0.5 1` fills RGBA with (2, 0.5, 1, 1). Floating-point colour images can retain values above one. A cleared colour image can be sampled immediately, even without a subsequent writer.
+
+For buffers, hexadecimal words or the `int` modifier select integer clears. For example, `clear=ResourceIndices 0xffffffff` fills a 32-bit index buffer with the exact sentinel. Structured buffers repeat the first word. Typed buffers use their channel widths. A range of slots is checked before any writes. A recorded draw keeps its snapshot when the source buffer is cleared again. This command cannot clear a live game attachment. The dedicated depth-copy compositor requires zero clears.
 
 The private shaders support generated vertices, script parameters and up to eight sampled file or intermediate textures. A missing input, a feedback loop, a game attachment, a depth target or an unsupported shader cancels the script transaction and leaves the original draw available.
 

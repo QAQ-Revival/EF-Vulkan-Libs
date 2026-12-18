@@ -128,7 +128,7 @@ Each draw can use up to eight floating-point 2D texture bindings across `vs-t0` 
 
 ## Private colour passes in Present
 
-Clear a private `Texture2D` before its first draw in each Present. Set `o0=set_viewport ResourceLayer` to use the image's dimensions, then reference it in a later shader. Multiple writes can blend into the layer. Use `o0=set_viewport bb` to draw the result onto the window.
+Clear a private `Texture2D` before its first draw in each Present. You can supply [clear values](draw-analysis.md#clear-values), for example `clear=ResourceLayer 0 0 0 1` for opaque black. Set `o0=set_viewport ResourceLayer` to use the image's dimensions, then reference it in a later shader. Multiple writes can blend into the layer. Use `o0=set_viewport bb` to draw the result onto the window.
 
 ```ini
 [ResourceLayer]

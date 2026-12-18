@@ -90,4 +90,5 @@ inline int slot(SV n, SV prefix, int limit) {
     return i<limit ? i : -1;
 }
 uint16_t format_code(SV name);
+SV format_name(uint16_t code);
 } // namespace ef::script

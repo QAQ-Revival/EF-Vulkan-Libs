@@ -175,6 +175,12 @@ static size_t private_passes(const Program &p) {
             break;
         }
     }
+    // A clear can be the only writer of a colour image.
+    if (!count) for (const auto &command:p.clears) {
+        if (command.window) continue;
+        auto it=p.declarations.find(command.dest.name);
+        if (it!=p.declarations.end() && it->second.private_color()) return 1;
+    }
     return count;
 }
 

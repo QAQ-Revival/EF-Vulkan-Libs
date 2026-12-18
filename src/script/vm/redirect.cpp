@@ -66,9 +66,10 @@ bool RedirectBatch::finish(const Input &in,const Output &ordinary,u32 frame) {
     return true;
 }
 
-bool RedirectBatch::zero(size_t before,const View &image) {
+bool RedirectBatch::clear(size_t before,const View &image,const std::array<float,4> &color) {
     if (!active || before+commands.size()>=1024 || !writable(image,false)) return false;
-    commands.push_back({before,image.record(),{},{}});
+    if (!privateOnly && color!=std::array<float,4>{}) return false;
+    commands.push_back({before,image.record(),{},{},color});
     return true;
 }
 

@@ -5,7 +5,7 @@
 #include <sstream>
 
 namespace ef::script {
-uint16_t format_code(SV name) {
+static const auto &format_ids() {
     static const std::map<SV,uint16_t> formats={
         {"r32g32b32a32_float",2},{"r32g32b32a32_uint",3},{"r32g32b32a32_sint",4},{"r32g32b32_float",6},
         {"r16g16b16a16_float",10},{"r16g16b16a16_unorm",11},{"r16g16b16a16_uint",12},
@@ -20,8 +20,17 @@ uint16_t format_code(SV name) {
         {"b8g8r8a8_unorm",87},{"b8g8r8a8_unorm_srgb",91},{"bc6h_uf16",95},{"bc6h_sf16",96},
         {"bc7_unorm",98},{"bc7_unorm_srgb",99}
     };
+    return formats;
+}
+uint16_t format_code(SV name) {
+    const auto &formats=format_ids();
     const auto found=formats.find(name);
     return found==formats.end()?0:found->second;
+}
+
+SV format_name(uint16_t code) {
+    for (const auto &[name,value]:format_ids()) if (value==code) return name;
+    return {};
 }
 
 namespace {

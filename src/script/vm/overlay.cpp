@@ -47,7 +47,7 @@ void Machine::draw_text(u32 count,u32 start) {
 // A clear starts a private attachment's lifetime for this Present. Only
 // the recorded version can feed later passes. Never capture a game target,
 // a compute allocation or an immutable file image as a writable layer.
-bool Machine::clear_overlay(const View &view) {
+bool Machine::clear_overlay(const View &view,const std::array<float,4> &color) {
     if (!view.data || !view.data->image || view.original>=0 || view.offset || view.length) return false;
     const auto &d=*view.data;
     if (!d.width || !d.height || d.mips!=1 || !d.file.empty() || d.mapped || d.gamePixels ||
@@ -57,6 +57,7 @@ bool Machine::clear_overlay(const View &view) {
     auto &item=menu.emplace_back();
     item.target=view.record();
     item.target.viewFormat=fmt;
+    item.clearColor=color;
     clearedLayers[item.target.data.get()]=fmt;
     return true;
 }

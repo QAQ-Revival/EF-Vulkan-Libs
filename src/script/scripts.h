@@ -144,6 +144,7 @@ struct OverlayItem {
     // An attachment without vertices clears the private layer.
     View target;
     std::shared_ptr<const GraphicsPass> style;
+    std::array<float,4> clearColor{};
 };
 namespace script { struct Machine; }
 class Scripts {
