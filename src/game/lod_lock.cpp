@@ -8,6 +8,7 @@
 #include <cwchar>
 #include <initializer_list>
 #include <ostream>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -80,6 +81,7 @@ struct Lock {
     TagBias bias{};
     std::array<int32_t,16> tags{};
     size_t tagCount{};
+    std::string tagNote;
     size_t cachedPtr=SIZE_MAX;
     std::atomic<unsigned> hooks{};
     // Main thread only.
@@ -341,18 +343,28 @@ bool discover(Lock &s,Object domain) {
     if (object)
         if (auto field=s.fields.class_get_field_from_name(object,"m_CachedPtr")) s.cachedPtr=s.fields.field_get_offset(field);
     s.tagCount=0;
-    if (tags) {
+    s.tagNote.clear();
+    if (!tags) s.tagNote="no ArtTags";
+    else {
+        // ArtTags is an enum: its members are static literal fields of the
+        // enum type itself, so accept the enum and every integer type up to
+        // eight bytes, read into a zeroed 64-bit buffer.
         Object iter{};
         while (auto field=s.fields.class_get_fields(tags,&iter)) {
             const auto name=s.fields.field_get_name(field);
-            if (!name || api.type_get_type(s.fields.field_get_type(field))!=Int32) continue;
+            if (!name) continue;
             for (const auto *wanted:tagNames) {
                 if (std::strcmp(name,wanted)) continue;
-                int32_t value{};
+                const int kind=api.type_get_type(s.fields.field_get_type(field));
+                s.tagNote+=std::string(s.tagNote.empty()?"":",")+name+':';
+                if (!((kind>=4 && kind<=11) || kind==ValueType)) {s.tagNote+="type"+std::to_string(kind);continue;}
+                uint64_t value{};
                 s.fields.field_static_get_value(field,&value);
-                if (value>0 && value<128 && s.tagCount<s.tags.size()) s.tags[s.tagCount++]=value;
+                s.tagNote+=std::to_string(value);
+                if (value<128 && s.tagCount<s.tags.size()) s.tags[s.tagCount++]=int32_t(value);
             }
         }
+        if (s.tagNote.empty()) s.tagNote="no tag names";
     }
     return m.modelSet || m.partSet || m.npcSet || (m.bias && s.tagCount);
 }
@@ -494,7 +506,8 @@ void report(std::ostream &log) {
     s.reportedPinned=pinned;s.reportedRefreshed=refreshed;s.reportedFailures=failures;
     log<<"LOD0 lock "<<labels[unsigned(state)]<<(on(s)?"":" (switched off)")<<" hooks="<<hooks;
     // Written by the connecting thread before it publishes the state.
-    if (state==State::Ready) log<<" tags="<<s.tagCount<<" frameEntry="<<bool(s.check);
+    if (state==State::Ready || state==State::Unavailable)
+        log<<" tags="<<s.tagCount<<" ("<<s.tagNote<<") distanceBias="<<bool(s.bias)<<" frameEntry="<<bool(s.check);
     log<<" pinned="<<pinned<<" refreshed="<<refreshed<<" keptMoving="<<s.kept.load()<<" failures="<<failures<<std::endl;
 }
 }
