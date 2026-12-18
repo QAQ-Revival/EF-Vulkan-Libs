@@ -39,6 +39,7 @@ target_include_directories(reflect PUBLIC vendor/spirv-reflect)
 add_library(efrules STATIC
   src/menu/controller.cpp src/menu/controller.h src/menu/layout.h
   src/rig/skeleton.cpp src/rig/skeleton.h
+  src/rig/weighted.cpp src/rig/weighted.h
   src/rig/pose_links.h
   src/rig/bind_correction.cpp src/rig/bind_correction.h
   src/rig/identity.cpp src/rig/identity.h
@@ -71,6 +72,7 @@ add_library(efrules STATIC
   src/script/compiler/compile_commands.cpp
   src/script/compiler/graphics_pass.cpp
   src/script/compiler/skeleton.cpp
+  src/script/compiler/weighted.cpp
   src/script/compiler/shape.cpp
   src/script/compiler/proportions.cpp
   src/script/compiler/menu.cpp
@@ -288,7 +290,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions menu menu_state text_layout)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

@@ -48,6 +48,8 @@ u32 positive(float x,const char *reason=nullptr) {
     return static_cast<u32>(x);
 }
 
+} // namespace
+
 // Draw packets can hold an older pose. Only reuse an allocation after all
 // those owners have left. Both versions keep their complete logical range.
 void recycle_palette(Data &dst,PaletteSpare &spare) {
@@ -69,6 +71,7 @@ void recycle_palette(Data &dst,PaletteSpare &spare) {
     spare.prefix=prefix;
 }
 
+namespace {
 // Validate both poses and the entire remap before acquiring the writable
 // view. The compute fallback and subsequent draws share this palette.
 std::string_view import_bones(Compute &c,InstanceWindow *window,bool rolling,BoneImport *selection) {

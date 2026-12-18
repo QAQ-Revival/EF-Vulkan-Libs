@@ -72,6 +72,12 @@ void Machine::import_skeleton(Id command) {
         if (decl==program.skeletons.end()) throw Fault{"missing skeleton layout"};
         const auto &definition=decl->second;
         rig::Layout layout{definition.bones,definition.instances};
+        layout.meshScale=definition.meshScale.value_or(1.f);
+        for (const auto &[key,t]:definition.weights) {
+            const auto source=t.resource?view(t.resource):View{};
+            if (t.resource && !source.data) throw Fault{"missing weight table"};
+            layout.weights.push_back({key.first,key.second,t.rows,t.columns,source});
+        }
         for (auto &part:definition.parts) {
             rig::Component component{part.offset,part.bones};
             for (auto map:part.maps) {

@@ -51,6 +51,7 @@ struct Manifest {
                     else if (feature=="wide-identity" && !features.wideIdentity) features.wideIdentity=true;
                     else if (feature=="identity-query" && !features.identityQuery) features.identityQuery=true;
                     else if (feature=="identity-confirmed" && !features.identityConfirmed) features.identityConfirmed=true;
+                    else if (feature=="weighted-bones" && !features.weightedBones) features.weightedBones=true;
                     else if (feature=="quantized-shape-keys" && !features.quantizedShape) features.quantizedShape=true;
                     else if (feature=="pose-status" && !features.poseStatus) features.poseStatus=true;
                     else if (feature=="pose-dependencies" && !features.poseDependencies) features.poseDependencies=true;

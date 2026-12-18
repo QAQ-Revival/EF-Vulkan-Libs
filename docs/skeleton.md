@@ -33,6 +33,39 @@ The `skeleton` command takes the layout, zero-based component, source LOD, resol
 
 Keep identity resolution, outfit state and mesh selection separate. This feature does not force an LOD or select a character from a buffer hash alone.
 
+## Weighted rolling palettes
+
+Declare `weighted-bones` alongside `base-textures,skeleton` for a layout whose components can write non-contiguous destinations. Use a separate layout for each independent palette. The caller supplies the instance slot. The runtime keeps each slot's current and history poses separate.
+
+```ini
+[NativeSkeletonVariant]
+bones=3
+instances=2
+mesh_scale=1.2
+weighted=0,0,2,2,ResourceNearWeights
+weighted=1,0,bind
+
+[ResourceNearWeights]
+type=Buffer
+format=R32_FLOAT
+filename=near.buf
+
+[TextureOverrideVariant]
+hash=12340001
+match_index_count=6
+handling=skip
+skeleton=NativeSkeletonVariant,0,0,$slot,$record,vs-cb2,vs-t0,$bodyScale
+vs-cb2=ref skeleton.config
+vs-t0=ref skeleton.palette
+drawindexed=6,0,0
+```
+
+The fields after `weighted=` select a component and LOD, then give the row count, source bone count and table resource. Each row starts with a zero-based target bone stored as a float. The remaining floats are weights in source bone order. Only positive weights contribute. They keep their authored magnitudes. A table with two source bones uses twelve bytes per row. Each target has one supplier at a given LOD. Another LOD may assign it to a different component.
+
+Use `bind` in place of the final three fields to select existing matrices without importing any. The component and LOD must be declared. The script can pass a complete configuration array and its record index or a single 256-byte record and index zero. Both cases preserve the original configuration and remap only the active matrix offsets in the private copy.
+
+The runtime chooses the lowest available LOD number per target bone and pose in a frame. `mesh_scale` defaults to one and affects only the matrix basis. The final import argument scales the whole matrix, including translation. Use the same positive body scale throughout a slot in a frame. The compatibility default for a non-positive body scale is one.
+
 ## Spatial identity
 
 An entry with both `skeleton` and `spatial-identity` can set `identify=3,0.125,3,1,255` in its skeleton section. In order, the fields specify the number of distinct component bits, spatial cell width, search radius in cells, expiry in missing game frames and identification timeout in frames. Use a layout with enough components to meet the threshold. The default layout supports up to 32 slots.

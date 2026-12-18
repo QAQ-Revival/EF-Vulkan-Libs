@@ -13,6 +13,7 @@ struct PaletteSpare {
     std::shared_ptr<Bytes> bytes;
     size_t prefix{};
 };
+void recycle_palette(Data &dst,PaletteSpare &spare);
 // Bit zero is the current pose. Bit one is its motion history.
 struct BoneImport {
     u32 requested=3,written{};

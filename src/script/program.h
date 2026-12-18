@@ -44,8 +44,11 @@ struct Proportions {
 };
 struct SkeletonLayout {
     struct Part {u32 offset{},bones{};std::vector<Id> maps,corrections;};
+    struct Weight {u32 rows{},columns{};Id resource{};};
     u32 bones{},instances{};
     std::vector<Part> parts;
+    std::map<std::pair<u32,u32>,Weight> weights;
+    std::optional<float> meshScale;
     std::optional<rig::IdentityConfig> identification;
     // Entries outside the palette opt into identity lookup without a pose.
     std::array<u32,64> identityLods{};

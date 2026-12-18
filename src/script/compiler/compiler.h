@@ -47,6 +47,8 @@ private:
     void compile(Id id,const Section &section,const fs::path &dir,bool after=false);
     void graphics_pass(List &list,const Section &section,const fs::path &dir);
     void load_skeleton(const Section &section);
+    void weight_map(SkeletonLayout &layout,string value);
+    void check_weights(const SkeletonLayout &layout) const;
     void load_menu(const File &file,const Section &section);
     void check_menu_commands() const;
     Instruction import_skeleton(SV value);

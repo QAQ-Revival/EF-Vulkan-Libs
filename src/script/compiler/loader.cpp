@@ -86,6 +86,7 @@ string Compiler::check_native(const fs::path &base,const std::vector<fs::path> &
             if (candidate.stats.features.wideIdentity && !features.wideIdentity) return "missing wide-identity capability";
             if (candidate.stats.features.identityQuery && !features.identityQuery) return "missing identity-query capability";
             if (candidate.stats.features.identityConfirmed && !features.identityConfirmed) return "missing identity-confirmed capability";
+            if (candidate.stats.features.weightedBones && !features.weightedBones) return "missing weighted-bones capability";
             if (candidate.stats.features.poseStatus && !features.poseStatus) return "missing pose-status capability";
             if (candidate.stats.features.poseDependencies && !features.poseDependencies) return "missing pose-dependencies capability";
             if (candidate.stats.features.posePass && !features.posePass) return "missing pose-pass capability";

@@ -42,6 +42,15 @@ void Compiler::load_skeleton(const Section &section) {
                 !fields[2].starts_with("resource")) throw Fault{"invalid bind correction"};
             corrections.push_back({u32(number(fields[0])),u32(number(fields[1])),resolve(fields[2])});
             program.stats.features.bindCorrection=true;
+        } else if (key=="weighted") {
+            weight_map(layout,value);
+        } else if (key=="mesh_scale" && !layout.meshScale) {
+            float scale{};
+            auto last=value.data()+value.size();
+            auto result=std::from_chars(value.data(),last,scale);
+            if (result.ec!=std::errc{} || result.ptr!=last || !std::isfinite(scale) || scale<=0)
+                throw Fault{"invalid weighted mesh scale"};
+            layout.meshScale=scale;
         } else if (key=="component") {
             auto fields=split(lower(value));
             if (fields.size()<3 || number(fields[0])<0 || number(fields[1])<=0)
@@ -63,9 +72,12 @@ void Compiler::load_skeleton(const Section &section) {
     }
     // The palette holds 512 implicit bones and a pair of 3-row matrices
     // per private bone. These row offsets also travel through float registers.
-    if (!layout.bones || !layout.instances || layout.parts.empty() ||
+    if (!layout.bones || !layout.instances || (layout.parts.empty() && layout.weights.empty()) ||
         uint64_t(layout.bones)*layout.instances>((256ull<<20)/16-1536)/6)
         throw Fault{"invalid skeleton capacity"};
+    if ((layout.meshScale && layout.weights.empty()) ||
+        (!layout.weights.empty() && (!layout.parts.empty() || layout.identification || !corrections.empty())))
+        throw Fault{"weighted skeleton requires a separate explicit layout"};
     std::vector<bool> assigned(layout.bones);
     if (wide && (!layout.identification || layout.parts.size()>layout.identityLods.size()))
         throw Fault{"wide identity requires a spatial layout of up to 64 components"};
@@ -180,7 +192,10 @@ void Compiler::check_skeletons() const {
         auto found=program.skeletons.find(op.layout);
         if (found==program.skeletons.end()) throw Fault{"missing skeleton declaration"};
         if (bool(found->second.identification)!=!op.slot) throw Fault{"identity mode does not match skeleton"};
+        if (!found->second.weights.empty() && !op.matrices.name)
+            throw Fault{"weighted skeleton requires rolling matrices"};
     }
+    for (const auto &[_,layout]:program.skeletons) if (!layout.weights.empty()) check_weights(layout);
     for (const auto &[_,layout]:program.skeletons)
         for (const auto &part:layout.parts) for (auto resource:part.corrections) {
             if (!resource) continue;

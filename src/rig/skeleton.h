@@ -13,8 +13,14 @@ struct Component {
 };
 
 struct Layout {
+    struct WeightMap {
+        u32 component{},lod{},rows{},columns{};
+        View source;
+    };
     u32 bones{}, slots{};
     std::vector<Component> components;
+    std::vector<WeightMap> weights;
+    float meshScale=1;
 };
 
 enum class Source { Unknown, Rolling, Constant };
@@ -58,7 +64,8 @@ public:
     Skeleton(Skeleton &&) noexcept;
     Skeleton &operator=(Skeleton &&) noexcept;
 
-    // Components must be nonempty and disjoint. A failed reset leaves the
+    // Use disjoint contiguous components or weighted tables with one
+    // supplier per destination at each LOD. A failed reset leaves the
     // previous layout intact; don't submit the rejected layout against it.
     bool reset(Layout layout);
     void clear_slot(u32 slot);
