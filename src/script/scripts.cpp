@@ -61,6 +61,7 @@ bool Scripts::wants_draw(const DrawArgs &draw) const {
     return false;
 }
 float Scripts::filter(u32 hash,const DrawArgs &draw,u32 format,const Data *image) const {
+    if (image && !image->image) return impl->program.buffer_filter(*image,draw);
     int priority=INT_MIN;
     float index=0;
     bool matched=false;

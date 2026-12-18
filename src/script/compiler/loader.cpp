@@ -197,6 +197,10 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
     link_phases();
     find_compute_inputs();
     find_iterations();
+    if (program.bufferCommands) {
+        program.stats.shaderPredicates+=indexChecks.size();
+        for (auto &rule:indexChecks) program.predicates.push_back(std::move(rule));
+    }
     std::stable_sort(program.predicates.begin(),program.predicates.end(),
         [](const auto &a,const auto &b){return a.name<b.name;});
     program.pipelinePredicates.clear();
@@ -205,6 +209,8 @@ void Compiler::load(const fs::path &mods,std::stop_token stop) {
         if (p.commands.before || p.commands.after) program.pipelinePredicates.push_back(p);
     }
     program.stats.privatePasses=private_passes(program);
+    std::stable_sort(program.bufferRules.begin(),program.bufferRules.end(),
+        [](const auto &a,const auto &b){return a.priority<b.priority;});
     for (auto &[hash,v]:program.triggers)
         std::stable_sort(v.begin(),v.end(),[](auto &a,auto &b){return a.priority<b.priority;});
     program.imageCommands.clear();

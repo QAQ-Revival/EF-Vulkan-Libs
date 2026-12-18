@@ -137,6 +137,14 @@ struct Trigger {
     }
     std::optional<float> filter;
 };
+struct BufferRule {
+    Id command{},post{};
+    int priority{};
+    DrawRange draw;
+    DrawTest bytes,stride;
+    std::optional<float> filter;
+    bool matches(const Data &data,const DrawArgs &args) const;
+};
 struct MaterialRule {
     float filter{};
     std::array<int,3> sources{-1,-1,-1};
@@ -222,6 +230,9 @@ struct Program {
     // Format-only filters can be numerous. Only actual commands need a
     // resource lookup during CheckTextureOverride.
     std::vector<Trigger> imageCommands;
+    std::vector<BufferRule> bufferRules;
+    bool bufferCommands{};
+    float buffer_filter(const Data &data,const DrawArgs &args,float fallback=0) const;
     struct ShaderGroup {
         std::vector<Id> ids;
         float filter=1;

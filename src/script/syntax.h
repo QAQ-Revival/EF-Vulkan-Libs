@@ -81,7 +81,7 @@ inline bool pose_field(SV name) {
 }
 inline int range_limit(SV name) {
     if (name=="vs-t" || name=="ps-t" || name=="cs-t") return 128;
-    if (name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") return 16;
+    if (name=="vb" || name=="vs-cb" || name=="ps-cb" || name=="cs-cb" || name=="cs-u") return 16;
     return 0;
 }
 inline int slot(SV n, SV prefix, int limit) {

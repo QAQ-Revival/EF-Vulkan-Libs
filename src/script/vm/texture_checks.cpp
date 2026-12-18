@@ -2,6 +2,33 @@
 #include <algorithm>
 
 namespace ef::script {
+bool BufferRule::matches(const Data &data,const DrawArgs &args) const {
+    if (data.image || !draw.matches(args)) return false;
+    if (stride.op!=DrawTest::Any && (!data.stride || !stride.matches(data.stride))) return false;
+    if (bytes.op==DrawTest::Any) return true;
+    // REF windows keep their parent allocation. COPY creates an allocation
+    // with its own size. Neither requires reading device or file contents.
+    uint64_t size=data.bufferBytes;
+    if (!size && data.bytes) size=data.bytes->size();
+    if (!size && !data.file.empty()) {
+        std::error_code ec;
+        size=fs::file_size(data.file,ec);
+        if (ec) return false;
+        data.bufferBytes=size;
+    }
+    return size && bytes.matches(size);
+}
+
+float Program::buffer_filter(const Data &data,const DrawArgs &args,float fallback) const {
+    bool matched=false;
+    for (auto it=bufferRules.rbegin();it!=bufferRules.rend();++it) {
+        if (!it->matches(data,args)) continue;
+        if (it->filter) return *it->filter;
+        matched=true;
+    }
+    return matched?1.f:fallback;
+}
+
 namespace {
 u32 checked_format(const View &v) {
     if (!v.data || !v.data->image) return 0;
@@ -32,13 +59,38 @@ void Machine::check_texture(Id id,std::optional<int> element,unsigned depth,Id p
         source=&found->second;
     } else if (pixel>=0) {
         source=&slots.ps[pixel];
-        if (source->original==-1 && !source->data) hash=input->imageHashes[pixel];
-    } else if (slot(name,"vs-t",128)>=0 || slot(name,"cs-t",128)>=0 || name.starts_with("resource")) {
+        if (source->original==-1 && !source->data) {
+            hash=input->imageHashes[pixel];
+            if (!hash && program.bufferCommands) source=&view(id);
+        }
+    } else if (slot(name,"vs-t",128)>=0 || slot(name,"cs-t",128)>=0 || name.starts_with("resource") ||
+               (program.bufferCommands && (name=="ib" || slot(name,"vb",16)>=0 || slot(name,"vs-cb",16)>=0 ||
+                slot(name,"ps-cb",16)>=0 || slot(name,"cs-cb",16)>=0 || slot(name,"cs-u",16)>=0))) {
         source=&view(id);
-    } else return; // IB and VB0 have their own geometry dispatch.
+    } else return;
 
+    struct Restore {
+        CheckedTexture &current,previous;
+        ~Restore() {current=previous;}
+    } restore{checkedTexture,std::exchange(checkedTexture,CheckedTexture{id,element})};
+    if (source->data && !source->data->image) {
+        if (!program.bufferCommands) return;
+        // An IB/VB hash was already dispatched as geometry. Only run the
+        // independent descriptor checks explicitly requested by this command.
+        const auto selected=source->data;
+        const auto args=input->arguments();
+        auto check=[&](bool post) {
+            for (const auto &rule:program.bufferRules) {
+                if (aborted) return;
+                const auto cmd=post?rule.post:rule.command;
+                if (cmd && rule.matches(*selected,args)) run(cmd,depth+1);
+            }
+        };
+        if (phase!=PostOnly) check(false);
+        if (phase!=Inherit) check(true);
+        return;
+    }
     if (source->data) {
-        if (!source->data->image) return;
         hash=source->data->imageHash;
         const auto first=DrawSlots::source_slot(DrawSlots::PixelViews,0);
         const auto offset=int(source->original)-first;
@@ -57,10 +109,6 @@ void Machine::check_texture(Id id,std::optional<int> element,unsigned depth,Id p
     const auto selected=*source;
     const auto format=metadata?checked_format(selected):0;
     const auto draw=input->arguments();
-    struct Restore {
-        CheckedTexture &current,previous;
-        ~Restore() {current=previous;}
-    } restore{checkedTexture,std::exchange(checkedTexture,CheckedTexture{id,element})};
 
     // Both lists are sorted at compile time. Merge them without allocating a
     // per-draw list. All pre commands precede every post command for a slot.

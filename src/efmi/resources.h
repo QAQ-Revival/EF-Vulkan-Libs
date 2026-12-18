@@ -39,6 +39,9 @@ struct Data {
     uint64_t imageViewSerial{};
     uint64_t texelViewSerial{};
     uint64_t bufferSerial{},bindingOffset{},bindingLength{};
+    // Resource description queries use the whole allocation. Immutable
+    // file-backed buffers cache their size until the script is reloaded.
+    mutable uint64_t bufferBytes{};
     void identify_game_view(uint64_t serial, uint64_t offset=0, uint64_t size=0);
     u32 stride{}, sourceStride{}, width{}, height{}, mips=1;
     uint64_t revision{};

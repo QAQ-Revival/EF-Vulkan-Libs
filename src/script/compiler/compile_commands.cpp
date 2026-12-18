@@ -146,7 +146,7 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 const auto &name=program.symbols[a.name].name;
                 if (name.starts_with("pool") && !a.index && !a.last) throw Fault{"missing pool element"};
                 if (a.last) {
-                    if (name!="ps-t" && name!="vs-t" && name!="cs-t" && !name.starts_with("pool"))
+                    if (!range_limit(name) && !name.starts_with("pool"))
                         throw Fault{"unsupported texture check range"};
                     program.textureChecks.push_back(a);
                     code.push_back({Op::CheckRange,Id(program.textureChecks.size()-1),0,phase});

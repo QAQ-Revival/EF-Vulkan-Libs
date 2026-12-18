@@ -38,6 +38,8 @@ private:
     bool native{};
     bool expandedDraw{};
     std::unordered_map<const string *,unsigned> uidSkips;
+    // An IB-only command list may precede the buffer rules it will call.
+    std::vector<ShaderPredicate> indexChecks;
     struct Parser;
     Id resolve(const string &n);
     Id expression(SV text);

@@ -41,6 +41,25 @@ Inside the command list, `this` refers to the checked binding. A nested check te
 
 For 2D images the checks can combine a hash with `match_format`, `match_type=Texture2D`, `match_width`, `match_height`, `match_mips` and the draw range. Dimensions accept integer comparisons, for example `match_width=>=512`. Rules without a hash must specify at least one image property. The rules run in increasing `match_priority` order. A filter-only rule can supply a value to a slot expression without executing a command list.
 
+### Buffer description checks
+
+An explicit `CheckTextureOverride` can also select a buffer by its description. The following rule matches a 64-byte resource with a 16-byte stride. It can run from a command such as `pre CheckTextureOverride=vs-t0`.
+
+```ini
+[TextureOverrideRows]
+match_type=Buffer
+match_stride=16
+match_byte_width=64
+filter_index=11
+$window=this->size
+```
+
+`match_byte_width` uses the full resource size. A REF window keeps its parent's size, while COPY creates a new allocation. `this->size` reports the checked window. Size and stride can use integer comparisons. An unknown property cannot pass a test. Keep buffer selectors separate from image properties, formats and exact hashes.
+
+Checks accept a named resource, a numeric pool element, IB, VB, a vertex or pixel texture or constant slot, and compute inputs and outputs. IB and VB checks keep geometry dispatch separate so that the same hash cannot fire twice. An IB-only ShaderRegex callback without a pattern or filter can be omitted when there are no buffer commands.
+
+### Capture filters
+
 Additional capture filters include `kind=indexed` or `kind=direct`, signed `base` for indexed draws, and decimal `instances`, `width`, `height` and `outputs`. The last is a colour attachment bit mask, so 3 selects slots 0 and 1. All filters must match. Unknown dimensions never match a size filter. Only the original exact filter combinations above permit manual suppression.
 
 Indexed and non-indexed indirect draws can use inline updates, fills or copies of known bytes in the same recording. A later overwrite of a copy source does not affect the copy. The same rule covers read-only vertex and uniform buffers. Padding between commands can remain unknown.

@@ -215,18 +215,24 @@ void Compiler::load_shader_rules(const File &f) {
         }
         if (rewrite) {unsupported("DXBC predicate");continue;}
         if (!fade && !single && actions.lines.empty() && !hasFilter) continue;
-        // The indexed entry point already performs the global IB check.
-        if (!fade && !single && !hasFilter && patterns.empty() && std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
-            auto [k,v]=pair_of(line);
-            return k.starts_with("if ") || k.starts_with("elif ") || k=="else" || k=="endif" ||
-                   (k=="checktextureoverride" && lower(v)=="ib");
-        })) continue;
+        // Geometry hashes are dispatched at the indexed entry point. Keep
+        // the authored conditions for separate buffer description checks.
+        const bool indexOnly=!fade && !single && !hasFilter && patterns.empty() &&
+            std::all_of(actions.lines.begin(),actions.lines.end(),[](const auto &line) {
+                auto [k,v]=pair_of(line);
+                return k.starts_with("if ") || k.starts_with("elif ") || k=="else" || k=="endif" ||
+                       (k=="checktextureoverride" && lower(v)=="ib");
+            });
         if (!actions.lines.empty() && !predicate.compositePoint) {
-            auto tag=std::to_string(program.predicates.size());
+            auto tag=indexOnly?"ib"+std::to_string(indexChecks.size()):std::to_string(program.predicates.size());
             predicate.commands.before=program.intern("#shader-pre"+tag);
             predicate.commands.after=program.intern("#shader-post"+tag);
             compile(predicate.commands.before,actions,f.dir);
             compile(predicate.commands.after,actions,f.dir,true);
+        }
+        if (indexOnly) {
+            indexChecks.push_back(std::move(predicate));
+            continue;
         }
         program.predicates.emplace_back(std::move(predicate));
         ++program.stats.shaderPredicates;

@@ -73,6 +73,8 @@ void Compiler::load_pool(const Section &s) {
 void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
     u32 hash=0;
     bool explicitHash=false;
+    bool buffer=false;
+    DrawTest bytes,stride;
     Trigger t{key};
     t.native=native;
     auto invalid=[&](const string &k) {
@@ -97,8 +99,13 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
             if (!t.format) return invalid(k);
         } else if (k=="match_type") {
             take(v,"d3d11_resource_dimension_");
-            if (v!="texture2d") return invalid(k);
-            t.image.required=true;
+            if (v=="buffer") buffer=true;
+            else if (v=="texture2d") t.image.required=true;
+            else return invalid(k);
+        } else if (k=="match_byte_width" || k=="match_stride") {
+            auto &rule=k=="match_byte_width"?bytes:stride;
+            if (!rule.parse(v,false)) return invalid(k);
+            buffer=true;
         } else if (k=="match_width" || k=="match_height" || k=="match_mips") {
             auto &test=k=="match_width"?t.image.width:k=="match_height"?t.image.height:t.image.mips;
             if (!test.parse(v,false)) return invalid(k);
@@ -109,9 +116,10 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
                  (k=="skeleton.observe" || k=="skeleton.lookup" || k=="skeleton.route"))) t.indexRule=true;
         else if (k=="commandlist\\efmiv1\\callback_component_drawcustom") ++program.stats.callbacks;
     }
-    if (!hash && ((!t.format && !t.image.required) || explicitHash)) return;
+    if (buffer && (explicitHash || t.format || t.image.required)) return invalid("mixed buffer selector");
+    if (!buffer && !hash && ((!t.format && !t.image.required) || explicitHash)) return;
     ++program.stats.overrides;
-    if (t.range.indices.op!=DrawTest::Any) {
+    if (!buffer && t.range.indices.op!=DrawTest::Any) {
         ++program.stats.selectors;
         t.indexRule=true;
         if (t.range.indices.op==DrawTest::Equal) t.count=t.range.indices.value;
@@ -136,7 +144,10 @@ void Compiler::load_override(const Section &s,Id key,const fs::path &dir) {
         compile(t.post,s,dir,true);
         program.lists.at(key).post=t.post;
     }
-    program.triggers[hash].push_back(t);
+    if (buffer) {
+        program.bufferRules.push_back({key,t.post,t.priority,t.range,bytes,stride,t.filter});
+        if (t.post || !program.lists.at(key).code.empty()) program.bufferCommands=true;
+    } else program.triggers[hash].push_back(t);
 }
 
 void Compiler::load_file(const File &f) {

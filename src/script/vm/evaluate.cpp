@@ -96,6 +96,8 @@ float Machine::read(Id id) {
             v.filter=v.data->filterLookup();
             v.data->filterLookup={};
         }
+        if (input && v.data && !v.data->image && !program.bufferRules.empty())
+            return program.buffer_filter(*v.data,input->arguments(),v.filter);
         return v.filter;
     }
     if (n=="nan") return NAN;

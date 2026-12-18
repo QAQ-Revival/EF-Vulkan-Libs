@@ -28,6 +28,7 @@ ef::View game_view(Bound b,VkDeviceSize length,u32 stride,int id,const CommandSt
     data->stride=stride;
     const auto serial=buf->second.serial;
     data->bufferSerial=serial;data->bindingOffset=b.offset;data->bindingLength=length;
+    data->bufferBytes=buf->second.size;
     data->argumentSource=!buf->second.gpuWritable && !(b.offset&3) &&
         (!buf->second.transferDst || (recording && buf->second.inlineTransfers));
     data->identify_game_view(serial,b.offset,length);
