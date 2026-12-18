@@ -8,7 +8,6 @@
 
 namespace ef {
 namespace {
-struct InputRange { std::span<const unsigned char> bytes; u32 packed{}; bool mapped{}; };
 struct OutputRange { View target; size_t offset, size; u32 padded{}; };
 
 // Preserve the number of records seen by GetDimensions and the unused
@@ -74,7 +73,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
             return false;
         }
     std::vector<VkDescriptorBufferInfo> infos;
-    std::vector<InputRange> inputs;
+    std::vector<DispatchInput> inputs;
     std::vector<OutputRange> outputs;
     ++serial;
     size_t cursor=0;
@@ -115,9 +114,36 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         }
         infos.push_back({nullptr,cursor,length});
         inputs.push_back({data,packed,v.data && v.data->mapped});
-        stats.inputBytes+=data.size();
         if (r.binding>=192) outputs.push_back({v,cursor,data.size(),packed?r.stride:0});
         cursor+=(length+255)&~size_t(255);
+    }
+    // When the source windows already have the shader layout, compare them
+    // before touching the mapped scratch allocation. A cache miss still
+    // saves the initial UAV before a shader can modify even one byte.
+    const bool candidate=k.slots.replayable && outputs.size()==1 && cursor<=(1u<<20);
+    const auto index=candidate?size_t(std::find_if(bindings.begin(),bindings.end(),
+        [](const auto &b){return b.binding>=192;})-bindings.begin()):SIZE_MAX;
+    bool prepared=false;
+    if (candidate && !cs.iterations.count) {
+        if (auto cached=recent.direct(k.pipeline,cs.groups,infos,inputs,cursor,index,k.parameters)) {
+            prepared=true;
+            ++stats.comparisons;
+            if (!cached->bytes.empty()) {
+                const auto &out=outputs.front();
+                if (cached->bytes.size()!=out.size) return false;
+                if (!cached->changed.empty()) {
+                    auto dst=out.target.write();
+                    if (dst.size()!=out.size) return false;
+                    for (auto [begin,length]:cached->changed) {
+                        std::memcpy(dst.data()+begin,cached->bytes.data()+begin,length);
+                        stats.replayBytes+=length;
+                    }
+                }
+                ++stats.directReplays;
+                ++stats.replays;
+                return true;
+            }
+        }
     }
     if (cursor && !allocate(cursor)) return false;
     clear_views();
@@ -139,6 +165,7 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         info.buffer=scratch;
         auto *dst=mapped+info.offset;
         const auto &[bytes,packed,deviceMapped]=inputs[i];
+        stats.inputBytes+=bytes.size();
         if (packed) copy_records(dst,r.stride,bytes.data(),packed,bytes.size()/packed);
         else {
             if (deviceMapped && !bytes.empty()) copy_mapped(dst,bytes.data(),bytes.size());
@@ -163,12 +190,11 @@ bool Kernels::Impl::dispatch(const std::filesystem::path &path,Compute &cs) {
         outputs.push_back({a,size_t(infos[*read].offset),a.size()});
         steps=cs.iterations.count;
     }
-    const bool remember=k.slots.replayable && outputs.size()==1 && cursor<=(1u<<20);
+    const bool remember=candidate && outputs.size()==1;
     bool reused=false;
-    if (remember) {
-        const auto output=std::find_if(bindings.begin(),bindings.end(),[](const auto &b){return b.binding>=192;});
+    if (remember && !prepared) {
         ++stats.comparisons;
-        reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,output-bindings.begin(),k.parameters);
+        reused=recent.prepare(k.pipeline,cs.groups,infos,scratch,mapped,cursor,index,k.parameters);
     }
     if (reused) ++stats.replays;
     else {

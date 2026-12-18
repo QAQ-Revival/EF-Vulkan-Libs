@@ -229,7 +229,9 @@ ef_audit.exe <Mods> --text-probe
 
 The scene uses synthetic 3840×2160 inputs, including colour, shadow, depth and single-target passes, paired instances in both orders, solo intervals, the slash menu toggle and focus changes. The actual reload worker rebuilds the script tree between two identical runs. No settings are saved. A failed draw, a missing texture, a group with no solo packets or a different frame summary after reload fails the check.
 
-Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names the remaining GPU dispatches. File image bytes cover only the runtime's file texture cache.
+Each summary includes packet ranges, selected material metadata, script decisions and overlay counts. The optional steady interval measures script and compute wall time, including the cost of collecting the summaries. Its percentiles exclude game rendering, presentation and frame generation. The final untimed step names any remaining GPU dispatches or CPU result copies. File image bytes cover only the runtime's file texture cache.
+
+For deterministic single-output computations, `hostReplays` counts hits verified directly against CPU data before staging. `hostCopy` counts the bytes restored from the cached result, including any unchanged bytes in the same 256-byte blocks. More than 16 separate runs use a full copy. The interval log reports this work as `replayCopyKB/frame`. It excludes any allocation copies needed to preserve older snapshots. A hit still requires the complete initial output and all relevant inputs to match. Mapped, padded or repacked data follows the existing staging path.
 
 `--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
 

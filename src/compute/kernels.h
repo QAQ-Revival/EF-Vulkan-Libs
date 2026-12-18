@@ -23,6 +23,7 @@ struct ComputeStats {
     uint64_t staticUploads{},staticHits{},staticBytesSaved{};
     uint64_t sparseUploads{},sparseHits{},sparseBytesSaved{};
     uint64_t inputBytes{},trimmedBytes{},replays{},comparisons{};
+    uint64_t directReplays{},replayBytes{};
     uint64_t batches{},mergedDispatches{},localBatches{};
     uint64_t samples{},sampledWaitNs{};
     uint64_t compiled{},shared{},compileNs{},pipelineNs{},decodeNs{},decoded{};

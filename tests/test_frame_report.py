@@ -106,15 +106,16 @@ class FrameReportTests(unittest.TestCase):
                  "slowest frame=54 intervalMs=380 gamePipelineMs=32 setupMs=8 firstDrawMs=1\n"
                  "compute samples=2 GPU us/sample=50 CPU fence us/sample=100\n"
                  "compute CPU ms/frame submit=.25 fence=.5 imageFence=.2 core=4 readback=.1 "
-                 "readbackKB=8 interval GPU=6 inputKB/frame=12\n")
+                 "readbackKB=8 interval GPU=6 hostReplays=31 replayCopyKB/frame=3.5 inputKB/frame=12\n")
         second = ("slowest frame=302 intervalMs=220 gamePipelineMs=79 setupMs=1 firstDrawMs=10 "
                   "gameCache=4 privateCache=6 editedPrivate=5 editedOnlyMs=72 mixedMs=4\n"
                   "compute samples=6 GPU us/sample=10 CPU fence us/sample=20\n"
-                  "compute CPU ms/frame submit=0 fence=0 core=1 readback=0 readbackKB=4 interval GPU=0\n")
+                  "compute CPU ms/frame submit=0 fence=0 core=1 readback=0 readbackKB=4 interval GPU=0 hostReplays=19 replayCopyKB/frame=1.5\n")
         session, = parse(HEADER + window(100, 10, extra=first) + window(300, 15, p99=200, extra=second))
         a, b = session.windows
         self.assertEqual(b["graphics_setup_ms"], 0)
         self.assertEqual(a["compute_input_kb_f"], 12)
+        self.assertEqual((a["host_replays"], a["replay_copy_kb_f"]), (31, 3.5))
         self.assertEqual(a["lock_ms_f"], 4e-5)
         s = report.summarize(session.windows)
         self.assertEqual((s["fps"], s["presents_s"]), (16, 32))
@@ -126,6 +127,7 @@ class FrameReportTests(unittest.TestCase):
         self.assertEqual((s["pipeline_gameCache"], s["pipeline_privateCache"], s["pipeline_editedPrivate"]), (4, 6, 5))
         self.assertNotIn("slowest_editedOnlyMs", s)
         self.assertEqual((s["gpu_dispatches"], s["gpu_us_sample"]), (6, 20))
+        self.assertEqual((s["host_replays"], s["replay_copy_kb_f"]), (50, 2))
         self.assertEqual((s["core_ms_f"], s["readback_kb_f"]), (1.75, 5))
         self.assertEqual((s["worst_window"], s["worst_p99_ms"]), (2, 200))
         self.assertNotIn("p99_ms", s)

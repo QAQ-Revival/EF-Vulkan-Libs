@@ -170,6 +170,7 @@ void log_frame() {
            <<" cpuWeighted="<<compute.cpuWeighted<<" gpuWeighted="<<compute.gpuWeighted
            <<" cpuShape="<<compute.cpuShape<<" zeroShape="<<compute.zeroShape<<" gpuShape="<<compute.gpuShape
            <<" repacked="<<compute.repacked<<" reusedDispatches="<<compute.replays<<"/"<<compute.comparisons
+           <<" hostReplays="<<compute.directReplays<<" replayCopyKB/frame="<<compute.replayBytes*perFrame/1024
            <<" staticUploads="<<compute.staticUploads<<" staticHits="<<compute.staticHits
            <<" savedKB/frame="<<compute.staticBytesSaved*perFrame/1024
            <<" sparseUploads="<<compute.sparseUploads<<" sparseHits="<<compute.sparseHits

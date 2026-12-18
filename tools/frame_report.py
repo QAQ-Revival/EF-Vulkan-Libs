@@ -118,6 +118,7 @@ def add_line(row, line):
             "submit": "submit_ms_f", "fence": "fence_ms_f", "imageFence": "image_fence_ms_f",
             "core": "core_ms_f", "readback": "readback_ms_f", "readbackKB": "readback_kb_f",
             "inputKB/frame": "compute_input_kb_f", "GPU": "gpu_dispatches", "images": "compute_images",
+            "hostReplays": "host_replays", "replayCopyKB/frame": "replay_copy_kb_f",
             "small": "small", "cpuHead": "cpu_head", "gpuHead": "gpu_head",
             "cpuWeighted": "cpu_weighted", "gpuWeighted": "gpu_weighted",
             "cpuShape": "cpu_shape", "zeroShape": "zero_shape", "gpuShape": "gpu_shape",
@@ -268,7 +269,7 @@ def summarize(rows):
     summarize_events(out, rows)
     totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
-              "lock_waits", "gpu_dispatches", "texture_hash_ms", "texture_hash_kb",
+              "lock_waits", "gpu_dispatches", "host_replays", "texture_hash_ms", "texture_hash_kb",
               "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted")
     for key in totals:
         if key in common:
@@ -349,6 +350,7 @@ def table(report, summary_only):
                    "p50_ms", "p95_ms", "p99_ms", "graphics_setup_ms", "patch_ms",
                    "core_ms_f", "submit_ms_f", "fence_ms_f", "image_fence_ms_f",
                    "lock_ms_f", "lock_max_ms", "upload_kb_f", "compute_input_kb_f", "readback_kb_f",
+                   "host_replays", "replay_copy_kb_f",
                    "readback_ms_f", "fallback", "errors", "patchFailures", "reset")
         if "variants_createMs" in s:
             columns += ("variants_built", "variants_failed", "variants_createMs", "variants_longestMs")
@@ -372,7 +374,7 @@ def table(report, summary_only):
     for label, keys in (
         ("Summary", "windows start_s end_s seconds frames fps presents_s worst_window worst_p99_ms"),
         ("Setup", "graphics_setup_ms patch_ms graphics_ms_s hlsl_ms compute_pipelines_ms decode_ms"),
-        ("Compute", "gpu_dispatches submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
+        ("Compute", "gpu_dispatches host_replays replay_copy_kb_f submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
         ("Transfers", "upload_kb_f reused_block_kb_f buffer_refs ref_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
         ("Weighted", "cpu_weighted gpu_weighted"),
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),

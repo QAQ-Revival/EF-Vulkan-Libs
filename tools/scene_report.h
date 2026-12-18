@@ -216,6 +216,7 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
             std::cout<<(moving?"Moving ":"Steady ")<<round<<" frames="<<steady<<" p50Ms="<<ms(50)<<" p95Ms="<<ms(95)
                      <<" p99Ms="<<ms(99)<<" maxMs="<<times.back()<<" GPU="<<t.dispatches
                      <<" reused="<<t.replays<<" compared="<<t.comparisons<<" staged="<<t.inputBytes
+                     <<" hostReplays="<<t.directReplays<<" hostCopy="<<t.replayBytes
                      <<" readback="<<t.readbackBytes<<" waitMs="<<(t.waitNs+t.imageWaitNs)/1e6
                      <<" fileImages="<<t.fileBytes<<" peakImages="<<t.peakFileBytes<<std::endl;
         }
@@ -238,10 +239,11 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
         scripts.set_dispatch([&](auto &file,auto &cs) {
             const auto result=kernels.execute(file,cs);
             const auto t=kernels.take_stats();
-            if (t.dispatches || t.readbackBytes) {
+            if (t.dispatches || t.readbackBytes || t.directReplays) {
                 std::cout<<"Dispatch "<<file.filename().string()<<" groups="<<cs.groups[0]<<','
                          <<cs.groups[1]<<','<<cs.groups[2]<<" GPU="<<t.dispatches<<" reused="<<t.replays
-                         <<" staged="<<t.inputBytes<<" readback="<<t.readbackBytes<<'\n';
+                         <<" staged="<<t.inputBytes<<" readback="<<t.readbackBytes
+                         <<" hostReplays="<<t.directReplays<<" hostCopy="<<t.replayBytes<<'\n';
             }
             return result;
         });
