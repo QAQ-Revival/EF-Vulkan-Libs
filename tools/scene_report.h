@@ -122,11 +122,11 @@ inline SceneResult scene_step(Scripts &scripts,const std::vector<SceneGroup> &gr
 // persistence target. Compare packets, not the driver's timing or object IDs.
 inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::span<wchar_t *> paths) {
     u32 steady=0;
-    bool indirect=false,moving=false;
+    bool indirect=false,moving=false,every=false;
     while (!paths.empty()) {
         const std::wstring_view option=paths.front();
-        if (option==L"--indirect" && !indirect) {
-            indirect=true;
+        if ((option==L"--indirect" && !indirect) || (option==L"--frames" && !every)) {
+            (option==L"--indirect"?indirect:every)=true;
             paths=paths.subspan(1);
             continue;
         }
@@ -201,7 +201,8 @@ inline int scene_report(const std::filesystem::path &mods,Kernels &kernels,std::
                     <<baseline[frame].digest<<" actual="<<step.digest<<std::dec<<'\n';
             }
             if (step.failed || step.missing) ok=false;
-            if (frame>=warm && frame+1<warm+steady && !step.failed && !step.missing) continue;
+            // --frames prints every steady or motion frame, for comparing two runs frame by frame.
+            if (!every && frame>=warm && frame+1<warm+steady && !step.failed && !step.missing) continue;
             std::cout<<"Frame "<<frame<<" group="<<int(event.group)<<" outputs="<<(active?"multi":std::to_string(event.outputs))
                      <<" instances="<<(event.paired?2:1)<<" inputs="<<step.inputs<<" packets="<<step.packets
                      <<" skips="<<step.skipped<<" errors="<<step.failed<<" missing="<<step.missing

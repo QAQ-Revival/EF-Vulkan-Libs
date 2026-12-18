@@ -311,6 +311,8 @@ Each summary includes packet ranges, selected material metadata, script decision
 
 For deterministic single-output computations, `hostReplays` counts hits verified directly against CPU data before staging. `hostCopy` counts the bytes restored from the cached result, including any unchanged bytes in the same 256-byte blocks. More than 16 separate runs use a full copy. The interval log reports this work as `replayCopyKB/frame`. It excludes any allocation copies needed to preserve older snapshots. A hit still requires the complete initial output and all relevant inputs to match. Mapped, padded or repacked data follows the existing staging path.
 
+`--frames` prints a `Frame` line with its digest for every steady or motion frame, not only the warm-up frames and the last one, so two runs (for example before and after editing a pack) can be compared frame by frame.
+
 `--indirect` replays the same synthetic scene with decoded indirect arguments. Compare the frame summaries with the ordinary run to detect scripts that deliberately or accidentally exclude indirect calls. This mode does not fabricate arguments for unreadable game buffers.
 
 `--motion=N` replaces the steady interval with N animated frames. A 96-frame cycle includes two instances swapping order, single-instance intervals, four missed frames per group and a focus change. The simulation moves roots and supplies matching current and previous matrix translations. Each frame visits the selected ranges in four passes, with output masks 0, 31, 1 and 3. These model depth-only drawing, a 2048-square target, a half-size colour target and the full 4K colour target. Each pass has a distinct pose identifier.
