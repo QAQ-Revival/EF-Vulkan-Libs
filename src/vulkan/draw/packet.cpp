@@ -22,10 +22,8 @@ static Bound geometry(VkCommandBuffer cmd,const ef::View &v,Upload **cached=null
     std::shared_ptr<Upload> gpu;
     auto &cache=rt->meshes;
     if (!v.data->file.empty() && !v.data->revision) {
-        auto &file=rt->uploads[v.data->file];
-        if (!file && v.data->load()) file=mesh_upload(*v.data);
-        if (!file) return {};
-        gpu=file;
+        gpu=rt->uploads.get(*v.data,mesh_upload);
+        if (!gpu) return {};
     } else gpu=cache.find(v,rt->frame,mesh_upload);
     if (!gpu) {
         const auto before=rt->metrics.streamBytes;

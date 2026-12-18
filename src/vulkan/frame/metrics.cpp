@@ -158,7 +158,11 @@ void log_frame() {
     rt->log<<"mesh hits="<<std::exchange(mesh.hits,0ull)<<" residentKB="<<mesh.bytes/1024
            <<" residentUploadKB/frame="<<std::exchange(mesh.uploaded,0ull)*perFrame/1024
            <<" streamedKB/frame="<<std::exchange(mesh.streamed,0ull)*perFrame/1024
-           <<" indexHits="<<std::exchange(mesh.indexHits,0ull)<<" scans="<<std::exchange(mesh.indexChecks,0ull)<<std::endl;
+           <<" indexHits="<<std::exchange(mesh.indexHits,0ull)<<" scans="<<std::exchange(mesh.indexChecks,0ull)
+           <<" fileUploadKB="<<std::exchange(rt->uploads.uploaded,0ull)/1024
+           <<" reloadHits="<<std::exchange(rt->uploads.reused,0ull)
+           <<" reloadSavedKB="<<std::exchange(rt->uploads.savedBytes,0ull)/1024
+           <<" reloadChanged="<<std::exchange(rt->uploads.changed,0ull)<<std::endl;
     const auto coreNs=rt->scripts.stats().coreNs;
     const auto previous=std::exchange(rt->metrics.lastCoreNs,coreNs);
     rt->log<<"compute CPU ms/frame submit="<<compute.submitNs*perFrame/1e6

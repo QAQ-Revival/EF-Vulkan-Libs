@@ -45,7 +45,7 @@ void reload_scripts(bool pressed) {
     rt->uiProbe.configure(rt->base,rt->log);
     rt->hunting.configure(rt->base,rt->log);
     // Every buffer already recorded remains pinned to its own command buffer.
-    rt->uploads.clear();
+    rt->uploads.reload(rt->frame);
     rt->meshes={};
     const auto &stats=rt->scripts.stats();
     uid::configure(rt->base,rt->scripts,rt->log);

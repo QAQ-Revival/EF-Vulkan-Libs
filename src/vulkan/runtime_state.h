@@ -6,6 +6,7 @@
 #include "compute/kernels.h"
 #include "draw/graphics_cache.h"
 #include "draw/mesh_cache.h"
+#include "draw/file_meshes.h"
 #include "draw/state.h"
 #include "frame/activity.h"
 #include "frame/frame_clock.h"
@@ -41,7 +42,7 @@ struct Runtime {
     UiProbe uiProbe;
     Hunting hunting;
     ef::Kernels kernels;
-    std::map<fs::path, std::shared_ptr<Upload>> uploads;
+    ef::FileMeshes<Upload> uploads;
     ef::MeshCache<Upload> meshes;
     std::unordered_map<VkBuffer, Region> buffers;
     std::unordered_map<VkDeviceMemory, Mapping> mapped;

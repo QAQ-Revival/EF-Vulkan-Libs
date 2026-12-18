@@ -30,6 +30,14 @@ def parse(data):
 
 
 class FrameReportTests(unittest.TestCase):
+    def test_mesh_uploads_are_counted_once_per_interval_and_separate_from_shader_reuse(self):
+        metrics = ("mesh hits=10 scans=1 fileUploadKB=7 reloadHits=2 reloadSavedKB=12 reloadChanged=1\n"
+                   "setup interval ms HLSL=0 reloadHits=206\n")
+        session, = parse(HEADER + window(extra=metrics) + window(extra=metrics))
+        totals = report.summarize(session.windows)
+        self.assertEqual((totals["mesh_upload_kb"], totals["mesh_saved_kb"]), (14, 24))
+        self.assertEqual((totals["mesh_reuses"], totals["mesh_changes"], totals["reload_hits"]), (4, 2, 412))
+
     def test_auxiliary_glow_and_alternate_uv_are_separate_from_bound_glow(self):
         old = "nativeDraws=8 nativeGlow=4 unavailableGlow=3\n"
         new = ("nativeDraws=8 nativeGlow=4 unavailableGlow=2 glowAuxiliary=1 "

@@ -636,6 +636,9 @@ ${end} = OpLabel\n
     auto oldPipeline=savedLayout.script.get(false,false);
     std::weak_ptr oldOwner=savedLayout.scriptOwners[0];
     CHECK(oldPipeline && !oldOwner.expired());
+    auto &meshFiles=ef::vk::rt->uploads;
+    CHECK(meshFiles.uploaded>0);
+    meshFiles.reload(ef::vk::rt->frame);
     ef::vk::reload_graphics(false);
     CHECK(savedLayout.script.get(false,false)==oldPipeline);
     ef::vk::reload_graphics(true);
@@ -772,6 +775,8 @@ ${end} = OpLabel\n
     VK(QueueSubmit(queue,1,&submit,VK_NULL_HANDLE));
     VK(vkQueueWaitIdle(queue));
     CHECK(glow.check(d));
+    CHECK(meshFiles.reused && meshFiles.savedBytes);
+    std::cout<<"Reloaded meshes="<<meshFiles.reused<<" savedBytes="<<meshFiles.savedBytes<<'\n';
     CHECK(blendReadback.check(d));
     CHECK(metrics.builtVariants && !metrics.failedVariants);
     CHECK(metrics.indirectCalls==4 && metrics.indirectDraws==4 && !metrics.indirectUnresolved);

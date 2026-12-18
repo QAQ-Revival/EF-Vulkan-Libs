@@ -1,4 +1,5 @@
 #include "compute/file_textures.h"
+#include "vulkan/draw/file_meshes.h"
 #include "vulkan/frame/memory_budget.h"
 #include "vulkan/api.h"
 #include <cstring>
@@ -15,6 +16,49 @@ std::shared_ptr<Texture> image() {
     t->format=VK_FORMAT_R8G8B8A8_UNORM;
     t->allocation=64*MiB;
     return t;
+}
+
+int reload_meshes() {
+    struct Mesh { Bytes bytes; unsigned maximum{}; };
+    FileMeshes<Mesh> files;
+    namespace fs=std::filesystem;
+    const auto dir=fs::absolute("residency-case");
+    fs::create_directories(dir);
+    const auto path=dir/"mesh.vb";
+    auto write=[&](const char *text){std::ofstream(path,std::ios::binary)<<text;};
+    auto create=[](const Data &data){return std::make_shared<Mesh>(*data.bytes);};
+    write("abc");
+    const auto stamp=fs::last_write_time(path);
+    Data first,alias,again,updated,missing;
+    first.file=alias.file=again.file=updated.file=missing.file=path;
+    auto pinned=files.get(first,create);
+    CHECK(pinned && files.get(alias,create)==pinned && !alias.bytes);
+    pinned->maximum=42;
+    files.reload(100);
+    auto same=files.get(again,create);
+    CHECK(same==pinned && same->maximum==42 && files.reused==1 && files.savedBytes==3);
+    CHECK(files.get(again,create)==pinned && files.reused==1);
+    files.reload(150);
+    write("abd");
+    fs::last_write_time(path,stamp);
+    auto current=files.get(updated,create);
+    CHECK(current && current!=pinned && files.changed==1 && files.uploaded==6 && !current->maximum);
+    CHECK(current->bytes.back()=='d' && pinned->bytes.back()=='c');
+    files.reload(200);
+    write("");
+    CHECK(!files.get(missing,create));
+    std::weak_ptr stale=current;
+    current.reset();
+    files.expire(201,false); CHECK(!stale.expired());
+    files.expire(202,true); CHECK(stale.expired());
+    write("new");
+    auto fresh=files.get(missing,create);
+    CHECK(fresh && fresh->bytes.front()=='n');
+    files.reload(210);
+    stale=fresh;fresh.reset();
+    files.expire(330,false);
+    CHECK(stale.expired() && pinned->maximum==42);
+    return 0;
 }
 
 int reload_images() {
@@ -133,6 +177,7 @@ int main() {
     files.clear();
 
     CHECK(!reload_images());
+    CHECK(!reload_meshes());
     vk::MemoryBudget budget;
     VkPhysicalDeviceMemoryProperties props{};
     props.memoryHeapCount=3;

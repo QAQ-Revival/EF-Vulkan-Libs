@@ -179,6 +179,7 @@ void end_frame(char boundary) {
     ++rt->frame;
     if (capture && !rt->metrics.sampleStart) rt->metrics.sampleStart=rt->frame;
     rt->meshes.expire(rt->frame);
+    rt->uploads.expire(rt->frame,rt->budget.limit && rt->budget.usage>=rt->budget.limit-rt->budget.limit/10);
     rt->kernels.advance_images(GetTickCount64());
     Timing::Measure timer{rt->metrics.uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }

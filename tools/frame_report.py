@@ -128,7 +128,9 @@ def add_line(row, line):
         copy_values(row, values, {"samples": "compute_samples", "gpu_us": "gpu_us_sample", "wait_us": "fence_us_sample"})
     elif line.startswith("mesh hits="):
         copy_values(row, numbers(line), {"residentUploadKB/frame": "resident_upload_kb_f",
-                                         "streamedKB/frame": "streamed_kb_f", "residentKB": "resident_kb"})
+                                         "streamedKB/frame": "streamed_kb_f", "residentKB": "resident_kb",
+                                         "fileUploadKB": "mesh_upload_kb", "reloadHits": "mesh_reuses",
+                                         "reloadSavedKB": "mesh_saved_kb", "reloadChanged": "mesh_changes"})
     elif line.startswith("texture uploads "):
         copy_values(row, numbers(line), {"KB": "texture_hash_kb", "ms": "texture_hash_ms", "views": "restored_views"})
     elif line.startswith("snapshot hits="):
@@ -270,7 +272,8 @@ def summarize(rows):
     totals = ("presents", "fallback", "errors", "dispatches", "unavailableTextures", "patchFailures",
               "reloads", "graphics_setup_ms", "patch_ms", "hlsl_ms", "decode_ms", "compute_pipelines_ms",
               "lock_waits", "gpu_dispatches", "host_replays", "texture_hash_ms", "texture_hash_kb",
-              "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted")
+              "cpu_shape", "zero_shape", "gpu_shape", "buffer_refs", "cpu_weighted", "gpu_weighted",
+              "mesh_upload_kb", "mesh_reuses", "mesh_saved_kb", "mesh_changes")
     for key in totals:
         if key in common:
             out[key] = sum(r[key] for r in rows)
@@ -377,6 +380,7 @@ def table(report, summary_only):
         ("Compute", "gpu_dispatches host_replays replay_copy_kb_f submit_ms_f fence_ms_f image_fence_ms_f core_ms_f readback_ms_f"),
         ("Transfers", "upload_kb_f reused_block_kb_f buffer_refs ref_kb_f compute_input_kb_f readback_kb_f lock_waits lock_ms_f lock_max_ms"),
         ("Weighted", "cpu_weighted gpu_weighted"),
+        ("File meshes", "mesh_upload_kb mesh_reuses mesh_saved_kb mesh_changes"),
         ("Health", "fallback max_fallback_packs errors zero_new_errors patchFailures reloads counter_resets"),
         ("Variants", "variants_deferred variants_immediate variants_candidates variants_built variants_failed variants_createMs variants_longestMs variants_firstDrawMs variants_firstPatchMs"),
         ("Slowest", "slowest_frame slowest_intervalMs slowest_gamePipelineMs slowest_setupMs slowest_firstDrawMs"),
@@ -386,6 +390,8 @@ def table(report, summary_only):
         if label == "Variants" and "variants_built" not in s:
             continue
         if label == "Weighted" and "cpu_weighted" not in s:
+            continue
+        if label == "File meshes" and "mesh_upload_kb" not in s:
             continue
         if label == "Slowest" and "slowest_intervalMs" not in s:
             continue
