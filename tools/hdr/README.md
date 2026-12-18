@@ -61,6 +61,22 @@ Use the exact `pair` fields printed by the tool. Compare a diffuse reference and
 
 The input contrast lower bound is the brighter region's lower bound divided by the dimmer region's upper bound. The output upper bound uses the opposite extremes. When the latter is strictly smaller and the input highlights are separable above the diffuse reference, the result is `reduced-highlight-separation`. This does not establish clipping, a particular curve, absolute luminance or HDR output capability.
 
+## Measured luminance
+
+Version 0.1.0.211 can record [anonymous histograms](../../docs/draw-analysis.md#luminance-summaries) of the images that small screen passes read. Summarise them without annotations.
+
+```sh
+python -B tools/hdr/luminance.py capture.log --text
+python -B tools/hdr/luminance.py capture.log --frame 8
+python -B -m unittest discover -s tests -p test_hdr_luminance.py
+```
+
+A row is `extended` when a float RGB format actually held a component above 1.0. `above1` is the share of valid texels whose largest component reached 1.0. The three quantiles are upper bucket edges of weighted luminance, in stops relative to 1.0.
+
+A pair joins the input of one pass with the next reading of that pass's own colour output in the same frame. `confines-to-unity` means an extended input and an output that stayed at or below 1.0. This marks the pass as a mapping candidate and shows that its input kept highlight values in that frame. It cannot separate tone mapping from a clamp, a threshold or a mask. Read the saved fragment program and check the pass with the [review](#pass-review) before assigning a role. An output that nobody read again, such as the swapchain image, has no pair.
+
+Values are raw view results. An sRGB view returns linear values, a UNORM view of encoded content returns encoded values, and exposure applied inside the consumer is not included. Compare several scenes, including a bright sky and a dark interior, before estimating a reference white.
+
 ## Minimum evidence still missing
 
 The runtime records incoming bindings in recording order. Filtered captures can report zero dropped rows. Graphics descriptors may be unused, dynamically indexed or writable. A frame-level present cannot resolve command-buffer ordering, generated frames, hidden copies or cross-queue dependencies.

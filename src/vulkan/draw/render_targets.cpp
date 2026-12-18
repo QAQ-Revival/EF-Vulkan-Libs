@@ -93,6 +93,7 @@ static void begin_pass(VkCommandBuffer cmd,const VkRenderPassBeginInfo &info,boo
     }
     state.passScope.begin(stored,info.renderArea);
     state.probePass=state.probePrimary && direct && !info.pNext;
+    state.measurePass=state.compute!=nullptr;
     state.passScope.direct=store && original!=rt->desc.passes.end() &&
         original->second->subpasses.size()==1;
 }
@@ -113,6 +114,8 @@ void onCmdBeginRendering(PFN_vkCmdBeginRendering next,VkCommandBuffer cmd,const 
         s.poseGates.begin(!i->flags && !i->viewMask);
         s.passScope.begin(ttl::StoredTargets::dynamic(*i),i->renderArea);
         s.probePass=s.probePrimary && !i->flags && !i->pNext && !i->viewMask;
+        // A suspended pass continues in another recording.
+        s.measurePass=s.compute && !(i->flags&VK_RENDERING_SUSPENDING_BIT);
         s.passScope.direct=!i->flags && !i->viewMask && !i->pNext && i->layerCount==1 &&
             !i->pStencilAttachment && i->colorAttachmentCount==1 && i->pColorAttachments &&
             !i->pColorAttachments[0].pNext && !i->pColorAttachments[0].resolveMode;

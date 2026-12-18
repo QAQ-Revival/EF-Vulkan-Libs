@@ -65,6 +65,8 @@ void stage(std::ostream &out,const CommandState &s,const Interface &shader,const
 }
 }
 
+void describe_image(std::ostream &out,VkImageView view) {image(out,view);}
+
 bool Hunting::append(const CommandState &s,const GraphicsPipeline &p,const DrawEvent &e,bool skip) {
     // Only append() implies a manual capture. active() also includes
     // suppression by itself, which must never start image enumeration.

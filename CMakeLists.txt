@@ -186,6 +186,8 @@ add_library(efruntime STATIC
   src/vulkan/analysis/resources.cpp
   src/vulkan/analysis/colour_output.cpp src/vulkan/analysis/colour_output.h
   src/vulkan/analysis/indirect_capture.cpp src/vulkan/analysis/indirect_capture.h
+  src/vulkan/analysis/luminance_capture.cpp src/vulkan/analysis/luminance_capture.h
+  src/vulkan/analysis/luminance_shader.h
   src/vulkan/command_buffers.cpp
   src/vulkan/device.cpp
   src/vulkan/hooks.h
@@ -508,7 +510,7 @@ if(EF_GPU_TEST)
   target_link_libraries(shader_declarations_tests PRIVATE efruntime d3dcompiler)
   add_test(NAME shader_declarations COMMAND shader_declarations_tests)
   add_executable(gpu_tests tests/gpu.cpp tests/gpu_texel_fixture.h tests/glow_fixture.h tests/pose_gate_fixture.h tests/gpu_depth_fixture.h
-    tests/indirect_capture_fixture.h tests/shader_override_fixture.h
+    tests/indirect_capture_fixture.h tests/luminance_fixture.h tests/shader_override_fixture.h
     tests/target_binding_fixture.h
     tests/private_pass_fixture.h
     tests/gpu_blend_fixture.h tests/gpu_mesh_uv.h tests/mask_fixture.h tests/fade_fixture.h)

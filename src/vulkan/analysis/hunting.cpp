@@ -23,7 +23,7 @@ template<class T> bool number(std::string_view text,T &value,int base) {
 DrawSelector DrawSelector::parse(std::string_view text) {
     DrawSelector result,invalid;
     invalid.valid=false;
-    bool header=false,enabled=false,frames=false,arguments=false;
+    bool header=false,enabled=false,frames=false,arguments=false,luminance=false,shaders=false;
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
     while (!text.empty()) {
         auto end=text.find('\n');
@@ -42,6 +42,12 @@ DrawSelector DrawSelector::parse(std::string_view text) {
         } else if (name=="arguments" && !arguments && (value=="0" || value=="1")) {
             result.readArguments=value=="1";
             arguments=true;
+        } else if (name=="luminance" && !luminance && (value=="0" || value=="1")) {
+            result.luminance=value=="1";
+            luminance=true;
+        } else if (name=="shaders" && !shaders && (value=="0" || value=="1")) {
+            result.shaders=value=="1";
+            shaders=true;
         } else if (name=="frames" && !frames) {
             if (!number(value,result.frames,10) || !result.frames || result.frames>4) return invalid;
             frames=true;
@@ -63,15 +69,17 @@ DrawSelector DrawSelector::parse(std::string_view text) {
     }
     if (result.indexed==false && (result.ib || result.base)) return invalid;
     if (result.temporary && (!result.enabled || !frames || result.frames!=1 ||
-        result.readArguments || result.filtered())) return invalid;
+        result.readArguments || result.luminance || result.shaders || result.filtered())) return invalid;
     if (result.instances==0 || result.width==0 || result.height==0 || result.outputs>255u) return invalid;
     return enabled?result:invalid;
 }
 
 void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     snapshot.store(false,std::memory_order_relaxed);
-    sampled=0;
+    measure.store(false,std::memory_order_relaxed);
+    sampled=measured=0;
     filter={};previous=suppress=false;remaining=seen=recorded=dropped=0;pending=0;rows.clear();plain.store(false);
+    remarks.clear();
     inspected=unresolved=0;uninspected=0;
     request={};
     const auto path=base/"ef-vulkan-hunting.ini";
@@ -88,8 +96,10 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
         if (!request.arm(path,{bytes,count})) {filter={};filter.valid=false;}
     }
     snapshot.store(filter.valid && filter.enabled && filter.readArguments,std::memory_order_relaxed);
+    measure.store(filter.valid && filter.enabled && filter.luminance,std::memory_order_relaxed);
     if (!filter.valid) log<<"Hunting disabled, invalid settings\n";
-    else if (filter.enabled) log<<"Hunting enabled frames="<<filter.frames<<" canSkip="<<filter.specific()<<'\n';
+    else if (filter.enabled) log<<"Hunting enabled frames="<<filter.frames<<" canSkip="<<filter.specific()
+                                <<" luminance="<<filter.luminance<<" shaders="<<filter.shaders<<'\n';
 }
 
 void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool hide) {
@@ -99,20 +109,20 @@ void Hunting::advance(u32 frame,std::ostream &log,bool focused,bool capture,bool
         if (focused) {
             log<<"hunt begin frame="<<frame<<" matches="<<seen<<" records="<<recorded<<" dropped="<<dropped
                <<" unresolvedIndirect="<<unresolved<<" uninspected="<<uninspected<<" filtered="<<filter.filtered()<<'\n'
-               <<rows<<"hunt end frame="<<frame<<std::endl;
+               <<rows<<remarks<<"hunt end frame="<<frame<<std::endl;
             --remaining;
             if (filter.temporary) {
                 filter.enabled=false;
                 plain.store(false,std::memory_order_relaxed);
-                rows.clear();
+                rows.clear();remarks.clear();
                 const bool removed=log.good() && request.consume();
                 request={};
                 log<<"Hunting single frame finished, temporary settings "<<(removed?"removed":"retained")<<std::endl;
                 return;
             }
         } else remaining=0;
-        rows.clear();seen=recorded=dropped=0;
-        inspected=unresolved=sampled=0;uninspected=0;
+        rows.clear();remarks.clear();seen=recorded=dropped=0;
+        inspected=unresolved=sampled=measured=0;uninspected=0;
     }
     if (focused && capture && !previous) remaining=filter.frames;
     previous=filter.temporary?!focused || capture:focused && capture;
@@ -142,7 +152,7 @@ bool DrawSelector::matches(const CommandState &s,const GraphicsPipeline &p) cons
     return (!width || *width==extent.width) && (!height || *height==extent.height);
 }
 
-bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receipt) {
+bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receipt,VkCommandBuffer cmd) {
     if (receipt) *receipt=0;
     if (!candidate(e.count,e.first,e.start) || (filter.ib && filter.ib!=e.hash)) return false;
     if ((filter.instances && *filter.instances!=e.instances) || (filter.indexed && *filter.indexed!=e.indexed) ||
@@ -161,6 +171,8 @@ bool Hunting::consider(const CommandState &s,const DrawEvent &e,uint64_t *receip
                 if (!append(s,p,e,skip)) {++dropped;return skip;}
                 ++recorded;
                 if (receipt && !skip) *receipt=pending=++sequence;
+                if (cmd && !skip && filter.luminance) request_luminance(cmd,s,p,e,seen);
+                if (cmd && !skip && filter.shaders) save_fragment(p,e);
             }
             catch (...) {++dropped;}
         }
@@ -182,7 +194,7 @@ void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 inst
         auto state=rt->commands.find(cmd);
         if (state!=rt->commands.end()) {
             uint64_t receipt{};
-            if (hunt && rt->hunting.consider(state->second,{count,instances,first,start,0,false,{},indirect},&receipt)) return;
+            if (hunt && rt->hunting.consider(state->second,{count,instances,first,start,0,false,{},indirect},&receipt,cmd)) return;
             if (scripted && vertex_draw(cmd,state->second,count,instances,first,start,receipt,indirect!=0)) return;
             if (receipt) rt->hunting.resolve(receipt,{"original"});
             if (watch) observe_depth_copy(cmd,state->second);

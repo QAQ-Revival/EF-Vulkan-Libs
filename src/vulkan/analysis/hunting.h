@@ -1,6 +1,7 @@
 #pragma once
 #include "efmi/rules.h"
 #include "temporary_capture.h"
+#include <vulkan/vulkan.h>
 #include <atomic>
 #include <filesystem>
 #include <iosfwd>
@@ -15,7 +16,7 @@ struct DrawSelector {
     std::optional<int> base;
     std::optional<bool> indexed;
     bool enabled{};
-    bool readArguments{},temporary{};
+    bool readArguments{},temporary{},luminance{},shaders{};
     unsigned frames=1;
     bool valid=true;
     bool specific() const {return (ib && count && first) || (vs && ps && count);}
@@ -49,12 +50,14 @@ class Hunting {
     TemporaryCapture request;
     bool previous{},suppress{};
     unsigned remaining{},seen{},recorded{},dropped{};
-    std::string rows;
+    // Remarks follow the draw rows, so a pending decision still lands on
+    // the row of its own draw.
+    std::string rows,remarks;
     uint64_t sequence{},pending{};
     u32 inspected{},unresolved{};
     uint64_t uninspected{};
-    std::atomic_bool plain{},snapshot{};
-    u32 sampled{};
+    std::atomic_bool plain{},snapshot{},measure{};
+    u32 sampled{},measured{};
     static constexpr size_t limit=4u*1024*1024;
     bool append(const CommandState &,const GraphicsPipeline &,const DrawEvent &,bool skip);
 public:
@@ -74,7 +77,16 @@ public:
     }
     u32 reserve_arguments(u32 count);
     u32 indirect_limit(u32 count);
-    bool consider(const CommandState &s,const DrawEvent &event,uint64_t *receipt=nullptr);
+    // Configured, whether or not a frame is being captured. Recordings
+    // keep their compute bindings from the start for a later capture.
+    bool measures() const {return measure.load(std::memory_order_relaxed);}
+    bool reserve_luminance() {return remaining && measured<96 && ++measured;}
+    void remark(const std::string &row) {
+        if (remaining && rows.size()+remarks.size()+row.size()<=limit) remarks+=row;
+    }
+    // The recording handle is needed only for the optional summaries.
+    bool consider(const CommandState &s,const DrawEvent &event,uint64_t *receipt=nullptr,VkCommandBuffer cmd={});
     void resolve(uint64_t receipt,const HuntResult &result) noexcept;
 };
+void describe_image(std::ostream &out,VkImageView view);
 } // namespace ef::vk

@@ -45,6 +45,7 @@ VkShaderModule shader(VkDevice device, const char *file) {
 
 #include "gpu_texel_fixture.h"
 #include "indirect_capture_fixture.h"
+#include "luminance_fixture.h"
 
 int main(int argc,char **argv) {
     const bool retain=argc==2 && std::string_view(argv[1])=="--retain";
@@ -838,6 +839,12 @@ ${end} = OpLabel\n
         CmdBindVertexBuffers(probe,0,1,&b,&offset);
         CmdBindVertexBuffers(probe,2,1,&b,&offset);
         CmdBindIndexBuffer(probe,deviceIB,0,VK_INDEX_TYPE_UINT16);
+    }));
+    if (!retain) CHECK(!luminance_fixture::run(d,get,queue,ca,rbi,pipeline,sl,sets[0],[&](VkCommandBuffer probe,VkDescriptorSet set) {
+        CmdBindPipeline(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        CmdBindDescriptorSets(probe,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,1,&dynamic);
+        CmdBindVertexBuffers(probe,0,1,&b,&offset);
+        CmdBindVertexBuffers(probe,2,1,&b,&offset);
     }));
     DestroyPipeline(d,orientation.dynamic,nullptr);
     DestroyPipeline(d,orientation.fixed,nullptr);

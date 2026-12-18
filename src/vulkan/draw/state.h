@@ -1,6 +1,7 @@
 #pragma once
 #include "vulkan/resources/descriptors.h"
 #include "vulkan/analysis/colour_output.h"
+#include "vulkan/analysis/luminance_capture.h"
 #include "vulkan/resources/index_tracking.h"
 #include "depth_probe.h"
 #include "raster.h"
@@ -23,6 +24,10 @@ struct CommandState {
     uint64_t lastScript{};
     uint64_t huntRecording{};
     bool probePrimary{},probePass{};
+    // Present only while a luminance capture may append a dispatch after a
+    // pass of this recording. A secondary inside its parent's pass defers.
+    std::unique_ptr<ComputeTrace> compute;
+    bool inherited{},measurePass{};
     ef::SampledDepth depth;
     RecordedRaster raster;
     std::optional<std::array<float,4>> blendConstants;

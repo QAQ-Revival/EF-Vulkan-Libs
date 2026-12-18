@@ -81,15 +81,19 @@ void retire_transparency(Recording &record) noexcept {
 
 void finish_pass(VkCommandBuffer cmd,bool probe) noexcept {
     const bool transparency=watching();
-    const bool sample=probe && has_indirect_samples() && active.load(std::memory_order_relaxed) &&
-                      rt->hunting.reads_arguments();
-    if (!transparency && !sample) return;
+    const bool live=active.load(std::memory_order_relaxed);
+    const bool sample=probe && has_indirect_samples() && live && rt->hunting.reads_arguments();
+    const bool measure=probe && live && has_luminance_requests();
+    if (!transparency && !sample && !measure) return;
     std::unique_lock lock(rt->guard);
     auto record=rt->recordings.find(cmd);
     if (record==rt->recordings.end()) return;
-    if (sample && record->second.arguments) {
+    if ((sample && record->second.arguments) || (measure && record->second.luminance)) {
         const auto it=rt->commands.find(cmd);
-        if (it!=rt->commands.end()) finish_indirect(cmd,record->second,it->second);
+        if (it!=rt->commands.end()) {
+            if (sample) finish_indirect(cmd,record->second,it->second);
+            if (measure) finish_luminance(cmd,record->second,it->second);
+        }
     }
     if (!transparency || !record->second.pending) return;
     auto &owner=record->second.pending;

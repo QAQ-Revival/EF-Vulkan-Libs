@@ -138,6 +138,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
             rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        release_luminance();
         rt->transparency.reset();
         rt->replaySamplers.close();
         rt->kernels.stop();

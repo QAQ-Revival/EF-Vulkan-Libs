@@ -46,7 +46,7 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
     if (!wanted && !capture && !shader) return false;
     uint64_t hunt{};
     const auto hash=wanted || capture?index_hash(s,first,count,wanted):std::optional<u32>{};
-    if (rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash,indirect},&hunt)) return true;
+    if (rt->hunting.active() && rt->hunting.consider(s,{count,instances,first,start,base,true,hash,indirect},&hunt,cmd)) return true;
     if (!hash && !shader) {
         if (hunt) rt->hunting.resolve(hunt,{"original","indices"});
         return false;

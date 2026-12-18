@@ -234,12 +234,35 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
         if (pos!=m) trace.reject();
     }
 }
+// Dynamic offsets can only be divided between sets with known layouts.
+static void track_compute(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32 n,const VkDescriptorSet *sets,
+                          u32 m,const u32 *offsets,bool complete=true) {
+    if (!active.load(std::memory_order_relaxed) || !rt->hunting.measures()) return;
+    std::unique_lock lock(rt->guard);
+    const auto state=rt->commands.find(cmd);
+    if (state==rt->commands.end() || !state->second.compute) return;
+    auto &trace=*state->second.compute;
+    if (!complete || first>=trace.sets.size() || n>trace.sets.size()-first) {trace.unknown=true;return;}
+    u32 pos=0;
+    for (u32 i=0;i<n;++i) {
+        const auto known=rt->desc.sets.find(sets[i]);
+        const u32 count=known==rt->desc.sets.end()?0:known->second.shape->dynamicCount;
+        if ((known==rt->desc.sets.end() && m) || count>m-pos) {trace.unknown=true;return;}
+        trace.sets[first+i]={layout,sets[i],{offsets+pos,offsets+pos+count},++trace.next,known!=rt->desc.sets.end()};
+        pos+=count;
+    }
+    if (pos!=m) trace.unknown=true;
+}
 void VKAPI_CALL onCmdBindDescriptorSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,
         u32 first,u32 n,const VkDescriptorSet *sets,u32 m,const u32 *offsets) {
     if (point==VK_PIPELINE_BIND_POINT_GRAPHICS) track_sets(cmd,layout,first,n,sets,m,offsets);
+    else if (point==VK_PIPELINE_BIND_POINT_COMPUTE) track_compute(cmd,layout,first,n,sets,m,offsets);
     api.CmdBindDescriptorSets(cmd,point,layout,first,n,sets,m,offsets);
 }
 void onCmdBindDescriptorSets2(PFN_vkCmdBindDescriptorSets2 next,VkCommandBuffer cmd,const VkBindDescriptorSetsInfo *i) {
+    if (i->stageFlags&VK_SHADER_STAGE_COMPUTE_BIT)
+        track_compute(cmd,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,
+                      i->pDynamicOffsets,!i->pNext && i->layout);
     if (i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)
         track_sets(cmd,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,
                    i->pDynamicOffsets,!i->pNext && (i->stageFlags&VK_SHADER_STAGE_VERTEX_BIT) &&

@@ -80,6 +80,10 @@ VkResult VKAPI_CALL onBeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBuf
                 auto pool=rt->pools.find(cmd);
                 s.probePrimary=pool!=rt->pools.end() && pool->second.primary;
             }
+            if (rt->hunting.measures()) {
+                s.inherited=(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)!=0;
+                if (!s.inherited) s.compute=std::make_unique<ComputeTrace>();
+            }
         }
         if (rt->watchRestore.load(std::memory_order_relaxed) && rt->watchRaster.load(std::memory_order_relaxed) && !i->pNext &&
             !(i->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) {
@@ -104,6 +108,11 @@ void VKAPI_CALL onCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point
             if (state.restore.epoch)
                 state.restore.bind(it==rt->pipelines.end()?RestorePipeline{}:it->second.restore);
         }
+    } else if (point==VK_PIPELINE_BIND_POINT_COMPUTE && active.load(std::memory_order_relaxed) &&
+               rt->hunting.measures()) {
+        std::unique_lock lock(rt->guard);
+        const auto state=rt->commands.find(cmd);
+        if (state!=rt->commands.end() && state->second.compute) state->second.compute->pipeline=p;
     }
     api.CmdBindPipeline(cmd, point, p);
 }
@@ -199,6 +208,9 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
             if (!checks.empty() && parent.instances.size()<512)
                 parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
         }
+        if (has_luminance_requests()) adopt_luminance(cmd,parent,count,children);
+        // Executed recordings leave the caller's bindings undefined.
+        if (parent.compute) parent.compute->forget();
     }
     next(cmd,count,children);
 }

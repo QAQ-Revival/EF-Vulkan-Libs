@@ -226,6 +226,10 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
             forget_capture(p);
             it->second.release_variants(d);
             rt->pipelines.erase(it);
+        } else if (rt->hunting.measures()) {
+            // A destroyed compute program must not be bound again.
+            for (auto &[_,state]:rt->commands)
+                if (state.compute && state.compute->pipeline==p) state.compute->pipeline=nullptr;
         }
     }
     api.DestroyPipeline(d, p, a);

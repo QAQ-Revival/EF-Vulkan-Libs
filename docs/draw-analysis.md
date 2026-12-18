@@ -46,6 +46,39 @@ Each frame can sample up to 256 records, with at most 32 per call. Each sampled 
 
 `observed=passEnd` describes the values at that boundary. They can differ from the values at draw time. Rows can arrive after the frame closes. The sample sequence follows log order. Group records by frame, recording, pass and batch. A zero counter emits one empty batch marker. For nonempty batches the indirect ordinal is zero-based and respects stride. Filters apply to the sampled fields. These observations never trigger overrides or decrease `unresolvedIndirect`.
 
+### Luminance summaries
+
+From 0.1.0.211, add `luminance=1` to summarise the colour images that small screen passes read. A candidate draw has at most six vertices or indices and one instance. Its fragment program must read a single-sample 2D image that was created as a render target or storage image. Uploaded artwork, descriptor arrays, attachments of the same pass and swapchain images are left out.
+
+```ini
+[hunting]
+enabled=1
+frames=1
+luminance=1
+shaders=1
+```
+
+After the pass ends, the runtime appends one compute dispatch per image to the same recording and then rebinds the game's compute program and descriptor sets in their original order. Each row arrives when the recording is next reset, begun or released.
+
+```text
+hunt luminance frame=8 recording=50 pass=1 seq=2 slot=pst0.6 image=i43/64x32/10/0/0/0 texels=2048 lumaBelow=60 lumaAbove=0 channelBelow=60 channelAbove=0 negative=2 nonfinite=2 top=40 luma=20:1024,2,0,0,384,512 channel=20:1024,0,2,0,0,512
+```
+
+`seq` names the consuming `hunt draw` row of that frame. `luma` is a histogram of Rec. 709 weighted values and `channel` of the largest colour component. Bucket *i* covers values from 2^(*i*/2 − 12) up to the next half stop, so bucket 24 starts at 1.0. The text gives the first nonzero bucket, then consecutive counts. `top` is the largest finite component. The values are those the view returns, in the image's own encoding and before any exposure the consumer applies. The rows hold counts only, with no positions or pixels.
+
+A frame measures at most 96 images, and a recording at most 32. A row with `skipped=` names why an image has no counts.
+
+| Reason | Meaning |
+| --- | --- |
+| `recording` | The recording began before capture was configured. |
+| `pass`, `parent` | The pass is suspended, or the executing recording cannot host the dispatch. |
+| `bindings` | Compute state included push descriptors, descriptor buffers or an unknown set layout. |
+| `layout`, `feedback` | The image is not in a plain read layout, or is also an attachment of the pass. |
+| `limit`, `capacity`, `resources`, `stale` | A budget was reached, an allocation failed or the view was destroyed. |
+| `discarded`, `unfinished`, `unadopted` | The recording never ran, was reset inside the pass, or was never executed by a parent. |
+
+`shaders=1` also writes the fragment program of each candidate draw to `ShaderCache/EF-Vulkan-Libs/hunting/<psHash>.frag.spv` beside the active DLL, once per program. Programs already rewritten for visibility are left out. Use `python tools/hdr/luminance.py ef-vulkan.log --text` to [review the rows](../tools/hdr/README.md#measured-luminance). Neither option works with `temporary=1`. Both add work to the captured frame, so leave them off for timing comparisons.
+
 ## Resource bindings
 
 ### Checking texture overrides

@@ -1,5 +1,6 @@
 #pragma once
 #include "restore_trace.h"
+#include "vulkan/analysis/luminance_capture.h"
 #include <atomic>
 #include <cstring>
 
@@ -26,25 +27,44 @@ struct Untracked<void (VKAPI_PTR *)(VkCommandBuffer,Args...),deviceLookup,tag> {
     }
 };
 
+// Descriptors supplied without a tracked set can also serve compute. A
+// luminance capture cannot replay them, so it leaves such a recording alone.
+template<class Fn,bool deviceLookup,int tag> struct Unbound;
+template<bool deviceLookup,int tag,class... Args>
+struct Unbound<void (VKAPI_PTR *)(VkCommandBuffer,Args...),deviceLookup,tag> {
+    using Fn=void (VKAPI_PTR *)(VkCommandBuffer,Args...);
+    static inline std::atomic<Fn> next{};
+    static void VKAPI_CALL call(VkCommandBuffer cmd,Args... args) {
+        invalidateRestore(cmd);
+        forget_compute(cmd);
+        next.load()(cmd,args...);
+    }
+    static PFN_vkVoidFunction bind(PFN_vkVoidFunction real) {
+        next.store(reinterpret_cast<Fn>(real));
+        return reinterpret_cast<PFN_vkVoidFunction>(call);
+    }
+};
+
 template<bool deviceLookup>
 PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     if (!real || std::strncmp(name,"vkCmd",5)!=0) return real;
 #define UNKNOWN(fn) if (!std::strcmp(name,"vk" #fn)) return Untracked<PFN_vk##fn,deviceLookup,__LINE__>::bind(real);
+#define UNBOUND(fn) if (!std::strcmp(name,"vk" #fn)) return Unbound<PFN_vk##fn,deviceLookup,__LINE__>::bind(real);
     UNKNOWN(CmdBeginConditionalRenderingEXT)
     UNKNOWN(CmdBeginConditionalRendering2EXT)
     UNKNOWN(CmdBeginQuery)
     UNKNOWN(CmdBeginQueryIndexedEXT)
     UNKNOWN(CmdBeginTransformFeedbackEXT)
     UNKNOWN(CmdBeginTransformFeedback2EXT)
-    UNKNOWN(CmdBindDescriptorBufferEmbeddedSamplers2EXT)
-    UNKNOWN(CmdBindDescriptorBufferEmbeddedSamplersEXT)
-    UNKNOWN(CmdBindDescriptorBuffersEXT)
+    UNBOUND(CmdBindDescriptorBufferEmbeddedSamplers2EXT)
+    UNBOUND(CmdBindDescriptorBufferEmbeddedSamplersEXT)
+    UNBOUND(CmdBindDescriptorBuffersEXT)
     UNKNOWN(CmdBindIndexBuffer3KHR)
     UNKNOWN(CmdBindInvocationMaskHUAWEI)
     UNKNOWN(CmdBindPipelineShaderGroupNV)
-    UNKNOWN(CmdBindResourceHeapEXT)
-    UNKNOWN(CmdBindSamplerHeapEXT)
-    UNKNOWN(CmdBindShadersEXT)
+    UNBOUND(CmdBindResourceHeapEXT)
+    UNBOUND(CmdBindSamplerHeapEXT)
+    UNBOUND(CmdBindShadersEXT)
     UNKNOWN(CmdBindShadingRateImageNV)
     UNKNOWN(CmdBindTileMemoryQCOM)
     UNKNOWN(CmdBindTransformFeedbackBuffersEXT)
@@ -59,14 +79,14 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdPushConstants2)
     UNKNOWN(CmdPushConstants2KHR)
     UNKNOWN(CmdPushDataEXT)
-    UNKNOWN(CmdPushDescriptorSet)
-    UNKNOWN(CmdPushDescriptorSet2)
-    UNKNOWN(CmdPushDescriptorSet2KHR)
-    UNKNOWN(CmdPushDescriptorSetKHR)
-    UNKNOWN(CmdPushDescriptorSetWithTemplate)
-    UNKNOWN(CmdPushDescriptorSetWithTemplate2)
-    UNKNOWN(CmdPushDescriptorSetWithTemplate2KHR)
-    UNKNOWN(CmdPushDescriptorSetWithTemplateKHR)
+    UNBOUND(CmdPushDescriptorSet)
+    UNBOUND(CmdPushDescriptorSet2)
+    UNBOUND(CmdPushDescriptorSet2KHR)
+    UNBOUND(CmdPushDescriptorSetKHR)
+    UNBOUND(CmdPushDescriptorSetWithTemplate)
+    UNBOUND(CmdPushDescriptorSetWithTemplate2)
+    UNBOUND(CmdPushDescriptorSetWithTemplate2KHR)
+    UNBOUND(CmdPushDescriptorSetWithTemplateKHR)
     UNKNOWN(CmdSetAlphaToCoverageEnableEXT)
     UNKNOWN(CmdSetAlphaToOneEnableEXT)
     UNKNOWN(CmdSetAttachmentFeedbackLoopEnableEXT)
@@ -96,8 +116,8 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetDepthClampRangeEXT)
     UNKNOWN(CmdSetDepthClipEnableEXT)
     UNKNOWN(CmdSetDepthClipNegativeOneToOneEXT)
-    UNKNOWN(CmdSetDescriptorBufferOffsets2EXT)
-    UNKNOWN(CmdSetDescriptorBufferOffsetsEXT)
+    UNBOUND(CmdSetDescriptorBufferOffsets2EXT)
+    UNBOUND(CmdSetDescriptorBufferOffsetsEXT)
     UNKNOWN(CmdSetDeviceMask)
     UNKNOWN(CmdSetDeviceMaskKHR)
     UNKNOWN(CmdSetDiscardRectangleEXT)
@@ -152,6 +172,7 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetViewportWScalingEnableNV)
     UNKNOWN(CmdSetViewportWScalingNV)
 #undef UNKNOWN
+#undef UNBOUND
     return real;
 }
 }

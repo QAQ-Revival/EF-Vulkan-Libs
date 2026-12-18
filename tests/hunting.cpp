@@ -24,6 +24,11 @@ int main() {
     CHECK(DrawSelector::parse("[hunting]\nenabled=1\narguments=1").readArguments);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1").readArguments);
     CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nframes=2\narguments=1").filtered());
+    const auto summaries=DrawSelector::parse("[hunting]\nenabled=1\nluminance=1\nshaders=1");
+    CHECK(summaries.valid && summaries.luminance && summaries.shaders && !summaries.filtered());
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1").luminance);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nluminance=2").valid);
+    CHECK(!DrawSelector::parse("[hunting]\nenabled=1\nshaders=1\nshaders=0").valid);
     CHECK(DrawSelector::parse("[hunting]\nenabled=1\nkind=direct").filtered());
     CHECK(DrawSelector::parse("[hunting]\nenabled=1\nfirst=0").filtered());
     VkPipelineColorBlendAttachmentState outputs[4]{};
@@ -151,7 +156,7 @@ int main() {
 
     const std::string once="[hunting]\nenabled=1\nframes=1\ntemporary=1\n";
     CHECK(DrawSelector::parse(once).valid);
-    for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct"})
+    for (auto extra:{"arguments=1","frames=2","first=0","temporary=1","kind=direct","luminance=1","shaders=1"})
         CHECK(!DrawSelector::parse(once+extra).valid);
     std::ofstream(file)<<once;
     h.configure(root,log);
