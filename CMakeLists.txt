@@ -49,6 +49,8 @@ add_library(efrules STATIC
   src/uid/settings.cpp src/uid/settings.h
   src/uid/visibility.cpp src/uid/visibility.h
   src/uid/legacy.cpp src/uid/legacy.h
+  src/game/camera_math.h
+  src/game/camera_settings.cpp src/game/camera_settings.h
 
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
   src/efmi/head_field.cpp src/efmi/head_field.h
@@ -68,6 +70,7 @@ add_library(efrules STATIC
   src/script/material_fields.h
   src/script/scripts.cpp src/script/scripts.h
   src/script/options.cpp src/script/options.h
+  src/script/virtual_key.cpp src/script/virtual_key.h
   src/script/reload.cpp src/script/reload.h
   src/script/syntax.h
 
@@ -141,7 +144,9 @@ add_library(efruntime STATIC
   src/uid/service.cpp src/uid/service.h
   src/uid/hud.cpp src/uid/hud.h
   src/uid/unity.h src/uid/unity_api.cpp src/uid/unity_scene.cpp
+  src/game/il2cpp.cpp src/game/il2cpp.h
   src/game/lod_lock.cpp src/game/lod_lock.h
+  src/game/camera.cpp src/game/camera.h
 
   src/shader/cutout.cpp
   src/shader/shadow_coverage.cpp
@@ -308,7 +313,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state text_layout)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state text_layout camera)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)

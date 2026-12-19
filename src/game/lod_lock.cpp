@@ -1,12 +1,10 @@
 #include "lod_lock.h"
-#include "uid/unity.h"
+#include "il2cpp.h"
 #include <MinHook.h>
 #include <windows.h>
 #include <array>
 #include <atomic>
 #include <cstring>
-#include <cwchar>
-#include <initializer_list>
 #include <ostream>
 #include <string>
 #include <thread>
@@ -16,10 +14,7 @@
 
 namespace ef::lod {
 namespace {
-using Object=void *;
-using Weak=std::uint32_t;
-// Il2CppTypeEnum values of the signatures accepted below.
-enum Type : int { Void=1, Boolean=2, Int32=8, Float=12, ValueType=17, Class=18 };
+using namespace il2cpp;
 enum class State { Idle, Pending, Connecting, Unavailable, Conflict, Ready };
 constexpr const char *labels[]={"off","waiting for Unity","starting","unavailable","left to another plugin","active"};
 // Multiplies the camera distance the game uses for the LOD of an art tag.
@@ -32,26 +27,6 @@ using Bool0=bool (*)(Object,const void *);
 using SetLod=void (*)(Object,int32_t,const void *);
 using Sync=void (*)(Object,Object,const void *);
 using TagBias=void (*)(int32_t,float,const void *);
-
-struct Fields {
-    Object (*class_get_fields)(Object,Object *){};
-    const char *(*field_get_name)(Object){};
-    Object (*field_get_type)(Object){};
-    void (*field_static_get_value)(Object,void *){};
-    Object (*class_get_field_from_name)(Object,const char *){};
-    size_t (*field_get_offset)(Object){};
-    bool bind(HMODULE module) {
-#define RESOLVE(name) name=reinterpret_cast<decltype(name)>(GetProcAddress(module,"il2cpp_" #name)); if (!name) return false
-        RESOLVE(class_get_fields);
-        RESOLVE(field_get_name);
-        RESOLVE(field_get_type);
-        RESOLVE(field_static_get_value);
-        RESOLVE(class_get_field_from_name);
-        RESOLVE(field_get_offset);
-#undef RESOLVE
-        return true;
-    }
-};
 
 // Weak handles of live objects, so a switch at F10 reaches models that
 // were loaded before it. Main thread only.
@@ -266,57 +241,6 @@ bool can_face(Object self,const void *method) {
     return s.face(self,method) || keep_moving(s,self);
 }
 
-// Accepted types of one parameter: an int may also be an enum.
-struct Param {int type,other=-1;};
-constexpr Param integer{Int32,ValueType};
-// Any integer type up to eight bytes, or an enum.
-constexpr Param anyInteger{-2};
-
-bool accepts(const Param &p,int type) {
-    if (p.type==anyInteger.type) return (type>=4 && type<=11) || type==ValueType;
-    return type==p.type || type==p.other;
-}
-
-Object find(const uid::UnityApi &api,Object klass,const char *name,int result,std::initializer_list<Param> params,
-            bool isStatic=false) {
-    for (;klass;klass=api.class_get_parent(klass)) {
-        Object iter{};
-        while (auto method=api.class_get_methods(klass,&iter)) {
-            if (std::strcmp(api.method_get_name(method),name) || api.method_get_param_count(method)!=params.size())
-                continue;
-            uint32_t implFlags{};
-            if (bool(api.method_get_flags(method,&implFlags)&0x10)!=isStatic) continue;
-            if (api.type_get_type(api.method_get_return_type(method))!=result) continue;
-            uint32_t i=0;
-            bool same=true;
-            for (const auto &p:params) same=same && accepts(p,api.type_get_type(api.method_get_param(method,i++)));
-            if (same) return method;
-        }
-    }
-    return nullptr;
-}
-
-// Every method of this name as "[static ]return(params)" in Il2CppTypeEnum
-// values, for the report when none has the expected signature.
-std::string signatures(const uid::UnityApi &api,Object klass,const char *name) {
-    std::string out;
-    for (;klass;klass=api.class_get_parent(klass)) {
-        Object iter{};
-        while (auto method=api.class_get_methods(klass,&iter)) {
-            if (std::strcmp(api.method_get_name(method),name)) continue;
-            uint32_t implFlags{};
-            if (!out.empty()) out+=';';
-            if (api.method_get_flags(method,&implFlags)&0x10) out+="static ";
-            out+=std::to_string(api.type_get_type(api.method_get_return_type(method)))+'(';
-            const auto count=api.method_get_param_count(method);
-            for (uint32_t i=0;i<count;++i)
-                out+=(i?",":"")+std::to_string(api.type_get_type(api.method_get_param(method,i)));
-            out+=')';
-        }
-    }
-    return out.empty()?"no method":out;
-}
-
 bool discover(Lock &s,Object domain) {
     auto &api=s.api;
     size_t count{};
@@ -397,33 +321,6 @@ bool discover(Lock &s,Object domain) {
         if (s.tagNote.empty()) s.tagNote="no tag names";
     }
     return m.modelSet || m.partSet || m.npcSet || (m.bias && s.tagCount);
-}
-
-// IL2CPP MethodInfo starts with the generated method entry.
-void *entry(Object method,HMODULE game) {
-    if (!method) return nullptr;
-    void *address{};
-    std::memcpy(&address,method,sizeof(address));
-    HMODULE owner{};
-    if (!address || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,static_cast<LPCWSTR>(address),&owner) || owner!=game)
-        return nullptr;
-    return address;
-}
-
-DWORD game_thread() {
-    struct Search {DWORD process,thread;} search{GetCurrentProcessId(),0};
-    EnumWindows([](HWND window,LPARAM param)->BOOL {
-        auto &found=*reinterpret_cast<Search *>(param);
-        DWORD process{};
-        const auto thread=GetWindowThreadProcessId(window,&process);
-        wchar_t name[32]{};
-        if (process!=found.process || !IsWindowVisible(window) || !GetClassNameW(window,name,32) ||
-            std::wcscmp(name,L"UnityWndClass")) return TRUE;
-        found.thread=thread;
-        return FALSE;
-    },reinterpret_cast<LPARAM>(&search));
-    return search.thread;
 }
 
 unsigned install(Lock &s,HMODULE game) {

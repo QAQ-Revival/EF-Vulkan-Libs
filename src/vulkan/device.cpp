@@ -3,6 +3,7 @@
 #include "script/setup.h"
 #include "uid/service.h"
 #include "game/lod_lock.h"
+#include "game/camera.h"
 #include "frame/streamline.h"
 
 namespace ef::vk {
@@ -98,6 +99,7 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);
         uid::configure(rt->base,rt->scripts,rt->log);
         lod::configure(rt->scripts.options().lod0,rt->log);
+        camera::configure(rt->base,rt->scripts,rt->log);
         if (stats.uidLegacy || stats.uidConflicts) rt->log<<"UID scripts verified="<<stats.uidLegacy
             <<" unrecognised="<<stats.uidConflicts<<'\n';
         rt->log<<"scripts="<<stats.files<<" instructions="<<stats.actions<<" selectors="<<stats.selectors

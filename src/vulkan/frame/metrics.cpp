@@ -2,6 +2,7 @@
 #include "frame.h"
 #include "uid/service.h"
 #include "game/lod_lock.h"
+#include "game/camera.h"
 #include <iomanip>
 #include <algorithm>
 #include <utility>
@@ -14,6 +15,7 @@ void log_frame() {
     rt->graphicsCache.checkpoint(rt->device,rt->log,GetTickCount64());
     uid::report(rt->log);
     lod::report(rt->log);
+    camera::report(rt->log);
     auto frames=rt->frame-rt->lastFrame;
     rt->lastFrame=rt->frame;
     const auto secondsElapsed=duration<double>(now-rt->last).count();

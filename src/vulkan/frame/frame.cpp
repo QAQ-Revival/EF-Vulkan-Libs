@@ -3,7 +3,8 @@
 #include "frame.h"
 #include "uid/service.h"
 #include "game/lod_lock.h"
-#include "vulkan/slot.h"
+#include "game/camera.h"
+#include "script/virtual_key.h"
 #include <Xinput.h>
 #include <algorithm>
 #include <cstring>
@@ -44,30 +45,6 @@ static WORD gamepad_mask(std::string_view key) {
     auto it=buttons.find(key);
     return it==buttons.end()?0:it->second;
 }
-static int virtual_key(std::string_view s) {
-    if (s.starts_with("vk_")) s.remove_prefix(3);
-    if (s=="/") return VK_OEM_2;
-    if (s.size()==1) {
-        if (s[0]>='a' && s[0]<='z') return int(s[0]-'a'+'A');
-        if (s[0]>='0' && s[0]<='9') return s[0];
-        return VkKeyScanA(s[0])&255;
-    }
-    const int f=slot_of(s,"f");
-    if (f>=1 && f<=24) return VK_F1+f-1;
-    const int num=slot_of(s,"numpad");
-    if (num>=0 && num<=9) return VK_NUMPAD0+num;
-    static const std::map<std::string_view,int> special={
-        {"shift",VK_SHIFT},{"control",VK_CONTROL},{"ctrl",VK_CONTROL},{"alt",VK_MENU},{"menu",VK_MENU},
-        {"left",VK_LEFT},{"right",VK_RIGHT},{"up",VK_UP},{"down",VK_DOWN},{"return",VK_RETURN},
-        {"back",VK_BACK},{"tab",VK_TAB},{"escape",VK_ESCAPE},{"space",VK_SPACE},{"home",VK_HOME},
-        {"end",VK_END},{"insert",VK_INSERT},{"delete",VK_DELETE},{"prior",VK_PRIOR},{"next",VK_NEXT},
-        {"lbutton",VK_LBUTTON},{"mbutton",VK_MBUTTON},{"rbutton",VK_RBUTTON},{"xbutton1",VK_XBUTTON1},
-        {"xbutton2",VK_XBUTTON2},{"add",VK_ADD},{"subtract",VK_SUBTRACT},{"multiply",VK_MULTIPLY},
-        {"decimal",VK_DECIMAL},{"divide",VK_DIVIDE},{"oem_2",VK_OEM_2},{"oem_5",VK_OEM_5}
-    };
-    auto it=special.find(s);
-    return it==special.end()?0:it->second;
-}
 void sample_menu_key(uint64_t now) {
     if (now-rt->lastKeySample<4) return;
     rt->lastKeySample=now;
@@ -85,6 +62,7 @@ static void present_scripts() {
     if (focused) {
         uid::on_frame();
         lod::on_frame();
+        camera::on_frame();
     }
     const auto now=std::chrono::steady_clock::now();
     ef::Frame f;
