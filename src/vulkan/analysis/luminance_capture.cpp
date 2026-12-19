@@ -365,7 +365,7 @@ void save_program(uint64_t hash,std::span<const u32> code,const char *suffix) no
     static std::unordered_set<uint64_t> saved;
     try {
         if (!hash || code.empty() || code.size()>(1u<<18) || saved.size()>=1024 || !saved.insert(hash).second) return;
-        const auto folder=rt->base/"ShaderCache"/"EF-Vulkan-Libs"/"hunting";
+        const auto folder=rt->base/"ShaderCache"/"EFMR"/"hunting";
         std::error_code failed;
         fs::create_directories(folder,failed);
         std::ostringstream name;

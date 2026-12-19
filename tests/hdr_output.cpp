@@ -177,7 +177,7 @@ int main(int argc,char **argv) {
     const bool direct=argc==2 && std::string_view(argv[1])=="--present";
     const fs::path root=direct?"hdr-present-case":"hdr-output-case";
     fs::create_directories(root/"Mods");
-    std::ofstream(root/"ef-vulkan-hdr.ini")<<"[hdr]\nenabled=on\npaper_white=203\npeak=1000\nhighlights=1\ncurve=gamma22\n";
+    std::ofstream(root/"efmr-hdr.ini")<<"[hdr]\nenabled=on\npaper_white=203\npeak=1000\nhighlights=1\ncurve=gamma22\n";
     HINSTANCE app=GetModuleHandleW(nullptr);
     HWND window=CreateWindowExW(0,L"STATIC",L"EF Vulkan HDR test",WS_POPUP,0,0,extent.width,extent.height,nullptr,nullptr,app,nullptr);
     CHECK(window);
@@ -443,7 +443,7 @@ int main(int argc,char **argv) {
         vkFreeMemory(device,uploadMemory,nullptr);
     }
     {
-        std::ifstream log(root/"ef-vulkan.log");
+        std::ifstream log(root/"efmr.log");
         const std::string lines{std::istreambuf_iterator<char>(log),{}};
         std::cout<<lines;
         CHECK(lines.find("HDR settings enabled=on")!=std::string::npos);

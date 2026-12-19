@@ -120,7 +120,7 @@ int main() {
     writes.back().pattern=8;
     onCmdDrawIndexedIndirectCount(original,cmd,buffer,80,buffer,124,2,24);
     CHECK(forwarded==4 && rt->metrics.indirectDraws==1);
-    std::ofstream(dir/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\nvs=11\nps=22\ncount=18\n";
+    std::ofstream(dir/"efmr-hunting.ini")<<"[hunting]\nenabled=1\nvs=11\nps=22\ncount=18\n";
     vs.fingerprint=0x11;
     auto &ps=rt->pipelines[pipeline].ps;
     ps.stage=VK_SHADER_STAGE_FRAGMENT_BIT;ps.fingerprint=0x22;

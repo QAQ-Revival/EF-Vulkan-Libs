@@ -1,10 +1,10 @@
 # Inspecting draws
 
-Run `python tools/draw_report.py ef-vulkan.log --all --ib fa04a7b6` to filter the existing two-frame samples by an example EFMI index hash. Each sampled line aggregates matching draws. The two counts refer to consecutive game frames, which may have several presentations.
+Run `python tools/draw_report.py efmr.log --all --ib fa04a7b6` to filter the existing two-frame samples by an example EFMI index hash. Each sampled line aggregates matching draws. The two counts refer to consecutive game frames, which may have several presentations.
 
 ## Optional capture
 
-The runtime reads `ef-vulkan-hunting.ini` beside the active native DLL at launch and on F10. There is no capture by default. A minimal file looks like this.
+The runtime reads `efmr-hunting.ini` beside the active native DLL at launch and on F10. There is no capture by default. A minimal file looks like this.
 
 ```ini
 [hunting]
@@ -12,7 +12,7 @@ enabled=1
 frames=1
 ```
 
-The log is rewritten at every launch. From 0.1.0.215, while this file exists, a previous `ef-vulkan.log` that holds a capture first moves to the next free `ef-vulkan-capture-1.log` to `-99.log` beside it. Pass such a file to the tools in place of the live log. Remove the copies together with the settings file.
+The log is rewritten at every launch. From 0.1.0.215, while this file exists, a previous `efmr.log` that holds a capture first moves to the next free `efmr-capture-1.log` to `-99.log` beside it. Pass such a file to the tools in place of the live log. Remove the copies together with the settings file.
 
 Press **Ctrl+F8** while the game has focus to record the next one to four game frames. A frame has a limit of 4,096 records or approximately 4 MiB. Check `dropped` in the frame header before drawing conclusions. Opaque GPU-generated indirect commands remain on the original path. The capture describes the game's incoming draw bindings, before Mod substitutions. It contains no screen images, text strings, raw vertex data or GPU addresses.
 
@@ -38,8 +38,8 @@ The runtime disarms the request as soon as it finishes the frame. It removes the
 For a manual capture, add `arguments=1` under `[hunting]` and use **Ctrl+F8**. The default is off. View the samples separately from draw decisions.
 
 ```powershell
-python tools/draw_report.py ef-vulkan.log --arguments --all --html arguments.html
-python tools/draw_report.py ef-vulkan.log --arguments --frame 42 --buffers
+python tools/draw_report.py efmr.log --arguments --all --html arguments.html
+python tools/draw_report.py efmr.log --arguments --frame 42 --buffers
 ```
 
 For an unresolved indirect call the runtime can copy its argument fields and optional counter after the render pass. Both source buffers must already allow [transfer reads](https://docs.vulkan.org/spec/latest/chapters/copies.html#vkCmdCopyBuffer). The recording must be a one-time primary command buffer with a supported pass boundary. An index hash filter excludes these samples because the exact index range was unknown while recording.
@@ -79,7 +79,7 @@ A frame measures at most 192 images, and a recording at most 96. A row with `ski
 | `limit`, `capacity`, `resources`, `stale` | A budget was reached, an allocation failed or the view was destroyed. |
 | `discarded`, `unfinished`, `unadopted` | The recording never ran, was reset inside the pass, or was never executed by a parent. |
 
-`shaders=1` also writes the fragment program of each candidate draw to `ShaderCache/EF-Vulkan-Libs/hunting/<psHash>.frag.spv` beside the active DLL, once per program. Programs already rewritten for visibility are left out. Use `python tools/hdr/luminance.py ef-vulkan.log --text` to [review the rows](../tools/hdr/README.md#measured-luminance). Neither option works with `temporary=1`. Both add work to the captured frame, so leave them off for timing comparisons.
+`shaders=1` also writes the fragment program of each candidate draw to `ShaderCache/EFMR/hunting/<psHash>.frag.spv` beside the active DLL, once per program. Programs already rewritten for visibility are left out. Use `python tools/hdr/luminance.py efmr.log --text` to [review the rows](../tools/hdr/README.md#measured-luminance). Neither option works with `temporary=1`. Both add work to the captured frame, so leave them off for timing comparisons.
 
 ### Compute dispatches
 
@@ -97,7 +97,7 @@ The same option records image copies, blits, resolves and clears as `hunt transf
 
 Draw rows also give the blend equation of each blended colour slot, for example `blend0=1,7,0,1,7,0,15`. The values are the Vulkan source and destination factors and the operation for colour, then for alpha, then the write mask. A slot without blending that does not write all four channels shows `mask<n>=`.
 
-`python tools/draw_report.py ef-vulkan.log --dispatches` keeps dispatch and transfer rows in the output, and `--kind dispatch` selects only them. `--trace` always includes them, so an image written only by compute or by a copy, such as an upscaler output or the swapchain image, now has a producer.
+`python tools/draw_report.py efmr.log --dispatches` keeps dispatch and transfer rows in the output, and `--kind dispatch` selects only them. `--trace` always includes them, so an image written only by compute or by a copy, such as an upscaler output or the swapchain image, now has a producer.
 
 `uniforms=1312,784` prints, for each listed size, the first uniform range of that size bound by a recorded draw in the frame, as `hunt uniform frame=… block=b<serial>/<offset>/<size> floats=…`. Up to four sizes, each a multiple of 4 between 16 and 65536. The values are read from host-visible memory when the frame ends. A range in device-local memory shows `unmapped`. Use it for per-frame camera or lighting blocks, never for buffers holding text or account data.
 
@@ -169,13 +169,13 @@ Use `--vs-hash` or `--ps-hash` to find an exact Vulkan module hash in the report
 In each `indirect calls` interval, `known`, `partial` and `unresolved` count calls. The unresolved categories are missing recording or buffer state, an unknown count, writable arguments, unsupported usage, no recorded writes and incomplete bytes. `expandedDraws` and `preserved` count individual commands only in batches that were split. A preserved command can still draw normally.
 
 ```powershell
-python tools/draw_report.py ef-vulkan.log --resources
-python tools/draw_report.py ef-vulkan.log --frame 102 --image i55
-python tools/draw_report.py ef-vulkan.log --image swap9 --trace --json
-python tools/draw_report.py ef-vulkan.log --buffer b1 --buffers
-python tools/draw_report.py ef-vulkan.log --recording 17 --pass 1 --passes
-python tools/draw_report.py ef-vulkan.log --action fallback --failure vertex
-python tools/draw_report.py ef-vulkan.log --html frame.html
+python tools/draw_report.py efmr.log --resources
+python tools/draw_report.py efmr.log --frame 102 --image i55
+python tools/draw_report.py efmr.log --image swap9 --trace --json
+python tools/draw_report.py efmr.log --buffer b1 --buffers
+python tools/draw_report.py efmr.log --recording 17 --pass 1 --passes
+python tools/draw_report.py efmr.log --action fallback --failure vertex
+python tools/draw_report.py efmr.log --html frame.html
 ```
 
 * `target0` through `target7` identify colour attachments. `target8` identifies depth or stencil.
@@ -323,7 +323,7 @@ The text probe compares the recognised EFMI text layout with the installed HLSL 
 
 ## Pipeline cache
 
-The runtime saves its private graphics pipeline cache under `ShaderCache/EF-Vulkan-Libs/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
+The runtime saves its private graphics pipeline cache under `ShaderCache/EFMR/graphics.vkcache` beside the active DLL. If the cache was used, a background worker can save it during a reporting interval, at most once every 30 seconds. An orderly shutdown waits for that worker and saves any further changes. The payload is limited to 64 MiB. Larger caches use the subset returned by [vkGetPipelineCacheData](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineCacheData.html). An unchanged payload leaves the file untouched.
 
 `Graphics cache load=restored` records the bytes the driver accepted at startup. Individual pipeline hits depend on the driver. A changed device, driver or cache UUID, a malformed file, or rejected data starts with an empty cache. The runtime never saves an application-supplied handle. F10 keeps the device cache alive.
 

@@ -23,7 +23,7 @@ void reload_scripts(bool pressed) {
     if (status!=ScriptReload::Status::Ready) return;
     using Clock=std::chrono::steady_clock;
     const auto start=Clock::now();
-    if (!rt->scripts.persist(rt->base/"ef-vulkan-user.ini")) {
+    if (!rt->scripts.persist(rt->base/"efmr-user.ini")) {
         reload.discard();
         rt->log<<"F10 kept current scripts because pending settings could not be saved"<<std::endl;
         return;

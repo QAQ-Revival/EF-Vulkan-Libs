@@ -132,7 +132,7 @@ void GraphicsCache::start(VkDevice device,PFN_vkGetDeviceProcAddr get,const VkPh
     const char *status="memory";
     if (query && !base.empty()) {
         try {
-            file=base/"ShaderCache"/"EF-Vulkan-Libs"/"graphics.vkcache";
+            file=base/"ShaderCache"/"EFMR"/"graphics.vkcache";
             status=load(*this,data);
         } catch (...) {status="unreadable";}
     }

@@ -54,7 +54,7 @@ class Rows(unittest.TestCase):
         self.assertFalse(dim["extended"])
 
     def test_a_new_launch_discards_earlier_rows(self):
-        frames = luminance.parse([row(1, SCENE, 2, "24:3200"), "EF-Vulkan-Libs ready 0.1.0.211 abc\n",
+        frames = luminance.parse([row(1, SCENE, 2, "24:3200"), "EFMR ready 1.1.0.211 abc\n",
                                   row(1, SCENE, 3, "24:3200", frame=9)])
         self.assertEqual(list(frames), [9])
 

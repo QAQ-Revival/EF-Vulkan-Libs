@@ -9,7 +9,7 @@ namespace fs=std::filesystem;
 int main() {
     const auto root=fs::path("menu-actions-case"),mods=root/"Mods",pack=mods/"Costume";
     fs::create_directories(pack);
-    const auto values=root/"ef-vulkan-user.ini";
+    const auto values=root/"efmr-user.ini";
     std::ofstream(values)<<"[Constants]\n$\\other\\unrelated=12\n";
     std::ofstream(mods/"conflict.ini").close();
     auto manifest=[&](const char *extra) {

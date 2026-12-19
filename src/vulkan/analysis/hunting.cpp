@@ -98,15 +98,15 @@ bool keep_capture_log(const std::filesystem::path &base) noexcept {
     try {
         namespace fs=std::filesystem;
         std::error_code failed;
-        const auto current=base/"ef-vulkan.log";
-        if (!fs::is_regular_file(base/"ef-vulkan-hunting.ini",failed) || !fs::is_regular_file(current,failed)) return false;
+        const auto current=base/"efmr.log";
+        if (!fs::is_regular_file(base/"efmr-hunting.ini",failed) || !fs::is_regular_file(current,failed)) return false;
         std::ifstream file(current,std::ios::binary);
         bool captured=false;
         for (std::string line;!captured && std::getline(file,line);) captured=line.starts_with("hunt begin ");
         file.close();
         if (!captured) return false;
         for (unsigned i=1;i<100;++i) {
-            const auto kept=base/("ef-vulkan-capture-"+std::to_string(i)+".log");
+            const auto kept=base/("efmr-capture-"+std::to_string(i)+".log");
             if (fs::exists(kept,failed) || failed) continue;
             fs::rename(current,kept,failed);
             return !failed;
@@ -125,7 +125,7 @@ void Hunting::configure(const std::filesystem::path &base,std::ostream &log) {
     remarks.clear();
     inspected=unresolved=0;uninspected=0;
     request={};
-    const auto path=base/"ef-vulkan-hunting.ini";
+    const auto path=base/"efmr-hunting.ini";
     std::ifstream file(path,std::ios::binary);
     if (!file) return;
     char bytes[4097];

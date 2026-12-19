@@ -11,7 +11,7 @@ entry = misc/face.ini
 
 This example selects `body.efvk` and `misc/face.efvk` together. An entry keeps the logical INI name for implicit namespaces, explicit includes and ordering. Its assets stay relative to the script directory. A native-only package may omit the corresponding INIs.
 
-The loader compiles all named scripts before selecting them. Missing or disabled files, duplicate entries, unsupported capabilities and compilation errors leave the group on the legacy path. The usual sibling `.vkini` takes priority over `.ini` there. Other INIs still load, including shared helpers and the scripts of other characters. A nested manifest owns its own directory. See `nativeEntries`, `fallbackPacks` and warnings in `ef-vulkan.log` after startup or F10.
+The loader compiles all named scripts before selecting them. Missing or disabled files, duplicate entries, unsupported capabilities and compilation errors leave the group on the legacy path. The usual sibling `.vkini` takes priority over `.ini` there. Other INIs still load, including shared helpers and the scripts of other characters. A nested manifest owns its own directory. See `nativeEntries`, `fallbackPacks` and warnings in `efmr.log` after startup or F10.
 
 ## Translucent geometry
 

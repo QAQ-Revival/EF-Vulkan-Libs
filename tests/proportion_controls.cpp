@@ -13,7 +13,7 @@ static std::string content(const fs::path &path) {
 int main() {
     const auto root=fs::absolute("proportion-controls-case"),mods=root/"Mods",dir=mods/"Actor"/"Pack";
     fs::create_directories(dir/"Shared");
-    const auto saved=root/"ef-vulkan-user.ini",older=root/"d3dx_user.ini";
+    const auto saved=root/"efmr-user.ini",older=root/"d3dx_user.ini";
     std::ofstream(older)<<"[Constants]\n$\\Body\\Scale=1.3\n$\\Body\\Head=0.82\n";
     std::ofstream(saved)<<"[Constants]\n$\\Body\\Scale=1.4\n$\\Menu\\Scale=0.71\n";
     const auto original=content(saved),legacy=content(older);
@@ -59,7 +59,7 @@ proportion_read=Shared/Renderer.ini,CommandListModel,$\Body\Scale,$\Body\Head
 )ini";
     Scripts vm;
     auto reload=[&](bool enabled) {
-        std::ofstream(root/"ef-vulkan-options.ini")<<"[native]\nproportions="<<(enabled?"on":"off")<<"\n";
+        std::ofstream(root/"efmr-options.ini")<<"[native]\nproportions="<<(enabled?"on":"off")<<"\n";
         vm.load(mods);
     };
     manifest(selectors);

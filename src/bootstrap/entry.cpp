@@ -1,11 +1,6 @@
 #include "vulkan/runtime.h"
 #include <filesystem>
 
-// The launcher's existing import slot requires this entry point.
-extern "C" __declspec(dllexport) LRESULT CALLBACK CBTProc(int code, WPARAM w, LPARAM l) {
-    return CallNextHookEx(nullptr, code, w, l);
-}
-
 static DWORD WINAPI start(void *module) {
     try {
         wchar_t path[32768];
@@ -15,7 +10,7 @@ static DWORD WINAPI start(void *module) {
             ef::vk::start_runtime(loader, std::filesystem::path(path).parent_path());
         }
     } catch (...) {
-        OutputDebugStringW(L"EF-Vulkan-Libs could not start");
+        OutputDebugStringW(L"EFMR could not start");
     }
     return 0;
 }

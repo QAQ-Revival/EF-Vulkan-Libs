@@ -67,7 +67,7 @@ The `active` expression is required. Bind it to the actual outfit's availability
 * A `panel`, `button` or `slider` starts with page, x, y, width, height and image resource. Use `none` for the built-in background. Buttons append a primary and optional secondary action. Sliders append the destination variable, start and end values, with an optional fractional edge inset below 0.5.
 * An `opener` takes x, y, width, height and an image. A `shortcut` takes the destination page followed by keys. A `move` takes a horizontal and vertical step before the keys. Key lists contain alternatives. Each alternative can be a chord. Mouse actions default to left and right buttons.
 * Native actions run ordered assignments. `set` takes a variable and number. `cycle` takes a variable and count. `copy` takes destination and source, optionally gain and offset, then an optional low and high clamp. `wheel` and `unwheel` take a destination, source, radius and centre variable. `page` changes the page and `close=1` dismisses the menu.
-* Presets save, load and reset only fields explicitly assigned by their actions. Declare the values to keep as `global persist`. The native runtime reads the existing values and saves its own changes in `ef-vulkan-user.ini`.
+* Presets save, load and reset only fields explicitly assigned by their actions. Declare the values to keep as `global persist`. The native runtime reads the existing values and saves its own changes in `efmr-user.ini`.
 
 ## Conditional actions
 

@@ -5,7 +5,7 @@ int main() {
     using namespace ef::vk;
     using namespace std::chrono_literals;
     const auto dir=fs::path("ui-case");
-    const auto marker=dir/"ef-vulkan-ui-probe.flag";
+    const auto marker=dir/"efmr-ui-probe.flag";
     fs::create_directories(dir/"Mods");
     std::ostringstream log;
     auto runtime=std::make_unique<Runtime>();

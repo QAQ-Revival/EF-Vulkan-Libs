@@ -46,7 +46,7 @@ material=textures
     Scripts vm;
     Input in{0xabc12345,6};
     in.outputs=3;in.translucentLit=in.depth=true;in.pixelViews=8;in.rainSlot=6;in.materials[0]=3;
-    const auto file=root/"ef-vulkan-options.ini";
+    const auto file=root/"efmr-options.ini";
     auto load=[&](const std::string &values) {
         std::ofstream(file,std::ios::binary)<<values;
         vm.load(dir);

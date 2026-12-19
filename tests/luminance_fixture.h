@@ -79,7 +79,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     std::string error;
     // Configure first: compute programs are kept only while a capture saves them.
     const auto root=std::filesystem::path("gpu-case/hunting");
-    std::ofstream(root/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\nluminance=1\nshaders=1\ndispatches=1\n";
+    std::ofstream(root/"efmr-hunting.ini")<<"[hunting]\nenabled=1\nluminance=1\nshaders=1\ndispatches=1\n";
     auto &hunt=rt->hunting;
     hunt.configure(root,rt->log);
     CHECK(hunt.measures() && hunt.traces_compute() && hunt.saves_shaders() && !hunt.records_dispatches());
@@ -175,7 +175,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(hunt.records_dispatches());
     const auto log=[] {
         rt->log.flush();
-        std::ifstream file("gpu-case/ef-vulkan.log");
+        std::ifstream file("gpu-case/efmr.log");
         return std::string(std::istreambuf_iterator<char>(file),{});
     };
     for (bool run:{false,true}) {
@@ -249,7 +249,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     CHECK(rows.find(" slot=pst0.7 ")==rows.npos);
     std::ostringstream name;
     name<<std::hex<<std::setfill('0')<<std::setw(16)<<rt->pipelines.at(pipeline).ps.moduleHash<<".frag.spv";
-    CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EF-Vulkan-Libs/hunting/"+name.str())>20);
+    CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EFMR/hunting/"+name.str())>20);
 
     // The game's dispatches appear in recording order with their writable buffer.
     // The runtime's own summary dispatches are not game work and stay out.
@@ -265,7 +265,7 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
         ++dispatches;
     }
     CHECK(dispatches==3 && rows.find(" computed=3 computeDropped=0 transfers=0\n")!=rows.npos);
-    CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EF-Vulkan-Libs/hunting/"+program.str()+".comp.spv")>20);
+    CHECK(std::filesystem::file_size("gpu-case/ShaderCache/EFMR/hunting/"+program.str()+".comp.spv")>20);
     hunt.configure(root/"none",rt->log);
     CHECK(!hunt.traces_compute() && !hunt.records_dispatches());
 

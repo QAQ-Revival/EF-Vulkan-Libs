@@ -9,14 +9,14 @@ namespace ef::vk {
 // runtime-owned stand-in images. The swapchain below it (or Streamline's
 // proxy images) is HDR10 PQ, written by an encoding pass at the game's present.
 
-// Startup and F10, caller holds rt->guard. Reads ef-vulkan-hdr.ini and,
+// Startup and F10, caller holds rt->guard. Reads efmr-hdr.ini and,
 // when enabled, installs the Streamline swapchain hooks.
 void hdr_configure();
 // Interval counters for log_frame. Caller holds rt->guard.
 void hdr_report(std::ostream &log);
 // Caller holds rt->guard. HDR output is in use for at least one swapchain.
 bool hdr_active();
-// Any thread. Enabled in ef-vulkan-hdr.ini and not abandoned after a failure
+// Any thread. Enabled in efmr-hdr.ini and not abandoned after a failure
 // in this session; no swapchain needs to exist yet.
 bool hdr_wanted() noexcept;
 // Any thread. Wanted, or a swapchain still depends on this module. When

@@ -663,7 +663,7 @@ ${end} = OpLabel\n
     // Record both passes of a second frame before the first presentation.
     // They must both see the incremented frame number exactly once.
     std::filesystem::create_directories("gpu-case/hunting");
-    std::ofstream("gpu-case/hunting/ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\n";
+    std::ofstream("gpu-case/hunting/efmr-hunting.ini")<<"[hunting]\nenabled=1\n";
     std::ofstream diagnostics("gpu-case/hunting/frame.log");
     auto &hunt=ef::vk::rt->hunting;
     hunt.configure("gpu-case/hunting",diagnostics);

@@ -284,7 +284,7 @@ void main(V v,out float4 c:SV_Target0){
     vkUnmapMemory(device,allocation);
     vkDestroyBuffer(device,pixel,nullptr);
     vkFreeMemory(device,allocation,nullptr);
-    std::ifstream log(root/"ef-vulkan.log");
+    std::ifstream log(root/"efmr.log");
     std::string lines{std::istreambuf_iterator<char>(log),{}};
     std::cout<<lines;
     CHECK(lines.find("Menu submitted")!=std::string::npos);

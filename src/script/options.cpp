@@ -8,7 +8,7 @@
 
 namespace ef {
 NativeOptions read_options(const std::filesystem::path &base,const NativeOptions &previous) {
-    const auto file=base/"ef-vulkan-options.ini";
+    const auto file=base/"efmr-options.ini";
     std::error_code ec;
     if (!std::filesystem::exists(file,ec) && !ec) return {};
     auto invalid=[&] {

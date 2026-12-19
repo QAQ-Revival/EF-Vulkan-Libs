@@ -137,7 +137,7 @@ void UiProbe::configure(const std::filesystem::path &base,std::ostream &log) noe
     session.reset();
     capture=false;
     try {
-        auto marker=base/"ef-vulkan-ui-probe.flag";
+        auto marker=base/"efmr-ui-probe.flag";
         std::error_code ec;
         if (!std::filesystem::is_regular_file(marker,ec)) return;
         session=std::make_unique<Session>();

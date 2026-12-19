@@ -801,7 +801,7 @@ draw=4096,0
     vm.present();
     CHECK(vm.stats().errors==0 && vm.overlay().size()==2 && vm.overlay()[0].image.data);
     CHECK(vm.value("$\\textchecks\\restored")==2 && vm.value("$\\textchecks\\released")==2);
-    fs::path store="persist-case", native=store/"ef-vulkan-user.ini";
+    fs::path store="persist-case", native=store/"efmr-user.ini";
     fs::create_directories(store/"Mods");
     std::ofstream(store/"Mods/selection.ini") << R"(namespace=selection
 [Constants]

@@ -2,7 +2,7 @@
 
 Version 0.1.0.227 can present the game in HDR10 (A2B10G10R10 with the ST 2084 transfer function and BT.2020 primaries). The game still renders its usual SDR picture. The runtime encodes that picture for the display and adds highlights from the game's scene colour before tone mapping.
 
-Settings live in the optional `ef-vulkan-hdr.ini` beside the runtime DLL. Without the file, HDR output is off and the runtime behaves exactly as earlier versions. Use UTF-8 and at most 4096 bytes, including any BOM. These are the defaults. Keys can be omitted.
+Settings live in the optional `efmr-hdr.ini` beside the runtime DLL. Without the file, HDR output is off and the runtime behaves exactly as earlier versions. Use UTF-8 and at most 4096 bytes, including any BOM. These are the defaults. Keys can be omitted.
 
 ```ini
 [hdr]

@@ -45,7 +45,7 @@ Settings parse(std::string_view text,bool names) {
 
 Settings read(const std::filesystem::path &base,bool names) noexcept {
     try {
-        const auto path=base/(names?"ef-vulkan-names.ini":"ef-vulkan-uid.ini");
+        const auto path=base/(names?"efmr-names.ini":"efmr-uid.ini");
         std::error_code ec;
         if (!std::filesystem::exists(path,ec)) return ec?invalid:Settings{};
         std::ifstream in(path,std::ios::binary);

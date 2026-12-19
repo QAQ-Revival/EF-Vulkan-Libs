@@ -71,7 +71,7 @@ int main() {
 
     const auto root=fs::path("hunting-case");
     fs::create_directories(root);
-    const auto file=root/"ef-vulkan-hunting.ini";
+    const auto file=root/"efmr-hunting.ini";
     std::ofstream(file)<<"[hunting]\nenabled=1\nframes=2\nib=0x100abc\nfirst=0\ncount=9\n";
     h.configure(root,log);
     CHECK(h.enabled() && !h.active());
@@ -163,14 +163,14 @@ int main() {
 
     // A launch keeps the previous log only if it holds a capture and the
     // capture settings still exist. Earlier copies are never replaced.
-    const auto record=root/"ef-vulkan.log";
-    for (unsigned i=1;i<4;++i) fs::remove(root/("ef-vulkan-capture-"+std::to_string(i)+".log"));
+    const auto record=root/"efmr.log";
+    for (unsigned i=1;i<4;++i) fs::remove(root/("efmr-capture-"+std::to_string(i)+".log"));
     std::ofstream(record)<<"scripts=1\nframe 3\n";
     CHECK(!keep_capture_log(root) && fs::exists(record));
     std::ofstream(record)<<"scripts=1\nhunt begin frame=10 matches=2\nhunt end frame=10\n";
-    std::ofstream(root/"ef-vulkan-capture-1.log")<<"earlier";
+    std::ofstream(root/"efmr-capture-1.log")<<"earlier";
     CHECK(keep_capture_log(root) && !fs::exists(record));
-    CHECK(fs::file_size(root/"ef-vulkan-capture-1.log")==7 && fs::file_size(root/"ef-vulkan-capture-2.log")>50);
+    CHECK(fs::file_size(root/"efmr-capture-1.log")==7 && fs::file_size(root/"efmr-capture-2.log")>50);
     CHECK(!keep_capture_log(root));
     std::ofstream(record)<<"hunt begin frame=11\n";
     fs::rename(file,root/"parked.ini");

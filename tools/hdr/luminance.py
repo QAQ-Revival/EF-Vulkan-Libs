@@ -1,7 +1,7 @@
 """Summarise the anonymous luminance histograms of a manual capture. Output is JSON.
 
-    python -B tools/hdr/luminance.py ef-vulkan.log
-    python -B tools/hdr/luminance.py ef-vulkan.log --frame 4211 --text
+    python -B tools/hdr/luminance.py efmr.log
+    python -B tools/hdr/luminance.py efmr.log --frame 4211 --text
 
 Each row describes one colour image as a small screen pass read it. Buckets are
 half stops of linear value. Bucket 24 starts at 1.0. A pair joins the input of a
@@ -89,7 +89,7 @@ def parse(lines):
         if not raw.endswith("\n"):
             continue
         line = raw.strip()
-        if line.startswith("EF-Vulkan-Libs ready "):
+        if line.startswith("EFMR ready "):
             frames.clear()
         elif line.startswith("hunt luminance "):
             if item := describe(draw_report.fields(line)):

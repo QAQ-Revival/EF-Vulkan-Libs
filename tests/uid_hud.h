@@ -41,7 +41,7 @@ bool hud_input() {
     namespace fs=std::filesystem;
     const auto dir=fs::absolute("hud-input-case"),mods=dir/"Mods";
     fs::create_directories(mods);
-    const auto path=dir/"ef-vulkan-options.ini";
+    const auto path=dir/"efmr-options.ini";
     std::ofstream(mods/"ef-vulkan.mod")<<"version=1\nrequires=base-textures,menu\nentry=controls.ini\n";
     std::ofstream(mods/"controls.efvk")<<R"ini([Constants]
 global $a=0

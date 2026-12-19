@@ -1,4 +1,4 @@
-"""Compare EF-Vulkan-Libs performance windows using only the Python standard library.
+"""Compare EFMR performance windows using only the Python standard library.
 
     python -B tools/frame_report.py before.log after.log --start 50 --end 170
     python -B tools/frame_report.py run.log --last 6 --format json
@@ -23,7 +23,7 @@ else:
 
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?"
 PAIR = re.compile(rf"(?:^|\s)([\w./()-]+)=({NUMBER})(?=\s|;|$)")
-READY = "EF-Vulkan-Libs ready "
+READY = "EFMR ready "
 RELOAD_PHASES = ("save", "kernels", "activate", "graphics", "resources")
 RELOAD_FIELDS = tuple(f"reload_{part}_ms" for part in RELOAD_PHASES)
 SCRIPT_COUNTERS = ("errors", "dispatches", "unavailableTextures", *VM_FIELDS)
@@ -162,7 +162,7 @@ class Session:
 
     @property
     def revision(self):
-        return int(self.version.split(".")[-1]) if re.fullmatch(r"0\.1\.0\.\d+", self.version) else 0
+        return int(self.version.split(".")[-1]) if re.fullmatch(r"1\.1\.0\.\d+", self.version) else 0
 
     def finish(self, row, complete=False):
         if row is None:

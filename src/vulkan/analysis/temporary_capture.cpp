@@ -29,7 +29,7 @@ struct OpenRequest {
 }
 
 bool TemporaryCapture::arm(const std::filesystem::path &path,std::string_view original) {
-    if (path.filename()!=L"ef-vulkan-hunting.ini") return false;
+    if (path.filename()!=L"efmr-hunting.ini") return false;
     OpenRequest current(path,0);
     if (!current.matches(original)) return false;
     file=path;bytes=original;id=current.identity();volume=current.info.dwVolumeSerialNumber;

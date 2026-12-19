@@ -9,7 +9,7 @@ import draw_report as report
 class FrameTests(unittest.TestCase):
     def test_pass_end_arguments_stay_separate_from_draws(self):
         rows = """hunt arguments frame=8 observed=passEnd sampled=1 args=b2/4/16
-EF-Vulkan-Libs ready 0.1.0.180 example
+EFMR ready 1.1.0.180 example
 hunt arguments frame=8 observed=passEnd sampled=1 args=b5/8/16
 hunt begin frame=8 matches=1 records=1 dropped=0 unresolvedIndirect=2
 hunt draw seq=1 action=original count=12
@@ -28,7 +28,7 @@ hunt arguments frame=8 observed=passEnd sampled=1 args=b8/0/20"""
 
     def test_present_order_and_session_boundary(self):
         rows = """hunt present frame=1 chain=s1 image=swap3 result=0
-EF-Vulkan-Libs ready 0.1.0.101 example
+EFMR ready 1.1.0.101 example
 hunt present frame=1 chain=s4 image=swap6 colorSpace=0 result=0
 hunt begin frame=1 matches=0 records=0 dropped=0
 hunt end frame=1

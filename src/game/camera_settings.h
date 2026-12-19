@@ -24,7 +24,7 @@ struct Settings {
     Settings();
 };
 Settings parse_settings(std::string_view text);
-// ef-vulkan-camera.ini beside the runtime. A malformed file keeps previous
+// efmr-camera.ini beside the runtime. A malformed file keeps previous
 // and marks it invalid.
 Settings read_settings(const std::filesystem::path &base,const Settings &previous) noexcept;
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EFVulkanLibs LANGUAGES C CXX)
+project(EFMR LANGUAGES C CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Use a Windows x64 toolchain")
 endif()
@@ -10,7 +10,14 @@ add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 
 set(REVISION 0 CACHE STRING "Number of commits on main")
 set(REV_COMMIT local CACHE STRING "Build revision")
+set(FILE_TYPE VFT_DLL)
+set(FILE_DESCRIPTION "Native Vulkan Mod runtime for Endfield")
+set(FILE_NAME efmr.dll)
 configure_file(src/bootstrap/version.rc.in version.rc @ONLY)
+set(FILE_TYPE VFT_APP)
+set(FILE_DESCRIPTION "EFMR loader")
+set(FILE_NAME EFMRLoader.exe)
+configure_file(src/bootstrap/version.rc.in loader_version.rc @ONLY)
 add_subdirectory(vendor/minhook EXCLUDE_FROM_ALL)
 set(PCRE2_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "" FORCE)
@@ -288,7 +295,7 @@ add_library(efruntime STATIC
   src/vulkan/ui/probe.cpp src/vulkan/ui/probe.h
 )
 string(SUBSTRING "${REV_COMMIT}" 0 12 REV_SHORT)
-set_source_files_properties(src/vulkan/loader.cpp PROPERTIES COMPILE_DEFINITIONS "EF_BUILD=\"0.1.0.${REVISION} ${REV_SHORT}\"")
+set_source_files_properties(src/vulkan/loader.cpp PROPERTIES COMPILE_DEFINITIONS "EF_BUILD=\"1.1.0.${REVISION} ${REV_SHORT}\"")
 target_compile_definitions(efruntime PRIVATE ENABLE_HLSL VK_NO_PROTOTYPES)
 target_include_directories(efruntime PRIVATE vendor/glslang vendor/SPIRV-Headers/include)
 target_include_directories(efruntime PUBLIC vendor/Vulkan-Headers/include)
@@ -304,14 +311,20 @@ endif()
 
 add_library(efvulkan SHARED
   src/bootstrap/entry.cpp
-  src/bootstrap/host_graphics.cpp
-  src/bootstrap/exports.def
   "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
 )
-set_target_properties(efvulkan PROPERTIES OUTPUT_NAME d3d11)
+set_target_properties(efvulkan PROPERTIES OUTPUT_NAME efmr)
 target_link_libraries(efvulkan PRIVATE efruntime user32)
 
-foreach(lib IN ITEMS efrules efruntime efvulkan)
+# Starts the game and loads efmr.dll into it.
+add_executable(efmr_loader WIN32
+  src/loader/main.cpp src/loader/loader.manifest
+  "${CMAKE_CURRENT_BINARY_DIR}/loader_version.rc"
+)
+set_target_properties(efmr_loader PROPERTIES OUTPUT_NAME EFMRLoader)
+target_link_libraries(efmr_loader PRIVATE shell32)
+
+foreach(lib IN ITEMS efrules efruntime efvulkan efmr_loader)
   get_target_property(files ${lib} SOURCES)
   list(FILTER files INCLUDE REGEX "^src/")
   source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${files})
@@ -487,9 +500,14 @@ add_test(NAME scene_motion COMMAND scene_motion_tests)
 add_executable(ef_audit EXCLUDE_FROM_ALL tools/audit.cpp tools/material_report.h tools/shader_report.h
   tools/reload_report.h tools/scene_inputs.h tools/scene_motion.h tools/scene_report.h tools/text_report.h)
 target_link_libraries(ef_audit PRIVATE efruntime)
-add_executable(host_graphics_tests tests/host_graphics.cpp)
-add_dependencies(host_graphics_tests efvulkan)
-add_test(NAME login_graphics COMMAND host_graphics_tests $<TARGET_FILE:efvulkan>)
+add_executable(loader_game_stub tests/loader/game_stub.cpp)
+add_executable(loader_parent_stub WIN32 tests/loader/parent_stub.cpp)
+add_library(loader_probe SHARED tests/loader/probe.cpp)
+add_executable(loader_tests tests/loader/loader.cpp)
+add_dependencies(loader_tests efmr_loader loader_game_stub loader_parent_stub loader_probe)
+add_test(NAME loader COMMAND loader_tests $<TARGET_FILE:efmr_loader> $<TARGET_FILE:loader_game_stub>
+  $<TARGET_FILE:loader_parent_stub> $<TARGET_FILE:loader_probe>)
+set_tests_properties(loader PROPERTIES TIMEOUT 60)
 add_executable(dispatch_cache_tests tests/dispatch_cache.cpp)
 target_link_libraries(dispatch_cache_tests PRIVATE efruntime)
 add_test(NAME dispatch_cache COMMAND dispatch_cache_tests)

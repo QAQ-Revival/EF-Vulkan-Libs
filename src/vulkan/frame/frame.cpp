@@ -131,7 +131,7 @@ static void present_scripts() {
     }
     rt->activity.publish(rt->scripts,f.time);
     if (now-rt->saved>std::chrono::seconds(2)) {
-        rt->scripts.persist(rt->base/"ef-vulkan-user.ini");
+        rt->scripts.persist(rt->base/"efmr-user.ini");
         rt->saved=now;
     }
 }

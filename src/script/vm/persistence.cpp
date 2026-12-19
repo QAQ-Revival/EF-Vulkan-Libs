@@ -48,7 +48,7 @@ void script::Machine::initialize(const fs::path &root,const LegacyValues *legacy
     }
     // DX11 and the bridge own user_config. Only the native overlay is writable.
     for (bool native:{false,true}) {
-        const auto file=native?root/"ef-vulkan-user.ini":legacy_file(root);
+        const auto file=native?root/"efmr-user.ini":legacy_file(root);
         if (!native && legacy && legacy->current(file)) {
             for (auto [id,value]:legacy->values) program.symbols[id].val=value;
             continue;

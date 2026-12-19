@@ -121,7 +121,7 @@ int main() {
     namespace fs=std::filesystem;
     const fs::path mods="camera-case/Mods";
     fs::create_directories(mods);
-    const fs::path preference="camera-case/ef-vulkan-options.ini";
+    const fs::path preference="camera-case/efmr-options.ini";
     fs::remove(preference);
     const auto legacy=mods/"switch.ini";
     std::ofstream(legacy)<<R"(namespace=RabbitFX

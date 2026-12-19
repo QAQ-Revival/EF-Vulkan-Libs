@@ -1,0 +1,37 @@
+# Installation and loader
+
+EFMR runs from its own folder. QAQR starts the game through `EFMRLoader.exe`, which loads `efmr.dll` into `Endfield.exe`. XXMI is not involved.
+
+## Folder layout
+
+| Path | Purpose |
+|---|---|
+| `efmr.dll` | The runtime. It starts only inside `Endfield.exe`. |
+| `EFMRLoader.exe` | Starts the game and loads the runtime. |
+| `d3dx.ini` | Lists what to load. Only `include`, `include_recursive` and `exclude_recursive` under `[Include]` are read. |
+| `Core\EFMI` | The EFMI script library (API, merged skeleton, shape keys, text) that Mods call. Always loaded. It comes from [EFMI-Package](https://github.com/QAQ-Revival/EFMI-Package) under GPL-3.0. |
+| `Mods` | Mods, including native packs with `ef-vulkan.mod`. |
+| `efmr-*.ini` | Optional settings: `camera`, `hdr`, `hunting`, `names`, `options`, `uid`. See the other documents. |
+| `efmr-user.ini` | Values saved by native menus. |
+| `efmr.log` | Rewritten at every launch. Captures are kept as `efmr-capture-N.log`. |
+| `ShaderCache\EFMR` | Pipeline cache and captured programs. |
+
+The default `d3dx.ini` includes `Core\EFMI\main.ini`, scans `Mods` and skips `DISABLED*` and `desktop.ini`.
+
+## Loader
+
+```
+EFMRLoader.exe --game <Endfield.exe> --dll <efmr.dll> --request <token> [--launch <Games.exe>] [--arg <text>]...
+```
+
+All paths are absolute. The token has 1 to 64 characters from `0-9a-f-`. Each `--arg` is appended to the game's command line in order. Invalid arguments return `ERROR_INVALID_PARAMETER` (87) without writing a status file.
+
+The loader starts the game in its own folder. As soon as `kernel32.dll` is mapped in the new process, a remote thread calls `LoadLibraryW` on the DLL. The GRYPHLINK build starts only with its launcher as parent. With `--launch`, the loader first ends a running `Games.exe` with that path. It then starts a suspended, hidden one and creates the game as its child. It ends that `Games.exe` 15 seconds after the game starts.
+
+Progress is written to `loader-status.json` beside the DLL. Each write replaces the file.
+
+```json
+{"request":"<token>","state":"loaded","pid":1234,"error":0}
+```
+
+`state` is `starting`, then `loaded` with the game's pid, or `error` with a Win32 error code. The exit code is 0 after `loaded` and 1 after `error`. The game requires administrator rights. Started without them, the loader reports error 740.

@@ -100,7 +100,7 @@ Settings read_settings(const std::filesystem::path &base,const Settings &previou
         return kept;
     };
     try {
-        const auto path=base/"ef-vulkan-camera.ini";
+        const auto path=base/"efmr-camera.ini";
         std::error_code ec;
         if (!std::filesystem::exists(path,ec)) return ec?invalid():Settings{};
         std::ifstream in(path,std::ios::binary);

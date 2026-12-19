@@ -3,7 +3,7 @@
 
 namespace ef::ttl {
 inline constexpr std::string_view compositeSource=R"hlsl(
-// EF-Vulkan-Libs fullscreen composition. Bind the linear scene as attachment 0.
+// EFMR fullscreen composition. Bind the linear scene as attachment 0.
 // Source RGB has coverage applied. Source A multiplies destination RGB.
 #ifdef VERTEX_SHADER
 float4 main(uint vertex : SV_VertexID) : SV_Position {

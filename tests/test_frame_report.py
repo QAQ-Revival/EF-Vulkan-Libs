@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import frame_report as report
 
 
-HEADER = "EF-Vulkan-Libs ready 0.1.0.90 example\nscripts=8000 instructions=10 fallbackPacks=0\n"
+HEADER = "EFMR ready 1.1.0.90 example\nscripts=8000 instructions=10 fallbackPacks=0\n"
 
 
 def window(frames=100, seconds=10, errors=0, dispatches=40, p99=16, fallback=0, extra=""):

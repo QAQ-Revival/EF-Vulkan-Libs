@@ -185,7 +185,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
     rt = new Runtime();
     rt->base = base;
     keep_capture_log(base);
-    rt->log.open(base / "ef-vulkan.log", std::ios::trunc);
+    rt->log.open(base / "efmr.log", std::ios::trunc);
 #define GET(fn) api.fn = reinterpret_cast<PFN_vk##fn>(GetProcAddress(loader, "vk" #fn));
     EF_VULKAN_API(GET)
 #undef GET
@@ -204,7 +204,7 @@ bool start_runtime(HMODULE loader, const fs::path &base) {
         rt->log << "Vulkan loader unavailable" << std::endl;
         return false;
     }
-    rt->log << "EF-Vulkan-Libs ready " << EF_BUILD << std::endl;
+    rt->log << "EFMR ready " << EF_BUILD << std::endl;
     return true;
 }
 } // namespace ef::vk

@@ -39,8 +39,8 @@ page=2
 [NativeActionClose]
 close=1
 )";
-    std::ofstream(root/"ef-vulkan-user.ini")<<"$\\wardrobe\\size=0.75\n";
-    const auto saved=root/"ef-vulkan-user.ini";
+    std::ofstream(root/"efmr-user.ini")<<"$\\wardrobe\\size=0.75\n";
+    const auto saved=root/"efmr-user.ini";
     Scripts vm;
     vm.load(root/"Mods");
     CHECK(vm.stats().nativeEntries==1 && vm.stats().features.menu && vm.stats().files==1);

@@ -10,7 +10,7 @@ namespace fs=std::filesystem;
 int main() {
     using Status=ScriptReload::Status;
     using namespace std::chrono_literals;
-    const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"ef-vulkan-user.ini";
+    const auto root=fs::absolute("reload-case"),mods=root/"Mods",values=root/"efmr-user.ini";
     fs::create_directories(mods);
     std::ofstream(root/"d3dx.ini")<<"[Include]\ninclude_recursive=Mods\n";
     std::ofstream(values)<<"[Constants]\n";

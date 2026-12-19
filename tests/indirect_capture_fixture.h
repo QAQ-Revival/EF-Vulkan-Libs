@@ -37,13 +37,13 @@ inline int run(VkDevice d,PFN_vkGetDeviceProcAddr get,VkQueue queue,VkCommandBuf
     VK(vkAllocateMemory(d,&ai,nullptr,&memory));
     VK(BindBufferMemory(d,data,memory,0));
     const auto root=std::filesystem::path("gpu-case/hunting");
-    std::ofstream(root/"ef-vulkan-hunting.ini")<<"[hunting]\nenabled=1\narguments=1\n";
+    std::ofstream(root/"efmr-hunting.ini")<<"[hunting]\nenabled=1\narguments=1\n";
     auto &hunt=rt->hunting;
     hunt.configure(root,rt->log);
     hunt.advance(rt->frame-1,rt->log,true,true,false);
     const auto log=[] {
         rt->log.flush();
-        std::ifstream file("gpu-case/ef-vulkan.log");
+        std::ifstream file("gpu-case/efmr.log");
         return std::string(std::istreambuf_iterator<char>(file),{});
     };
     for (bool submit:{false,true}) {

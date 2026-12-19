@@ -2,7 +2,7 @@
 
 Settings apply when the native Vulkan runtime loads and on F10. The files live beside the runtime DLL. Leave a file absent to inherit the existing behaviour of that group. Use UTF-8 and at most 4096 bytes per file, including any BOM.
 
-The existing `ef-vulkan-uid.ini` controls the numeric labels.
+The existing `efmr-uid.ini` controls the numeric labels.
 
 ```ini
 [uid]
@@ -11,7 +11,7 @@ menu=inherit
 card=inherit
 ```
 
-Version 0.1.0.204 adds `ef-vulkan-names.ini`. Keeping the files separate allows earlier versions to read their original settings.
+Version 0.1.0.204 adds `efmr-names.ini`. Keeping the files separate allows earlier versions to read their original settings.
 
 ```ini
 [names]
@@ -31,7 +31,7 @@ The numeric masks in `UID controls` assign 1 to the watermark, 2 to the pause me
 
 ## Native feature settings
 
-Version 0.1.0.206 reads the optional `ef-vulkan-options.ini` file at startup and F10. The same byte limit applies. These are its defaults. Keys can be omitted. An invalid file retains the previous selection.
+Version 0.1.0.206 reads the optional `efmr-options.ini` file at startup and F10. The same byte limit applies. These are its defaults. Keys can be omitted. An invalid file retains the previous selection.
 
 ```ini
 [native]

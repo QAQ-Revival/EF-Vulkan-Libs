@@ -160,7 +160,7 @@ Request decide(Layer layer,const VkSwapchainCreateInfoKHR &ci,const char *caller
         if (!active.load() || !state.settings.present) return r;
         physical=rt->physical;
         assumed=state.testDisplay;
-        if (!state.settings.enabled) reason="disabled in ef-vulkan-hdr.ini";
+        if (!state.settings.enabled) reason="disabled in efmr-hdr.ini";
         else if (state.failed) reason="an earlier HDR swapchain failed in this session";
         else if (layer==Layer::Interposer && !state.interposerHooks) reason="Streamline swapchain hooks incomplete";
         else if (layer==Layer::Device && GetModuleHandleW(L"sl.interposer.dll")) {

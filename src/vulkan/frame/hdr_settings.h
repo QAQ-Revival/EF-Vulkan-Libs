@@ -17,7 +17,7 @@ struct Settings {
     bool valid=true;
 };
 Settings parse_settings(std::string_view text);
-// ef-vulkan-hdr.ini beside the runtime. A malformed file keeps previous
+// efmr-hdr.ini beside the runtime. A malformed file keeps previous
 // and marks it invalid.
 Settings read_settings(const std::filesystem::path &base,const Settings &previous) noexcept;
 }

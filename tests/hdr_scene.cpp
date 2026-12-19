@@ -143,7 +143,7 @@ std::vector<u32> final_pass() {
 int main() {
     const fs::path root="hdr-scene-case";
     fs::create_directories(root/"Mods");
-    std::ofstream(root/"ef-vulkan-hdr.ini")<<"[hdr]\nenabled=on\npaper_white=203\npeak=1000\nhighlights=1\ncurve=gamma22\n";
+    std::ofstream(root/"efmr-hdr.ini")<<"[hdr]\nenabled=on\npaper_white=203\npeak=1000\nhighlights=1\ncurve=gamma22\n";
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
     VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     appInfo.apiVersion=VK_API_VERSION_1_2;
@@ -619,7 +619,7 @@ int main() {
     // The LogC input: the scene sample (8,4,2) times the fixture's exposure 0.5, alpha 1.
     CHECK(texel[0]==0x4400 && texel[1]==0x4000 && texel[2]==0x3c00 && texel[3]==0x3c00);
     {
-        std::ifstream log(root/"ef-vulkan.log");
+        std::ifstream log(root/"efmr.log");
         const std::string lines{std::istreambuf_iterator<char>(log),{}};
         CHECK(lines.find("HDR scene twin ready")!=std::string::npos);
         CHECK(lines.find("HDR scene blit scale=1,1 bias=0,0 flip=0,1")!=std::string::npos);

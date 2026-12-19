@@ -264,7 +264,7 @@ When replacing an existing compute correction, remove the redundant dispatch onl
 
 From 0.1.0.220 the runtime keeps the game's characters, NPCs, enemies and weapons at LOD0 at every distance. The game itself then selects, poses and simulates the LOD0 model, with its full skeleton, cloth and faces, so a native pack needs only its LOD0 sections, LOD0 remaps and LOD0 resources. Sections, remaps, blend buffers and texture coordinates for LOD1 and lower are not needed.
 
-`lod0=off` in `ef-vulkan-options.ini` returns the game to its own LOD selection after F10. Packs that only have LOD0 sections then show the game's own models at a distance. The lock stays off while `hide_uid.dll` or `EFMI-ForceLOD0.dll` is loaded, because those plugins pin the same game methods. The interval line `LOD0 lock` reports its state and the number of hooked methods. `tags=` counts the art tags whose distance bias it sets, and `distanceBias=0` is followed in brackets by the signatures the game offers when its bias method does not match. The 0.1.0.216 to 0.1.0.219 `lod-fill`, `lod0-lock`, `fill=` and `lod_alias=` interfaces have been removed. A pack that declares them falls back to the original game draw.
+`lod0=off` in `efmr-options.ini` returns the game to its own LOD selection after F10. Packs that only have LOD0 sections then show the game's own models at a distance. The lock stays off while `hide_uid.dll` or `EFMI-ForceLOD0.dll` is loaded, because those plugins pin the same game methods. The interval line `LOD0 lock` reports its state and the number of hooked methods. `tags=` counts the art tags whose distance bias it sets, and `distanceBias=0` is followed in brackets by the signatures the game offers when its bias method does not match. The 0.1.0.216 to 0.1.0.219 `lod-fill`, `lod0-lock`, `fill=` and `lod_alias=` interfaces have been removed. A pack that declares them falls back to the original game draw.
 
 ## Position shape keys
 
@@ -331,7 +331,7 @@ $headDelta=proportion($head)-0.95
 height=ResourceScaledConfig,vs-cb2,$renderScale,1
 ```
 
-When enabled, a selected read returns the ordinary live value. With `proportions=off` under `[native]` in `ef-vulkan-options.ini`, the runtime uses the value after global constants have run and before either user save layer loads. A symbol without an executed global declaration keeps its ordinary value. F10 rebuilds the selection. Mark all dependent cache comparisons, vertex adjustments, configuration and skeleton reads consistently. Leave preset writes, slider display, menu size and mesh calibration unchanged.
+When enabled, a selected read returns the ordinary live value. With `proportions=off` under `[native]` in `efmr-options.ini`, the runtime uses the value after global constants have run and before either user save layer loads. A symbol without an executed global declaration keeps its ordinary value. F10 rebuilds the selection. Mark all dependent cache comparisons, vertex adjustments, configuration and skeleton reads consistently. Leave preset writes, slider display, menu size and mesh calibration unchanged.
 
 ### Native transforms
 

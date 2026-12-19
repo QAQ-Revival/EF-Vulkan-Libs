@@ -1,8 +1,8 @@
-"""Filter EF-Vulkan-Libs draws and inspect bindings without reading any game files.
+"""Filter EFMR draws and inspect bindings without reading any game files.
 
-    python tools/draw_report.py ef-vulkan.log --frame 102 --ib fa04a7b6
-    python tools/draw_report.py ef-vulkan.log --frame 102 --resources
-    python tools/draw_report.py ef-vulkan.log --image i55 --trace --json
+    python tools/draw_report.py efmr.log --frame 102 --ib fa04a7b6
+    python tools/draw_report.py efmr.log --frame 102 --resources
+    python tools/draw_report.py efmr.log --image i55 --trace --json
 
 By default inspect the latest complete hunting frame. Logs without hunting
 records use the normal two-frame samples. The latter have no image graph.
@@ -35,7 +35,7 @@ def parse(lines, arguments=False, dispatches=False):
         if not raw.endswith("\n"):
             continue
         line = raw.strip()
-        if line.startswith("EF-Vulkan-Libs ready "):
+        if line.startswith("EFMR ready "):
             pending, draws, samples, presents = None, [], [], {}
             observed.clear()
         elif arguments and line.startswith("hunt arguments "):
