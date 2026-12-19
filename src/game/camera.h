@@ -5,8 +5,8 @@
 namespace ef {
 class Scripts;
 namespace camera {
-// Free camera: after the game has placed its main camera for the frame,
-// adds a key-controlled move, turn, roll and zoom in the engine itself, so
+// Free camera: while on, the game's own controls (keys, mouse, wheel, pad)
+// fly the main camera instead of the character, in the engine itself, so
 // culling, history matrices and motion vectors follow the new view.
 // configure, on_frame and report run on the render thread; the hooks and
 // all camera writes run on the game's main thread.

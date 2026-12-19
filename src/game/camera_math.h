@@ -5,14 +5,15 @@
 // Engine-free part of the free camera. Unity conventions: left-handed,
 // +X right, +Y up, +Z forward, quaternions stored x,y,z,w, angles in degrees.
 namespace ef::camera {
-// Same layout as UnityEngine.Vector3 and Quaternion, so the generated
-// entries can take and return them by value under the Win64 convention.
+// Same layout as UnityEngine.Vector2, Vector3 and Quaternion, so the
+// generated entries can take and return them by value under Win64 rules.
+struct Vec2 {float x,y;};
 struct Vec3 {float x,y,z;};
 struct Quat {float x,y,z,w;};
-static_assert(sizeof(Vec3)==12 && sizeof(Quat)==16);
+static_assert(sizeof(Vec2)==8 && sizeof(Vec3)==12 && sizeof(Quat)==16);
 
 inline constexpr float pi=3.14159265358979f;
-inline constexpr float minFov=1,maxFov=150;
+inline constexpr float minFov=1,maxFov=150,maxPitch=89;
 
 inline Vec3 operator+(Vec3 a,Vec3 b) {return {a.x+b.x,a.y+b.y,a.z+b.z};}
 inline Vec3 operator-(Vec3 a,Vec3 b) {return {a.x-b.x,a.y-b.y,a.z-b.z};}
@@ -42,11 +43,20 @@ inline Quat axis_angle(Vec3 axis,float degrees) {
     const float s=std::sin(h);
     return {axis.x*s,axis.y*s,axis.z*s,std::cos(h)};
 }
-// Quaternion.Euler order: roll about Z, then pitch about X, then yaw about Y.
-// Positive pitch looks down, positive yaw turns right, positive roll tilts left.
+// Quaternion.Euler order: roll about Z, then pitch about X, then yaw about
+// Y. So yaw turns about the world vertical and pitch about the camera's own
+// right axis. Positive pitch looks down, yaw turns right, roll tilts left.
 inline Quat euler(float pitch,float yaw,float roll) {
     return axis_angle({0,1,0},yaw)*axis_angle({1,0,0},pitch)*axis_angle({0,0,1},roll);
 }
+struct Angles {float pitch,yaw,roll;};
+// The inverse of euler for pitch within (-90, 90).
+inline Angles angles(Quat q) {
+    const auto f=rotate(q,{0,0,1}),r=rotate(q,{1,0,0}),u=rotate(q,{0,1,0});
+    constexpr float deg=180/pi;
+    return {std::asin(std::clamp(-f.y,-1.f,1.f))*deg,std::atan2(f.x,f.z)*deg,std::atan2(r.y,u.y)*deg};
+}
+inline float wrap(float a) {return a-360*std::floor((a+180)/360);}
 
 inline float half_tan(float fov) {return std::tan(fov*pi/360);}
 // Vertical field of view after magnifying by z.
@@ -54,7 +64,7 @@ inline float zoomed(float fov,float z) {
     return std::clamp(std::atan(half_tan(fov)/z)*360/pi,minFov,maxFov);
 }
 // The magnification range that keeps a base view within the limits, so
-// holding a zoom key past a limit does not wind up an unseen factor.
+// zooming past a limit does not wind up an unseen factor.
 inline float clamp_zoom(float fov,float z) {
     const float t=half_tan(std::clamp(fov,minFov,maxFov));
     return std::clamp(z,t/half_tan(maxFov),t/half_tan(minFov));
@@ -73,102 +83,110 @@ inline bool same(const Pose &a,const Pose &b) {
     return same_position(a.position,b.position) && same_rotation(a.rotation,b.rotation) && same_fov(a.fov,b.fov);
 }
 
-// Offset in the base camera's own frame.
-struct Offset {
-    Vec3 move{};
-    float yaw{},pitch{},roll{},zoom=1;
-    Quat turn() const {return euler(pitch,yaw,roll);}
+struct Speeds {
+    // Metres per second, stick degrees per second, roll degrees per second,
+    // magnification per wheel notch, degrees per unit of the game's camera input.
+    float move=3,turn=120,roll=45,wheel=1.1f,mouse=360;
 };
-inline Pose apply(const Pose &base,const Offset &o) {
-    return {base.position+rotate(base.rotation,o.move),normalize(base.rotation*o.turn()),zoomed(base.fov,o.zoom)};
-}
+// Wheel notches per second of a held d-pad.
+inline constexpr float padZoomRate=10;
+inline constexpr float fastFactor=4;
 
-enum Action : unsigned {
-    Forward,Back,Left,Right,Up,Down,YawLeft,YawRight,PitchUp,PitchDown,RollLeft,RollRight,ZoomIn,ZoomOut,
-    // Edge-triggered from here on.
-    Faster,Slower,Reset,Lock,Toggle,ActionCount
+// One frame of input. Axes are -1..1 unless noted.
+struct Input {
+    Vec2 move{};       // x right, y forward: keys and left stick
+    float lift{};      // world up
+    float roll{};      // positive tilts left
+    Vec2 turn{};       // the game's camera input summed this frame
+    bool turned{};     // the game sent camera input this frame
+    Vec2 stick{};      // right stick, used when the game sent none
+    float wheel{};     // notches, positive zooms in
+    float zoom{};      // d-pad, positive zooms in
+    bool fast{};
 };
-inline constexpr unsigned bit(Action a) {return 1u<<a;}
 
-struct Speeds {float move=1.5f,turn=45,zoom=1.5f;};
+// The free camera's absolute pose. Main thread only in the runtime.
+struct Free {
+    Vec3 position{};
+    float pitch{},yaw{},roll{},fov=60,zoom=1;
+    void start(const Pose &p) {
+        const auto a=angles(p.rotation);
+        position=p.position;
+        pitch=std::clamp(a.pitch,-maxPitch,maxPitch);
+        yaw=a.yaw;
+        roll=a.roll;
+        fov=p.fov;
+        zoom=1;
+    }
+    // Back to the game camera, level and at its field of view.
+    void reset(const Pose &p) {start(p);roll=0;}
+    Pose pose() const {return {position,normalize(euler(pitch,yaw,roll)),zoomed(fov,zoom)};}
+    // dt is capped at 0.1 s. Game camera input is per event, not per second.
+    void step(const Input &in,float dt,const Speeds &s) {
+        const float t=std::clamp(dt,0.f,0.1f);
+        const auto look=in.turned?Vec2{in.turn.x*s.mouse,in.turn.y*s.mouse}:Vec2{in.stick.x*s.turn*t,in.stick.y*s.turn*t};
+        yaw=wrap(yaw+look.x);
+        pitch=std::clamp(pitch-look.y,-maxPitch,maxPitch);
+        roll=wrap(roll+std::clamp(in.roll,-1.f,1.f)*s.roll*t);
+        Vec2 m=in.move;
+        if (const float l=std::sqrt(m.x*m.x+m.y*m.y);l>1) m={m.x/l,m.y/l};
+        const float speed=s.move*(in.fast?fastFactor:1)*t;
+        position=position+rotate(euler(pitch,yaw,roll),Vec3{m.x,0,m.y}*speed)+
+            Vec3{0,std::clamp(in.lift,-1.f,1.f)*speed,0};
+        zoom=clamp_zoom(fov,zoom*std::pow(s.wheel,in.wheel+in.zoom*padZoomRate*t));
+    }
+};
 
-enum Event : unsigned {NoEvent=0,TurnedOn=1,TurnedOff=2,Locked=4,Unlocked=8};
+enum Switch : unsigned {ToggleKey=1,PadToggle=2,HoldKey=4};
+enum Event : unsigned {NoEvent=0,TurnedOn=1,TurnedOff=2,Held=4,Resumed=8};
 
-// Key state of the free camera. Main thread only in the runtime.
-struct Rig {
-    bool on{},locked{};
-    // log2 of the speed factor.
-    int speed{};
-    Offset offset,saved;
-    // Absolute pose while locked; the offset then moves it along its own axes.
-    Pose frozen;
+// On, off and hold. Held keeps the camera in place and hands control back
+// to the character. Main thread only in the runtime.
+struct Mode {
+    bool on{},held{};
     unsigned previous{};
-    float factor() const {return std::ldexp(1.f,speed);}
-
-    // Switching off leaves a lock and keeps the relative offset for later.
+    bool driving() const {return on && !held;}
     unsigned stop() {
         if (!on) return NoEvent;
-        on=false;
-        if (locked) {offset=saved;locked=false;}
+        on=held=false;
         return TurnedOff;
     }
-    // pressed: bit(Action) per key held now. base: the game's latest pose,
-    // if known. Held keys integrate over dt seconds, capped at 0.1 s.
-    unsigned step(unsigned pressed,float dt,const Speeds &s,const Pose *base) {
+    // pressed: Switch bits held now. The game's photo mode wins.
+    unsigned step(unsigned pressed,bool snapshot) {
         const unsigned edges=pressed&~previous;
         previous=pressed;
-        unsigned events=NoEvent;
-        if (edges&bit(Toggle)) {
-            if (on) events|=stop();
-            else {on=true;events|=TurnedOn;}
+        if (on && snapshot) return stop();
+        if (edges&(ToggleKey|PadToggle)) {
+            if (on) return stop();
+            if (snapshot) return NoEvent;
+            on=true;
+            held=false;
+            return TurnedOn;
         }
-        if (!on) return events;
-        if (edges&bit(Faster)) speed=std::min(speed+1,3);
-        if (edges&bit(Slower)) speed=std::max(speed-1,-3);
-        if (edges&bit(Reset)) offset={};
-        if (edges&bit(Lock)) {
-            if (locked) {offset=saved;locked=false;events|=Unlocked;}
-            else if (base) {
-                frozen=apply(*base,offset);
-                saved=offset;
-                offset={};
-                locked=true;
-                events|=Locked;
-            }
+        if (on && (edges&HoldKey)) {
+            held=!held;
+            return held?Held:Resumed;
         }
-        const float t=std::clamp(dt,0.f,0.1f)*factor();
-        auto axis=[&](Action plus,Action minus) {return float(bool(pressed&bit(plus)))-float(bool(pressed&bit(minus)));};
-        const Vec3 local{axis(Right,Left),axis(Up,Down),axis(Forward,Back)};
-        offset.move=offset.move+rotate(offset.turn(),local*(s.move*t));
-        auto wrap=[](float a) {return a-360*std::floor((a+180)/360);};
-        offset.yaw=wrap(offset.yaw+axis(YawRight,YawLeft)*s.turn*t);
-        offset.pitch=wrap(offset.pitch+axis(PitchDown,PitchUp)*s.turn*t);
-        offset.roll=wrap(offset.roll+axis(RollLeft,RollRight)*s.turn*t);
-        if (const float z=axis(ZoomIn,ZoomOut)) {
-            offset.zoom*=std::pow(s.zoom,z*t);
-            if (const Pose *view=locked?&frozen:base) offset.zoom=clamp_zoom(view->fov,offset.zoom);
-        }
-        return events;
+        return NoEvent;
     }
 };
 
-// Applies the offset once after the game's last write, however often and
+// Writes the free pose once after the game's last write, however often and
 // in whichever order the hooks run in one frame. Position, rotation and
-// field of view are tracked apart: a game that rewrites only some of them
-// must not see the offset compound on the others.
+// field of view are tracked apart, so the game pose to hand back stays
+// right when the game rewrites only some of them.
 struct Overlay {
     bool valid{};
     // The game's latest pose, and what this module wrote over it.
     Pose base,written;
-    // Returns whether target differs from the camera and must be written.
-    bool update(const Pose &current,const Rig &rig,Pose &target) {
+    // Returns whether want differs from the camera and must be written.
+    bool update(const Pose &current,const Pose &want) {
         if (!valid || !same_position(current.position,written.position)) base.position=current.position;
         if (!valid || !same_rotation(current.rotation,written.rotation)) base.rotation=current.rotation;
         if (!valid || !same_fov(current.fov,written.fov)) base.fov=current.fov;
-        target=apply(rig.locked?rig.frozen:base,rig.offset);
-        written=target;
+        written=want;
         valid=true;
-        return !same(target,current);
+        return !same(want,current);
     }
     // Hands the camera back once: the game pose where the camera still
     // shows what this module wrote, the camera's own value elsewhere.

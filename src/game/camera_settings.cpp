@@ -11,22 +11,32 @@ std::string_view trim(std::string_view s) {
     const auto start=s.find_first_not_of(" \t\r");
     return start==s.npos?std::string_view{}:s.substr(start,s.find_last_not_of(" \t\r")-start+1);
 }
-constexpr const char *names[ActionCount]={"forward","back","left","right","up","down","yaw_left","yaw_right",
-    "pitch_up","pitch_down","roll_left","roll_right","zoom_in","zoom_out","faster","slower","reset","lock","toggle"};
-constexpr const char *defaults[ActionCount]={"up","down","left","right","prior","next","numpad4","numpad6",
-    "numpad8","numpad2","numpad7","numpad9","add","subtract","multiply","divide","numpad5","numpad0",""};
+constexpr std::string_view names[KeyCount]={"forward","back","left","right","up","down","roll_left","roll_right",
+    "fast","reset","hold","toggle"};
+constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q","e","shift","home","f6",""};
 
-bool speed(std::string_view text,float low,float high,float &out) {
+struct Range {std::string_view name;float low,high;float Speeds::*field;};
+constexpr Range ranges[]={
+    {"move_speed",0,1000,&Speeds::move},{"turn_speed",0,720,&Speeds::turn},{"roll_speed",0,720,&Speeds::roll},
+    {"wheel_zoom",1,10,&Speeds::wheel},{"mouse_turn",0,10000,&Speeds::mouse}};
+
+bool number(std::string_view text,float low,float high,float &out) {
     float value{};
     const auto [end,ec]=std::from_chars(text.data(),text.data()+text.size(),value);
     if (ec!=std::errc{} || end!=text.data()+text.size() || !std::isfinite(value) || value<=low || value>high) return false;
     out=value;
     return true;
 }
+bool flag(std::string_view value,bool &out) {
+    if (value!="on" && value!="off") return false;
+    out=value=="on";
+    return true;
+}
 }
 
 Settings::Settings() {
-    for (unsigned a=0;a<ActionCount;++a) keys[a]=virtual_key(defaults[a]);
+    for (unsigned k=0;k<KeyCount;++k) keys[k]=virtual_key(defaults[k]);
+    hold=defaults[Hold];
 }
 
 Settings parse_settings(std::string_view text) {
@@ -39,7 +49,9 @@ Settings parse_settings(std::string_view text) {
     Settings s;
     s.present=true;
     bool section=false;
-    unsigned seen{},speeds{};
+    // One bit per key, then enabled, pad_toggle and the speeds.
+    constexpr unsigned enabledBit=1u<<KeyCount,padBit=enabledBit<<1,speedBit=padBit<<1;
+    unsigned seen{};
     while (!text.empty()) {
         const auto end=text.find('\n');
         auto line=trim(text.substr(0,end));
@@ -49,35 +61,35 @@ Settings parse_settings(std::string_view text) {
         const auto eq=line.find('=');
         if (!section || eq==line.npos) return invalid;
         const auto key=trim(line.substr(0,eq)),value=trim(line.substr(eq+1));
-        if (key=="enabled") {
-            if ((seen&1u<<ActionCount) || (value!="on" && value!="off")) return invalid;
-            seen|=1u<<ActionCount;
-            s.enabled=value=="on";
-            continue;
+        unsigned bit{};
+        bool ok=true;
+        if (key=="enabled") {bit=enabledBit;ok=flag(value,s.enabled);}
+        else if (key=="pad_toggle") {bit=padBit;ok=flag(value,s.padToggle);}
+        else if (const auto r=std::find_if(std::begin(ranges),std::end(ranges),[&](const Range &x) {return x.name==key;});
+                 r!=std::end(ranges)) {
+            bit=speedBit<<(r-ranges);
+            ok=number(value,r->low,r->high,s.speeds.*r->field);
+        } else {
+            const auto k=unsigned(std::find(std::begin(names),std::end(names),key)-names);
+            if (k==KeyCount) return invalid;
+            bit=1u<<k;
+            if (value=="off") s.keys[k]=0;
+            else {
+                // F10 reloads the runtime. 255 is a character with no key on this layout.
+                const int code=virtual_key(value);
+                ok=code && code!=255 && code!=VK_F10;
+                s.keys[k]=code;
+            }
+            const auto name=value.starts_with("vk_")?value.substr(3):value;
+            if (k==Toggle) s.toggle=s.keys[k]?name:"";
+            if (k==Hold) s.hold=s.keys[k]?name:"";
         }
-        constexpr std::string_view speedNames[]={"move_speed","turn_speed","zoom_speed"};
-        if (const auto i=std::find(std::begin(speedNames),std::end(speedNames),key)-speedNames;i<3) {
-            if (speeds&1u<<i) return invalid;
-            speeds|=1u<<i;
-            // Metres and degrees per second, and magnification per second.
-            const bool ok=i==0?speed(value,0,1000,s.speeds.move):i==1?speed(value,0,720,s.speeds.turn):
-                speed(value,1,100,s.speeds.zoom);
-            if (!ok) return invalid;
-            continue;
-        }
-        const auto a=unsigned(std::find(std::begin(names),std::end(names),key)-names);
-        if (a==ActionCount || (seen&1u<<a)) return invalid;
-        seen|=1u<<a;
-        if (value=="off") {s.keys[a]=0;continue;}
-        // F10 reloads the runtime. 255 is a character with no key on this layout.
-        const int code=virtual_key(value);
-        if (!code || code==255 || code==VK_F10) return invalid;
-        s.keys[a]=code;
-        if (a==Toggle) s.toggle=value.starts_with("vk_")?value.substr(3):value;
+        if (!ok || (seen&bit)) return invalid;
+        seen|=bit;
     }
     if (!section) return invalid;
-    for (unsigned a=0;a<ActionCount;++a)
-        for (unsigned b=a+1;b<ActionCount;++b) if (s.keys[a] && s.keys[a]==s.keys[b]) return invalid;
+    for (unsigned a=0;a<KeyCount;++a)
+        for (unsigned b=a+1;b<KeyCount;++b) if (s.keys[a] && s.keys[a]==s.keys[b]) return invalid;
     return s;
 }
 

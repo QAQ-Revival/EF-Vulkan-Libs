@@ -19,10 +19,15 @@ using il2cpp::Weak;
 using il2cpp::Param;
 enum class State { Idle, Pending, Connecting, Unavailable, Ready };
 constexpr const char *labels[]={"off","waiting for Unity","starting","unavailable","active"};
+// PlayerActionBlockSource of this module. The game uses 0 to 7.
+constexpr int32_t blockSource=0x5143;
+// Beyond.Input.GamepadKeyCode.
+enum Pad : int32_t {LeftStickBtn=3,RightStickBtn=6,ArrowUp=7,ArrowDown=8,LB=15,RB=17};
 
-// Generated entries. Vector3 and Quaternion by value follow Win64 rules
-// for the same structs: passed and returned through hidden pointers.
+// Generated entries. Vector2 comes back in RAX; Vector3 and Quaternion by
+// value pass through hidden pointers, as for the same C++ structs.
 using GetObject=Object (*)(Object,const void *);
+using GetStatic=Object (*)(const void *);
 using GetPose=void (*)(Object,Vec3 *,Quat *,const void *);
 using SetPose=void (*)(Object,Vec3,Quat,const void *);
 using GetVec=Vec3 (*)(Object,const void *);
@@ -31,19 +36,29 @@ using GetQuat=Quat (*)(Object,const void *);
 using SetQuat=void (*)(Object,Quat,const void *);
 using GetFloat=float (*)(Object,const void *);
 using SetFloat=void (*)(Object,float,const void *);
+using GetBool=bool (*)(Object,const void *);
+using SetBlock=void (*)(Object,bool,int32_t,const void *);
+using PadKey=bool (*)(Object,int32_t,const void *);
+using Stick=Vec2 (*)(Object,bool,bool,const void *);
+using Trigger=float (*)(Object,bool,const void *);
+using Scroll=Vec2 (*)(const void *);
 using Tick=void (*)(Object,float,const void *);
 using Push=void (*)(Object,void *,const void *);
+using Turn=void (*)(Object,float,float,const void *);
+using Zoom=void (*)(Object,float,bool,const void *);
 
 struct Cam {
     uid::UnityApi api;
     il2cpp::Fields fields;
+    Object (*class_from_type)(Object){};
     std::atomic<State> state{State::Idle};
     std::atomic<bool> wanted{};
     std::atomic<DWORD> mainThread{};
     // Method infos, passed back to the methods they describe.
     struct {
         Object transform{},getPose{},setPose{},getPos{},setPos{},getRot{},setRot{};
-        Object getFov{},setFov{},mainCamera{},tick{},push{};
+        Object getFov{},setFov{},mainCamera{},tick{},push{},turn{},zoom{};
+        Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},player{},snapshot{};
     } m;
     GetObject transform{},mainCamera{};
     GetPose getPose{};
@@ -54,10 +69,20 @@ struct Cam {
     SetQuat setRot{};
     GetFloat getFov{};
     SetFloat setFov{};
+    GetStatic controller{},player{};
+    SetBlock block{};
+    GetBool blocked{},snapshot{};
+    PadKey padKey{};
+    Stick stick{};
+    Trigger trigger{};
+    Scroll scroll{};
     // Originals, each stored before its hook is enabled.
     Tick tick{};
     Push push{};
-    size_t cachedPtr=SIZE_MAX,outputCamera=SIZE_MAX;
+    Turn turn{};
+    Zoom zoom{};
+    size_t cachedPtr=SIZE_MAX,outputCamera=SIZE_MAX,snapshotSystem=SIZE_MAX;
+    Object inputInstance{};
     // Written by the connecting thread before it publishes the state.
     std::string missing,note;
     std::atomic<unsigned> hooks{};
@@ -68,19 +93,27 @@ struct Cam {
     // Main thread only.
     unsigned applied{};
     Settings active;
-    Rig rig;
+    Mode mode;
+    Free free;
     Overlay overlay;
-    Weak camera{};
-    Object cameraSeen{};
+    Weak camera{},blockedBy{};
+    Object cameraSeen{},blockedSeen{};
     int64_t lastTick{},frequency{};
-    bool busy{};
-    std::atomic<bool> on{},locked{};
-    std::atomic<uint64_t> overlays{},failures{};
+    bool busy{},swallow{},turned{},resetHeld{};
+    Vec2 turnSum{};
+    // Counters for the report.
+    std::atomic<bool> on{},held{},blockActive{};
+    std::atomic<float> maxTurn{};
+    std::atomic<uint64_t> overlays{},failures{},inputs{},zooms{},reblocks{};
     // Render thread only.
-    State reported=State::Idle;
-    unsigned reportedHooks{};
-    bool reportedOn{},reportedLocked{};
-    uint64_t reportedFailures{};
+    struct Snapshot {
+        State state=State::Idle;
+        unsigned hooks{};
+        bool on{},held{},blocked{};
+        float maxTurn{};
+        uint64_t failures{},inputs{},zooms{},reblocks{};
+        bool operator==(const Snapshot &) const=default;
+    } reported;
     unsigned attempts{};
     uint64_t nextAttempt{};
 };
@@ -119,10 +152,11 @@ void write(const Cam &s,Object camera,Object transform,const Pose &target,const 
 void overlay(Cam &s,Object camera) {
     const auto transform=s.transform(camera,s.m.transform);
     if (!transform) return;
-    Pose current,target;
+    Pose current;
     read(s,camera,transform,current);
-    if (!s.overlay.update(current,s.rig,target)) return;
-    write(s,camera,transform,target,current);
+    const auto want=s.free.pose();
+    if (!s.overlay.update(current,want)) return;
+    write(s,camera,transform,want,current);
     s.overlays.fetch_add(1,std::memory_order_relaxed);
 }
 
@@ -146,16 +180,81 @@ Object main_camera(Cam &s,Object manager) {
     return alive(s,camera)?camera:nullptr;
 }
 
-unsigned sample(const Cam &s) {
+// The character ignores its controls while this module's source is in
+// the controller's block set. A new controller gets the source again.
+void block(Cam &s) {
+    const auto controller=s.controller(s.m.controller);
+    if (!controller) return;
+    if (controller!=s.blockedSeen || !s.api.gchandle_get_target(s.blockedBy)) {
+        if (s.blockedBy) s.api.gchandle_free(s.blockedBy);
+        s.blockedBy=s.api.gchandle_new_weakref(controller,false);
+        s.blockedSeen=controller;
+        s.block(controller,true,blockSource,s.m.block);
+    } else if (s.blocked && !s.blocked(controller,s.m.blocked)) {
+        s.block(controller,true,blockSource,s.m.block);
+        s.reblocks.fetch_add(1,std::memory_order_relaxed);
+    }
+    s.blockActive.store(!s.blocked || s.blocked(controller,s.m.blocked),std::memory_order_relaxed);
+}
+void release(Cam &s) {
+    if (!s.blockedBy) return;
+    const auto controller=s.api.gchandle_get_target(s.blockedBy);
+    s.api.gchandle_free(s.blockedBy);
+    s.blockedBy=0;
+    s.blockedSeen=nullptr;
+    s.blockActive.store(false,std::memory_order_relaxed);
+    if (controller) s.block(controller,false,blockSource,s.m.block);
+}
+
+bool focused() {
     DWORD owner{};
     if (auto window=GetForegroundWindow()) GetWindowThreadProcessId(window,&owner);
-    if (owner!=GetCurrentProcessId()) return 0;
+    return owner==GetCurrentProcessId();
+}
+unsigned keys(const Cam &s) {
     unsigned pressed{};
-    for (unsigned a=0;a<ActionCount;++a) {
-        const int key=s.active.keys[a];
-        if (key && (a==Toggle || s.rig.on) && (GetAsyncKeyState(key)&0x8000)) pressed|=1u<<a;
-    }
+    for (unsigned k=0;k<KeyCount;++k)
+        if (const int key=s.active.keys[k];key && (GetAsyncKeyState(key)&0x8000)) pressed|=1u<<k;
     return pressed;
+}
+
+struct Device {
+    bool l3{},r3{},lb{},rb{},up{},down{};
+    Vec2 left{},right{},scroll{};
+    float lt{},rt{};
+};
+// Reads through the game's InputManager, so every pad the game supports
+// works. A missing method leaves its input at rest.
+Device device(Cam &s) {
+    Device d;
+    if (s.scroll) d.scroll=s.scroll(s.m.scroll);
+    Object input{};
+    if (s.inputInstance) s.fields.field_static_get_value(s.inputInstance,&input);
+    if (!input) return d;
+    if (s.padKey) {
+        auto key=[&](int32_t k) {return s.padKey(input,k,s.m.padKey);};
+        d.l3=key(LeftStickBtn);d.r3=key(RightStickBtn);d.lb=key(LB);d.rb=key(RB);d.up=key(ArrowUp);d.down=key(ArrowDown);
+    }
+    if (s.stick) {
+        d.left=s.stick(input,true,true,s.m.stick);
+        d.right=s.stick(input,false,true,s.m.stick);
+        // With a pad in use the game reports the right stick as the wheel.
+        if (d.scroll.x==d.right.x && d.scroll.y==d.right.y) d.scroll={};
+    }
+    if (s.trigger) {
+        d.lt=s.trigger(input,true,s.m.trigger);
+        d.rt=s.trigger(input,false,s.m.trigger);
+    }
+    return d;
+}
+
+bool in_snapshot(const Cam &s) {
+    if (!s.player || !s.snapshot) return false;
+    const auto player=s.player(s.m.player);
+    if (!player) return false;
+    Object system{};
+    std::memcpy(&system,static_cast<char *>(player)+s.snapshotSystem,sizeof(system));
+    return system && s.snapshot(system,s.m.snapshot);
 }
 
 float elapsed(Cam &s) {
@@ -174,19 +273,72 @@ void frame(Cam &s,Object manager) {
         s.applied=revision;
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
-    if (!wanted && !s.rig.on) return;
+    const Vec2 turn=s.turnSum;
+    const bool turned=s.turned;
+    s.turnSum={};
+    s.turned=false;
+    if (!wanted && !s.mode.on) {
+        s.swallow=false;
+        release(s);
+        return;
+    }
     const auto camera=main_camera(s,manager);
     const float dt=elapsed(s);
-    const auto events=wanted?s.rig.step(sample(s),dt,s.active.speeds,s.overlay.valid?&s.overlay.base:nullptr):
-        s.rig.stop();
+    const bool focus=focused();
+    const unsigned pressed=focus?keys(s):0;
+    Device pad;
+    bool snapshot{};
+    // Optional reads must not keep the mode from switching off.
+    try {
+        if (focus) pad=device(s);
+        snapshot=in_snapshot(s);
+    } catch (...) {
+        pad={};
+        s.failures.fetch_add(1,std::memory_order_relaxed);
+    }
+    unsigned switches{};
+    if (pressed&1u<<Toggle) switches|=ToggleKey;
+    if (pressed&1u<<Hold) switches|=HoldKey;
+    if (s.active.padToggle && pad.l3 && pad.r3) switches|=PadToggle;
+    const unsigned events=!wanted?s.mode.stop():camera?s.mode.step(switches,snapshot):NoEvent;
+    const bool driving=s.mode.driving() && camera;
+    // Control goes back to the character first, whatever follows throws.
+    if (!driving) release(s);
+    s.swallow=driving;
     if (events&TurnedOff) hand_back(s,camera);
-    else if (s.rig.on && camera) overlay(s,camera);
-    s.on.store(s.rig.on,std::memory_order_relaxed);
-    s.locked.store(s.rig.locked,std::memory_order_relaxed);
+    if (events&TurnedOn) {
+        const auto transform=s.transform(camera,s.m.transform);
+        Pose current;
+        if (transform) read(s,camera,transform,current);
+        s.free.start(current);
+        s.overlay.valid=false;
+    }
+    const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
+    const bool resetEdge=reset && !s.resetHeld;
+    s.resetHeld=reset;
+    if (driving) {
+        block(s);
+        if (resetEdge && s.overlay.valid) s.free.reset(s.overlay.base);
+        auto axis=[&](Key plus,Key minus) {return float(bool(pressed&1u<<plus))-float(bool(pressed&1u<<minus));};
+        Input in;
+        in.move={axis(Right,Left)+pad.left.x,axis(Forward,Back)+pad.left.y};
+        in.lift=axis(Up,Down)+pad.rt-pad.lt;
+        in.roll=axis(RollLeft,RollRight)+float(pad.lb)-float(pad.rb);
+        in.turn=turn;
+        in.turned=turned;
+        in.stick=pad.right;
+        in.wheel=pad.scroll.y;
+        in.zoom=float(pad.up)-float(pad.down);
+        in.fast=(pressed&1u<<Fast) || (pad.l3 && !pad.r3);
+        s.free.step(in,dt,s.active.speeds);
+    }
+    if (s.mode.on && camera) overlay(s,camera);
+    s.on.store(s.mode.on,std::memory_order_relaxed);
+    s.held.store(s.mode.held,std::memory_order_relaxed);
 }
 
-// Hooks. Both run after the original, so the offset lands on what the
-// game wrote last in either order.
+// Hooks. TailLateTick and the brain hook run after the original, so the
+// free pose lands on what the game wrote last in either order.
 void tail_late_tick(Object self,float dt,const void *method) {
     auto &s=cam();
     s.tick(self,dt,method);
@@ -199,7 +351,7 @@ void tail_late_tick(Object self,float dt,const void *method) {
 void push_state(Object self,void *state,const void *method) {
     auto &s=cam();
     s.push(self,state,method);
-    if (!self || !on_main(s) || s.busy || !s.rig.on || !s.camera) return;
+    if (!self || !on_main(s) || s.busy || !s.mode.on || !s.camera) return;
     Object output{};
     std::memcpy(&output,static_cast<char *>(self)+s.outputCamera,sizeof(output));
     const auto camera=s.api.gchandle_get_target(s.camera);
@@ -207,6 +359,34 @@ void push_state(Object self,void *state,const void *method) {
     s.busy=true;
     try {overlay(s,camera);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
+}
+// Mouse and right stick turns of the game camera. Taken over while the
+// free camera drives, so the game camera stays where it is.
+void on_input(Object self,float x,float y,const void *method) {
+    auto &s=cam();
+    if (!s.swallow || !on_main(s)) {s.turn(self,x,y,method);return;}
+    s.turnSum={s.turnSum.x+x,s.turnSum.y+y};
+    s.turned=true;
+    s.inputs.fetch_add(1,std::memory_order_relaxed);
+    const float size=std::max(std::abs(x),std::abs(y));
+    if (size>s.maxTurn.load(std::memory_order_relaxed)) s.maxTurn.store(size,std::memory_order_relaxed);
+}
+void on_zoom(Object self,float delta,bool tween,const void *method) {
+    auto &s=cam();
+    if (!s.swallow || !on_main(s)) {s.zoom(self,delta,tween,method);return;}
+    s.zooms.fetch_add(1,std::memory_order_relaxed);
+}
+
+// InputManager.GetKey has a keyboard and a pad overload with the same
+// shape; tell them apart by the parameter's enum class.
+Object pad_key(const Cam &s,Object input,Object padCode) {
+    if (!input || !padCode) return nullptr;
+    Object iter{};
+    while (auto method=s.api.class_get_methods(input,&iter))
+        if (!std::strcmp(s.api.method_get_name(method),"GetKey") && s.api.method_get_param_count(method)==1 &&
+            s.api.type_get_type(s.api.method_get_return_type(method))==il2cpp::Boolean &&
+            s.class_from_type(s.api.method_get_param(method,0))==padCode) return method;
+    return nullptr;
 }
 
 bool discover(Cam &s,Object domain) {
@@ -227,16 +407,27 @@ bool discover(Cam &s,Object domain) {
     const auto object=type("UnityEngine","Object");
     const auto manager=type("Beyond.Gameplay.View","CameraManager");
     const auto brain=type("Cinemachine","CinemachineBrain");
+    const auto game=type("Beyond.Gameplay","GameInstance");
+    const auto controller=type("Beyond.Gameplay.Core","PlayerController");
+    const auto input=type("Beyond.Input","InputManager");
+    const auto padCode=type("Beyond.Input","GamepadKeyCode");
+    const auto gamePlayer=type("Beyond.Gameplay","GamePlayer");
+    const auto snapshot=type("Beyond.Gameplay","SnapshotSystem");
     s.missing.clear();
     s.note.clear();
     auto add=[](std::string &list,const std::string &item) {list+=(list.empty()?"":",")+item;};
-    auto get=[&](Object klass,const char *name,int result,std::initializer_list<Param> params) {
-        return klass?il2cpp::find(api,klass,name,result,params):nullptr;
+    auto get=[&](Object klass,const char *name,int result,std::initializer_list<Param> params,bool isStatic=false) {
+        return klass?il2cpp::find(api,klass,name,result,params,isStatic):nullptr;
     };
     auto need=[&](Object &slot,Object klass,const char *label,const char *name,int result,
-                  std::initializer_list<Param> params) {
-        slot=get(klass,name,result,params);
+                  std::initializer_list<Param> params,bool isStatic=false) {
+        slot=get(klass,name,result,params,isStatic);
         if (!slot) add(s.missing,std::string(label)+'.'+name);
+    };
+    auto want=[&](Object &slot,Object klass,const char *label,const char *name,int result,
+                  std::initializer_list<Param> params,bool isStatic=false) {
+        slot=get(klass,name,result,params,isStatic);
+        if (!slot) add(s.note,std::string("no ")+label+'.'+name);
     };
     auto &m=s.m;
     need(m.transform,component,"Component","get_transform",Class,{});
@@ -244,6 +435,9 @@ bool discover(Cam &s,Object domain) {
     need(m.setFov,camera,"Camera","set_fieldOfView",Void,{{Float}});
     need(m.mainCamera,manager,"CameraManager","get_mainCamera",Class,{});
     need(m.tick,manager,"CameraManager","TailLateTick",Void,{{Float}});
+    need(m.turn,manager,"CameraManager","OnInput",Void,{{Float},{Float}});
+    need(m.controller,game,"GameInstance","get_playerController",Class,{},true);
+    need(m.block,controller,"PlayerController","SetBlockAllPlayerAction",Void,{{Boolean},integer});
     m.getPose=get(transform,"GetPositionAndRotation",Void,{{ValueType},{ValueType}});
     m.setPose=get(transform,"SetPositionAndRotation",Void,{{ValueType},{ValueType}});
     if (!m.getPose || !m.setPose) {
@@ -257,6 +451,26 @@ bool discover(Cam &s,Object domain) {
     if (object)
         if (auto field=s.fields.class_get_field_from_name(object,"m_CachedPtr")) s.cachedPtr=s.fields.field_get_offset(field);
     if (s.cachedPtr==SIZE_MAX) add(s.missing,"Object.m_CachedPtr");
+    // Optional: each one only disables its own path.
+    want(m.zoom,manager,"CameraManager","Zoom",Void,{{Float},{Boolean}});
+    want(m.blocked,controller,"PlayerController","get_blockPlayerInput",Boolean,{});
+    want(m.stick,input,"InputManager","GetGamepadStickValue",ValueType,{{Boolean},{Boolean}});
+    want(m.trigger,input,"InputManager","GetGamepadTriggerValue",Float,{{Boolean}});
+    want(m.scroll,input,"InputManager","get_mouseScrollDelta",ValueType,{},true);
+    want(m.player,game,"GameInstance","get_player",Class,{},true);
+    want(m.snapshot,snapshot,"SnapshotSystem","get_isInSnapshotMode",Boolean,{});
+    m.padKey=pad_key(s,input,padCode);
+    if (!m.padKey) add(s.note,"no InputManager.GetKey(GamepadKeyCode)");
+    // Singleton<InputManager>.s_instance, a static of the parent class.
+    if (const auto parent=input?api.class_get_parent(input):nullptr)
+        s.inputInstance=s.fields.class_get_field_from_name(parent,"s_instance");
+    if (!s.inputInstance) add(s.note,"no InputManager instance");
+    if (gamePlayer)
+        if (auto field=s.fields.class_get_field_from_name(gamePlayer,"snapshotSystem")) s.snapshotSystem=s.fields.field_get_offset(field);
+    if (s.snapshotSystem==SIZE_MAX) {
+        m.snapshot=nullptr;
+        add(s.note,"no GamePlayer.snapshotSystem");
+    }
     // The brain hook is optional: TailLateTick alone still sees each frame.
     m.push=get(brain,"PushStateToUnityCamera",Void,{{ValueType}});
     if (brain)
@@ -270,53 +484,69 @@ bool discover(Cam &s,Object domain) {
 
 bool link(Cam &s,HMODULE game) {
     auto &m=s.m;
-    auto call=[&](Object method,auto &fn,const char *name) {
+    auto bind=[&](Object method,auto &fn,const char *name,bool required) {
         if (!method) return;
         fn=reinterpret_cast<std::remove_reference_t<decltype(fn)>>(il2cpp::entry(method,game));
-        if (!fn) s.missing+=std::string(s.missing.empty()?"":",")+name+" entry";
+        if (!fn) (required?s.missing:s.note)+=std::string((required?s.missing:s.note).empty()?"":",")+name+" entry";
     };
-    call(m.transform,s.transform,"get_transform");
-    call(m.mainCamera,s.mainCamera,"get_mainCamera");
-    call(m.getPose,s.getPose,"GetPositionAndRotation");
-    call(m.setPose,s.setPose,"SetPositionAndRotation");
-    call(m.getPos,s.getPos,"get_position");
-    call(m.setPos,s.setPos,"set_position");
-    call(m.getRot,s.getRot,"get_rotation");
-    call(m.setRot,s.setRot,"set_rotation");
-    call(m.getFov,s.getFov,"get_fieldOfView");
-    call(m.setFov,s.setFov,"set_fieldOfView");
+    bind(m.transform,s.transform,"get_transform",true);
+    bind(m.mainCamera,s.mainCamera,"get_mainCamera",true);
+    bind(m.getPose,s.getPose,"GetPositionAndRotation",true);
+    bind(m.setPose,s.setPose,"SetPositionAndRotation",true);
+    bind(m.getPos,s.getPos,"get_position",true);
+    bind(m.setPos,s.setPos,"set_position",true);
+    bind(m.getRot,s.getRot,"get_rotation",true);
+    bind(m.setRot,s.setRot,"set_rotation",true);
+    bind(m.getFov,s.getFov,"get_fieldOfView",true);
+    bind(m.setFov,s.setFov,"set_fieldOfView",true);
+    bind(m.controller,s.controller,"get_playerController",true);
+    bind(m.block,s.block,"SetBlockAllPlayerAction",true);
+    bind(m.blocked,s.blocked,"get_blockPlayerInput",false);
+    bind(m.padKey,s.padKey,"GetKey",false);
+    bind(m.stick,s.stick,"GetGamepadStickValue",false);
+    bind(m.trigger,s.trigger,"GetGamepadTriggerValue",false);
+    bind(m.scroll,s.scroll,"get_mouseScrollDelta",false);
+    bind(m.player,s.player,"get_player",false);
+    bind(m.snapshot,s.snapshot,"get_isInSnapshotMode",false);
     return s.missing.empty();
 }
 
 unsigned install(Cam &s,HMODULE game) {
     unsigned enabled=0;
-    auto hook=[&](Object method,auto detour,auto &original,const char *name) {
+    auto hook=[&](Object method,auto detour,auto &original,const char *name,bool required) {
         const auto target=il2cpp::entry(method,game);
         void *next{};
+        auto &list=required?s.missing:s.note;
         if (!target || MH_CreateHook(target,reinterpret_cast<void *>(detour),&next)!=MH_OK) {
-            s.missing+=std::string(s.missing.empty()?"":",")+name+" hook";
-            return false;
+            list+=std::string(list.empty()?"":",")+name+" hook";
+            return;
         }
         original=reinterpret_cast<std::remove_reference_t<decltype(original)>>(next);
         if (MH_EnableHook(target)!=MH_OK) {
             MH_RemoveHook(target);
             original=nullptr;
-            s.missing+=std::string(s.missing.empty()?"":",")+name+" hook";
-            return false;
+            list+=std::string(list.empty()?"":",")+name+" hook";
+            return;
         }
         ++enabled;
-        return true;
     };
-    if (s.m.push) hook(s.m.push,&push_state,s.push,"PushStateToUnityCamera");
-    // The per-frame entry that finds the camera and reads keys comes last.
-    hook(s.m.tick,&tail_late_tick,s.tick,"TailLateTick");
+    if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,"Zoom",false);
+    if (s.m.push) hook(s.m.push,&push_state,s.push,"PushStateToUnityCamera",false);
+    hook(s.m.turn,&on_input,s.turn,"OnInput",true);
+    // The per-frame entry that reads input and drives the camera comes last,
+    // and only once the camera input can be taken over.
+    if (s.turn) hook(s.m.tick,&tail_late_tick,s.tick,"TailLateTick",true);
     return enabled;
 }
 
 State connect(Cam &s) {
     const auto game=GetModuleHandleW(L"GameAssembly.dll");
     if (!game) return State::Pending;
-    if (!s.api.bind(game) || !s.fields.bind(game)) {s.missing="il2cpp exports";return State::Unavailable;}
+    s.class_from_type=reinterpret_cast<decltype(s.class_from_type)>(GetProcAddress(game,"il2cpp_class_from_type"));
+    if (!s.api.bind(game) || !s.fields.bind(game) || !s.class_from_type) {
+        s.missing="il2cpp exports";
+        return State::Unavailable;
+    }
     const auto domain=s.api.domain_get();
     if (!domain) return State::Pending;
     const auto thread=s.api.thread_attach(domain);
@@ -331,7 +561,16 @@ State connect(Cam &s) {
     QueryPerformanceFrequency(&frequency);
     s.frequency=frequency.QuadPart;
     s.hooks.store(install(s,game));
-    return s.tick?State::Ready:State::Unavailable;
+    return s.tick && s.turn?State::Ready:State::Unavailable;
+}
+
+// A single-key script binding or the HUD shortcut takes precedence over a camera key.
+void claim(Settings &s,Key key,const std::string &name,const Scripts &scripts,std::ostream &log,const char *label) {
+    if (!s.keys[key]) return;
+    if (scripts.uses_single_key(name) || scripts.options().hudKey==name) {
+        log<<"Free camera "<<label<<" conflict key="<<name<<'\n';
+        s.keys[key]=0;
+    } else log<<"Free camera "<<label<<" key="<<name<<'\n';
 }
 }
 
@@ -340,19 +579,17 @@ void configure(const std::filesystem::path &base,const Scripts &scripts,std::ost
     auto next=read_settings(base,s.chosen);
     if (!next.valid) log<<"Camera settings unrecognised, keeping previous selection\n";
     s.chosen=next;
-    if (next.present && next.keys[Toggle]) {
-        if (scripts.uses_single_key(next.toggle)) {
-            log<<"Free camera toggle conflict key="<<next.toggle<<'\n';
-            next.keys[Toggle]=0;
-        } else log<<"Free camera toggle key="<<next.toggle<<'\n';
+    if (next.present) {
+        claim(next,Toggle,next.toggle,scripts,log,"toggle");
+        claim(next,Hold,next.hold,scripts,log,"hold");
     }
     {
         std::lock_guard lock(s.guard);
         s.published=next;
     }
     s.revision.fetch_add(1,std::memory_order_release);
-    // Without a toggle the camera can never move: stay disconnected.
-    const bool enabled=next.present && next.enabled && next.keys[Toggle];
+    // Without a way to switch it on, stay disconnected.
+    const bool enabled=next.present && next.enabled && (next.keys[Toggle] || next.padToggle);
     if (s.wanted.exchange(enabled)!=enabled) log<<"Free camera "<<(enabled?"requested":"released")<<'\n';
     const auto state=s.state.load();
     if (enabled && (state==State::Idle || state==State::Unavailable)) {
@@ -383,18 +620,17 @@ void on_frame() {
 
 void report(std::ostream &log) {
     auto &s=cam();
-    const auto state=s.state.load();
-    const auto hooks=s.hooks.load();
-    const bool on=s.on.load(),locked=s.locked.load();
-    const auto failures=s.failures.load();
-    if (state==s.reported && hooks==s.reportedHooks && on==s.reportedOn && locked==s.reportedLocked &&
-        failures==s.reportedFailures) return;
-    s.reported=state;s.reportedHooks=hooks;s.reportedOn=on;s.reportedLocked=locked;s.reportedFailures=failures;
-    log<<"Free camera "<<labels[unsigned(state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<hooks
-       <<" on="<<on<<" mode="<<(locked?"locked":"relative")<<" overlays="<<s.overlays.load()<<" failures="<<failures;
+    const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),
+        s.maxTurn.load(),s.failures.load(),s.inputs.load(),s.zooms.load(),s.reblocks.load()};
+    if (now==s.reported) return;
+    s.reported=now;
+    log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
+       <<" on="<<now.on<<" mode="<<(now.held?"held":"free")<<" blocked="<<now.blocked<<" reblocks="<<now.reblocks
+       <<" inputs="<<now.inputs<<" maxTurn="<<now.maxTurn<<" zooms="<<now.zooms
+       <<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
     // Written by the connecting thread before it publishes the state.
-    if (state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
-    if ((state==State::Ready || state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';
+    if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;
+    if ((now.state==State::Ready || now.state==State::Unavailable) && !s.note.empty()) log<<" ("<<s.note<<')';
     log<<std::endl;
 }
 }

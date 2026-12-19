@@ -6,14 +6,19 @@
 #include <string_view>
 
 namespace ef::camera {
+// Keyboard bindings, read with GetAsyncKeyState.
+enum Key : unsigned {Forward,Back,Left,Right,Up,Down,RollLeft,RollRight,Fast,Reset,Hold,Toggle,KeyCount};
+
 struct Settings {
     // The file exists. Without it the module stays disconnected.
     bool present{};
     bool enabled=true;
-    // Virtual-key code per Action, 0 when unbound.
-    std::array<int,ActionCount> keys{};
-    // The toggle as written, for the single-key conflict check with scripts.
-    std::string toggle;
+    // Pressing both sticks toggles the camera.
+    bool padToggle=true;
+    // Virtual-key code per Key, 0 when unbound.
+    std::array<int,KeyCount> keys{};
+    // As written, for the single-key conflict check with scripts.
+    std::string toggle,hold;
     Speeds speeds;
     bool valid=true;
     Settings();
