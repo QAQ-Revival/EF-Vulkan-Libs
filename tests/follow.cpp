@@ -197,11 +197,14 @@ post $plain=$plain+1
     result=vm.execute(effect);
     CHECK(result.draws.size()==1 && result.skip && vm.value("$\\follow\\effects")==2);
 
-    // Faults keep the original draw.
+    // A record without a pose stays as the game wrote it; the others still move.
     put(window,1,3,{NAN,1,20,1});
     result=vm.execute(prop);
-    CHECK(result.failed && result.draws.empty() && !result.skip);
+    CHECK(!result.failed && result.draws.size()==1 && vm.value("$\\follow\\moved")==1);
+    const auto partial=result.draws.front().slots.get(DrawSlots::VertexConstants,2);
+    CHECK(same(partial,1,window,1) && near(get(partial,0,3),{10.6f,1.2f,20,1}));
     record(window,1,{12.2f,1,20,1},{12.2f,1,20,1});
+    // Faults keep the original draw.
     Input wide=prop;wide.instances=5;
     CHECK(vm.execute(wide).failed);
     Input crowded=prop;crowded.instances=257;

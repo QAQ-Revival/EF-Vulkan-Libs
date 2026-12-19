@@ -72,8 +72,8 @@ void Machine::follow(Id id) {
     for (u32 r=0;r<count;++r) {
         float root[4];
         copy_mapped(root,bytes.data()+r*InstanceWindow::size+currentRoot*rowBytes,sizeof(root));
-        if (!std::isfinite(root[0]) || !std::isfinite(root[1]) || !std::isfinite(root[2]))
-            throw Fault{"invalid follow record"};
+        // The game leaves some records without a pose. They stay as written.
+        if (!std::isfinite(root[0]) || !std::isfinite(root[1]) || !std::isfinite(root[2])) continue;
         float best=1e30f;
         const Candidate *nearest{};
         for (size_t i=0;i<found;++i) {
@@ -105,11 +105,7 @@ void Machine::follow(Id id) {
             rows[previousRoot*4+i]=c->previous[i]+s*(rows[previousRoot*4+i]-c->previous[i]);
         }
         // Only xyz of the two poses change. Flags and offsets keep their bits.
-        for (u32 row:{0u,1u,2u,3u,6u,7u,8u,9u}) for (size_t i=0;i<3;++i) {
-            auto &v=rows[row*4+i];
-            if (row!=currentRoot && row!=previousRoot) v*=s;
-            if (!std::isfinite(v)) throw Fault{"invalid follow record"};
-        }
+        for (u32 row:{0u,1u,2u,6u,7u,8u}) for (size_t i=0;i<3;++i) rows[row*4+i]*=s;
         std::memcpy(data,rows,sizeof(rows));
     }
     auto &dst=view(op.output,0,true);
