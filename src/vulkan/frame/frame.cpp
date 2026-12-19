@@ -187,6 +187,8 @@ void end_frame(char boundary) {
     rt->kernels.advance_images(GetTickCount64());
     Timing::Measure timer{rt->metrics.uiCost};
     try { present_scripts(); } catch (...) { rt->log<<"Frame scripts failed"<<std::endl; }
+    // Non-indexed draws read this without the guard. The gate follows one frame late.
+    rt->scaledVertices.store(rt->watchScaledCommands && rt->scripts.follow_active(),std::memory_order_relaxed);
 }
 void onSetLatencyMarkerNV(PFN_vkSetLatencyMarkerNV next,VkDevice device,VkSwapchainKHR swapchain,const VkSetLatencyMarkerInfoNV *info) {
     next(device,swapchain,info);

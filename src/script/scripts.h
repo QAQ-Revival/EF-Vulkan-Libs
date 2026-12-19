@@ -109,6 +109,7 @@ struct MaterialFeatures {
     bool identityConfig{},identityOnly{},poseStatus{},menuActions{},menuInput{},menuVisuals{},screenOpener{};
     bool sparseShape{},bindCorrection{},poseDependencies{},posePass{},menuPalette{},translucentDraws{},proportionControls{};
     bool identityComponents{},menuState{},wideIdentity{},quantizedShape{},identityQuery{},identityConfirmed{},weightedBones{};
+    bool followScale{};
 };
 struct Statistics {
     size_t files{}, sections{}, actions{}, overrides{}, selectors{}, callbacks{}, shaders{}, keys{}, invalid{};
@@ -183,6 +184,8 @@ public:
     }
     float material_filter(bool shadow) const;
     bool wants_draw(const DrawArgs &draw) const;
+    // Some follow anchor had a scale other than 1 in this or the last frame.
+    bool follow_active() const;
     std::shared_ptr<const ShaderHooks> shader_overrides(uint64_t vertex,uint64_t pixel) const;
     bool wants_draw(u32 count,u32 first,int base) const {return wants_draw(DrawArgs{count,first,base});}
     Output execute(const Input &draw);

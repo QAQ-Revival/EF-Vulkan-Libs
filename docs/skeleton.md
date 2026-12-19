@@ -347,3 +347,46 @@ vb0=ref ResourceScaledHead
 `height` takes an output, the original instance configuration, a positive scale and an optional record count. It scales the three basis axes of both poses and preserves their translation, flags, offsets and any untouched records.
 
 `head` takes an output, vertex input, trilinear displacement field, instance configuration, matrix palette, starting matrix row, positive palette scale and weight. A 16- or 40-byte vertex record retains all attributes after xyz. For a merged pose use `skeleton.config`, `skeleton.palette` and `skeleton.current+3*$head_bone` in the corresponding fields. The input field uses four float4 header rows followed by the displacement grid.
+
+### Following a scaled owner
+
+Version 0.1.0.224 adds the `follow-scale` capability. Props, weapons and effects that the game places from an unscaled pose can follow the nearest scaled character without a compute dispatch.
+
+```ini
+requires=base-textures,follow-scale
+
+[CommandListAnchor]
+follow_anchor=$key,ResourceAnchorWindow,$scale
+
+[CommandListDraw]
+follow=ResourceFollowed,vs-cb[$slot],$owner,$rin,$rout,$dy,$moved
+if $moved > 0
+    handling=skip
+    vs-cb[$slot]=ref ResourceFollowed
+    drawindexedinstanced=from_caller
+endif
+```
+
+`follow_anchor` takes an integer key from 0 to 255, a window that starts with the owner's 256-byte instance record and its body scale. It stores rows 3 and 9 of the record, which are the current and previous roots. Only the first call for a key in a frame counts, so shadow and colour passes agree. A scale outside 0.999 to 1.001 marks the frame as scaled for all anchors and for the owner `key/8`. F10 discards every anchor.
+
+`follow` takes an output, the draw's 64 KB instance window, an owner, an inner and outer horizontal radius in metres, a vertical limit and a result variable. Owner -1 uses every anchor. Owners 0 to 31 use only keys `owner*8` to `owner*8+7`, and only while one of them was scaled in this or the last frame. Valid anchors are those written in this or the last frame with a scale between 0.1 and 10. An anchor that has not been written yet in this frame is extrapolated by one frame. Unscaled anchors take part, so an object nearest to an unscaled character stays unchanged.
+
+For each record of the draw, the runtime finds the nearest valid anchor in the horizontal plane within the vertical limit. The weight is `1-smoothstep(inner,outer,distance)` and the scale is `1+weight*(scale-1)`. A moved record has its basis rows 0-2 and 6-8 multiplied by the scale. Row 3 becomes `A+s*(row3-A)`, and row 9 uses the previous root of the anchor. All other rows and lanes, including flags and offsets, keep their bits. The output contains every record of the draw in the original order, so one packet with the caller's arguments draws all instances.
+
+`follow` sets the result to the number of moved records. It leaves the draw alone and returns 0 when another entry already skipped or replaced it, the first instance is not 0, no anchor was scaled in this or the last frame, or every record is outside the outer radius. More than 256 instances, a short or unreadable window and a non-finite position fail the draw, which keeps the game's original.
+
+An exact ShaderOverride can declare that it only matters while an anchor is scaled. Without a scaled anchor the runtime skips such sections before it builds the draw input, and pipelines matched only by them add no lookups to other draws, so a large effect list costs nothing for unscaled characters. Non-indexed draws see the gate change at the next frame. Use post commands so that IB entries for weapons, props and characters run first.
+
+```ini
+[ShaderOverride_FollowFx_b7f651ebe6809c30]
+hash=b7f651ebe6809c30
+allow_duplicate_hash=true
+only_when=follow_scale
+post $owner=-1
+post $rin=1.5
+post $rout=3
+post $dy=3
+post run=CommandListDraw
+```
+
+`follow_scale` is the only accepted value. The key needs the `follow-scale` capability and is rejected in legacy files.

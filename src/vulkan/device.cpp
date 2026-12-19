@@ -130,7 +130,8 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->watchRaster.store(false,std::memory_order_relaxed);
         rt->watchViewport.store(false,std::memory_order_relaxed);
         rt->watchVertices.store(false,std::memory_order_relaxed);
-        rt->watchShaderCommands=false;
+        rt->watchShaderCommands=rt->watchScaledCommands=false;
+        rt->scaledVertices.store(false,std::memory_order_relaxed);
         rt->watchDepthCopy.store(false,std::memory_order_relaxed);
         rt->scriptReload.close();
         rt->reloadKey=false;

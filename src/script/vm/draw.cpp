@@ -191,7 +191,8 @@ Output Machine::execute(const Input &draw) {
         result.nativeOnly=program.stats.nativeEntries && !triggers.empty() && std::none_of(triggers.begin(),triggers.end(),
             [&](const Trigger &t){return !t.native && t.accepts(draw.arguments());});
         result.matched=!overrides.empty() || !draw.shaderCommands.empty();
-        for (auto hook:overrides) run(hook.before);
+        const bool scaled=follow_active();
+        for (auto hook:overrides) if (scaled || !hook.scaled) run(hook.before);
         for (auto hook:draw.shaderCommands) if (hook.before) run(hook.before);
         if (!draw.single) for (const auto &rule:program.materials) if (draw.pixelFilter==rule.filter) {
             material=&rule;
@@ -220,7 +221,7 @@ Output Machine::execute(const Input &draw) {
         for (const auto &t:triggers) if (t.post && t.accepts(draw.arguments())) run(t.post);
         if (material && !result.nativeOnly) run(material->after);
         for (auto hook:draw.shaderCommands) if (hook.after) run(hook.after);
-        for (auto hook:overrides) if (hook.after) run(hook.after);
+        for (auto hook:overrides) if (hook.after && (scaled || !hook.scaled)) run(hook.after);
         if (!materialStack.empty()) throw Fault{"unpaired material save"};
         if ((aborted && redirects.pending()) || !redirects.finish(draw,result,frameNo)) throw KeepOriginal{};
     } catch (const KeepOriginal &) {

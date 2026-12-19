@@ -72,7 +72,10 @@ struct GraphicsPipeline {
     std::optional<ShaderMatches> shaderMatches;
     std::shared_ptr<const ShaderHooks> overrides;
     bool regexCommands{},translucentLit{},translucentShadow{};
-    bool shader_commands() const {return regexCommands || (overrides && !overrides->commands.empty());}
+    // Without a scaled follow anchor, follow-only overrides need no draw input.
+    bool shader_commands(bool scaled=true) const {
+        return regexCommands || (overrides && !overrides->commands.empty() && (scaled || !overrides->scaledOnly));
+    }
     std::shared_ptr<GraphicsShader> pixelSource;
     std::shared_ptr<PipelineLayout> layout;
     std::shared_ptr<PipelineRecipe> recipe;

@@ -65,10 +65,10 @@ void Runtime::link_shaders(GraphicsPipeline &pipeline) {
         // complete result, including stage filters and callback order.
         if (rules.size()==scripts.shader_predicates().size()) pipeline.shaderMatches=std::move(hits);
     }
-    if (pipeline.shader_commands()) {
+    if (pipeline.shader_commands(false)) {
         watchShaderCommands=true;
         watchVertices.store(true,std::memory_order_relaxed);
-    }
+    } else if (pipeline.shader_commands()) watchScaledCommands=true;
 }
 
 void bind_shader_commands(GraphicsPipeline &pipeline,Input &in) {

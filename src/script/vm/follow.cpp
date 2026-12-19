@@ -1,0 +1,119 @@
+#include "machine.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace ef::script {
+namespace {
+// Rows of the game's 256-byte instance record: world = row0*x + row1*y +
+// row2*z + row3; rows 6-9 hold the previous pose.
+constexpr size_t rowBytes=16,currentRoot=3,previousRoot=9;
+}
+
+void Machine::follow_anchor(Id id) {
+    const auto &op=program.follows[id];
+    const auto key=eval(op.key),scale=eval(op.scale);
+    if (!(key>=0 && key<256 && key==std::trunc(key))) throw Fault{"invalid follow anchor key"};
+    auto &anchor=anchors[size_t(key)];
+    // Shadow and colour passes draw the same record. Keep the first per frame.
+    if (anchor.frame==frameNo) return;
+    const auto window=source(op.window);
+    const auto bytes=window.data && !window.data->image?window.read():std::span<const unsigned char>{};
+    if (bytes.size()<InstanceWindow::size) throw Fault{"unreadable follow anchor"};
+    float rows[InstanceWindow::size/sizeof(float)];
+    copy_mapped(rows,bytes.data(),sizeof(rows));
+    std::memcpy(anchor.root.data(),rows+currentRoot*4,12);
+    std::memcpy(anchor.previous.data(),rows+previousRoot*4,12);
+    anchor.scale=scale;
+    anchor.frame=frameNo;
+    if (scale<0.999f || scale>1.001f) scaledFrame=ownerScaled[size_t(key)/8]=frameNo;
+}
+
+void Machine::follow(Id id) {
+    const auto &op=program.follows[id];
+    set(op.moved,0);
+    if (!out || !input) throw Fault{"follow outside a draw"};
+    // Another entry already owns this draw, or nobody is scaled.
+    if (out->skip || !out->draws.empty() || input->start || !follow_active()) return;
+    const auto owner=eval(op.owner),inner=eval(op.inner),outer=eval(op.outer),vertical=eval(op.vertical);
+    size_t first=0,last=anchors.size();
+    if (owner>=0) {
+        // A package's own props follow only that package, and only while it is scaled.
+        if (!(owner<32) || !recent(ownerScaled[size_t(owner)],frameNo)) return;
+        first=size_t(owner)*8;
+        last=first+8;
+    }
+    // Unscaled anchors still claim nearby objects, so a neighbour's scale never leaks.
+    struct Candidate {std::array<float,3> root,previous;float scale;};
+    std::array<Candidate,256> candidates;
+    size_t found=0;
+    for (size_t key=first;key<last;++key) {
+        const auto &a=anchors[key];
+        if (!recent(a.frame,frameNo) || !(a.scale>0.1f && a.scale<10.f)) continue;
+        auto &c=candidates[found++];
+        c={a.root,a.previous,a.scale};
+        // Owner not drawn yet this frame: extrapolate last frame's root one frame ahead.
+        if (a.frame!=frameNo) for (size_t i=0;i<3;++i) {
+            c.previous[i]=a.root[i];
+            c.root[i]=a.root[i]+(a.root[i]-a.previous[i]);
+        }
+    }
+    if (!found) return;
+    const auto count=input->instances;
+    if (count>256) throw Fault{"follow instance count"};
+    auto window=source(op.window);
+    if (!window.data || window.data->image) throw Fault{"unreadable follow window"};
+    const auto bytes=window.read();
+    const auto size=size_t(count)*InstanceWindow::size;
+    if (bytes.size()<size) throw Fault{"short follow window"};
+    struct Move {u32 record;float scale;const Candidate *owner;};
+    std::array<Move,256> moves;
+    size_t moved=0;
+    for (u32 r=0;r<count;++r) {
+        float root[4];
+        copy_mapped(root,bytes.data()+r*InstanceWindow::size+currentRoot*rowBytes,sizeof(root));
+        if (!std::isfinite(root[0]) || !std::isfinite(root[1]) || !std::isfinite(root[2]))
+            throw Fault{"invalid follow record"};
+        float best=1e30f;
+        const Candidate *nearest{};
+        for (size_t i=0;i<found;++i) {
+            const auto &c=candidates[i];
+            const float dx=root[0]-c.root[0],dy=root[1]-c.root[1],dz=root[2]-c.root[2];
+            const float h=std::sqrt(dx*dx+dz*dz);
+            if (std::abs(dy)<=vertical && h<best) {best=h;nearest=&c;}
+        }
+        if (!nearest) continue;
+        // 1 - smoothstep(inner, outer, h) with HLSL saturate semantics.
+        float t=(best-inner)/(outer-inner);
+        t=t>0?(t<1?t:1):0;
+        const float w=1-t*t*(3-2*t),s=1+w*(nearest->scale-1);
+        if (w>0 && s!=1) moves[moved++]={r,s,nearest};
+    }
+    if (!moved) return;
+    // Keep every record so one packet draws all instances in their original order.
+    window.length=size;
+    auto output=window.copy();
+    const auto target=output.write();
+    if (target.size()!=size) throw Fault{"unreadable follow window"};
+    for (size_t m=0;m<moved;++m) {
+        const auto &[record,s,c]=moves[m];
+        float rows[InstanceWindow::size/sizeof(float)];
+        auto *data=target.data()+size_t(record)*InstanceWindow::size;
+        std::memcpy(rows,data,sizeof(rows));
+        for (size_t i=0;i<3;++i) {
+            rows[currentRoot*4+i]=c->root[i]+s*(rows[currentRoot*4+i]-c->root[i]);
+            rows[previousRoot*4+i]=c->previous[i]+s*(rows[previousRoot*4+i]-c->previous[i]);
+        }
+        // Only xyz of the two poses change. Flags and offsets keep their bits.
+        for (u32 row:{0u,1u,2u,3u,6u,7u,8u,9u}) for (size_t i=0;i<3;++i) {
+            auto &v=rows[row*4+i];
+            if (row!=currentRoot && row!=previousRoot) v*=s;
+            if (!std::isfinite(v)) throw Fault{"invalid follow record"};
+        }
+        std::memcpy(data,rows,sizeof(rows));
+    }
+    auto &dst=view(op.output,0,true);
+    assign_binding(op.output,dst,std::move(output));
+    set(op.moved,float(moved));
+}
+} // namespace ef::script

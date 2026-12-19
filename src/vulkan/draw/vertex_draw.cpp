@@ -25,12 +25,12 @@ bool vertex_draw(VkCommandBuffer cmd,CommandState &s,u32 count,u32 instances,u32
     if (!count || !instances || first>INT_MAX) return false;
     const DrawArgs args{0,0,int(first),instances,start,count};
     const auto wanted=rt->scripts.wants_draw(args);
-    if (!wanted && !rt->watchShaderCommands) return false;
+    if (!wanted && !rt->shader_watch()) return false;
     auto it=rt->pipelines.find(s.pipeline);
     if (it==rt->pipelines.end()) return false;
     try {
         const auto hash=wanted?vertex_hash(s,it->second,first,count):std::optional<u32>{};
-        if (!it->second.shader_commands() && (!hash || !rt->scripts.interested(*hash,args))) return false;
+        if (!it->second.shader_commands(rt->scripts.follow_active()) && (!hash || !rt->scripts.interested(*hash,args))) return false;
         rt->clock.drew=true;
         if (rt->clock.before_script(GetTickCount64())) end_frame('D');
         s.lastScript=rt->clock.lastScript;

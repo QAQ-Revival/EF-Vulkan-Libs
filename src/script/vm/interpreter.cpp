@@ -217,6 +217,8 @@ void Machine::run(Id id,unsigned depth) {
         case Op::RequirePose: require_pose(i.a,i.b);break;
         case Op::Shape: apply_shape(i.a);break;
         case Op::Proportions: apply_proportions(i.a);break;
+        case Op::FollowAnchor: follow_anchor(i.a);break;
+        case Op::Follow: follow(i.a);break;
         case Op::NativeTranslucent: case Op::Translucent: case Op::Draw: case Op::Instanced: case Op::Caller:
         case Op::AutoVertices: case Op::AutoIndexed: case Op::AutoInstanced: case Op::DrawIndirect:
             emit(i);break;

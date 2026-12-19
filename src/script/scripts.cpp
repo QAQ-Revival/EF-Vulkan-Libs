@@ -118,7 +118,7 @@ std::shared_ptr<const ShaderHooks> Scripts::shader_overrides(uint64_t vertex,uin
     const auto &program=impl->program;
     if (program.shaderOverrides.empty()) return {};
     std::shared_ptr<ShaderHooks> hooks;
-    bool onlySkip=true;
+    bool onlySkip=true,onlyScaled=true;
     for (bool vs:{true,false}) {
         const auto match=program.shaderOverrides.find(vs?vertex:pixel);
         if (match==program.shaderOverrides.end()) continue;
@@ -128,14 +128,19 @@ std::shared_ptr<const ShaderHooks> Scripts::shader_overrides(uint64_t vertex,uin
         for (auto id:group.ids) {
             const auto &list=program.lists.at(id);
             if (list.code.empty() && !list.post) continue;
-            hooks->commands.push_back({id,list.post});
+            hooks->commands.push_back({id,list.post,list.scaledOnly});
+            onlyScaled=onlyScaled && list.scaledOnly;
             if (list.post || list.code.size()!=1 || list.code.front().op!=script::Op::Skip ||
                 list.code.front().a) onlySkip=false;
         }
     }
-    if (hooks) hooks->skipOnly=onlySkip && !hooks->commands.empty();
+    if (hooks) {
+        hooks->skipOnly=onlySkip && !hooks->commands.empty();
+        hooks->scaledOnly=onlyScaled && !hooks->commands.empty();
+    }
     return hooks;
 }
+bool Scripts::follow_active() const {return impl->follow_active();}
 Output Scripts::execute(const Input &draw) { return impl->execute(draw); }
 const Statistics &Scripts::stats() const { return impl->program.stats; }
 bool Scripts::defined(string n) const {return impl->program.names.contains(script::lower(n));}

@@ -82,7 +82,8 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
             }
             auto [key,value]=pair_of(line);
             if (key=="hash" || key.starts_with("match_") || key=="filter_index" ||
-                key=="allow_duplicate_hash" || key=="priority" || key=="condition") continue;
+                key=="allow_duplicate_hash" || key=="priority" || key=="condition" ||
+                (key=="only_when" && section.name.starts_with("shaderoverride"))) continue;
             if (native && (key=="palette.layout" || key=="palette.draw")) {
                 if (section.name!="present" && !section.name.starts_with("commandlist"))
                     throw Fault{"expected palette in Present or a command list"};
@@ -93,6 +94,10 @@ void Compiler::compile(Id id,const Section &section,const fs::path &dir,bool aft
                 code.push_back(translucent_draw(value));
             } else if (native && (key=="height" || key=="head")) {
                 code.push_back(load_proportions(key=="head",value));
+            } else if (native && (key=="follow" || key=="follow_anchor")) {
+                if (section.name=="present" || section.name=="constants" || section.name.starts_with("key"))
+                    throw Fault{"follow outside a draw"};
+                code.push_back(load_follow(key=="follow_anchor",value));
             } else if (native && (key=="shape" || key=="shape.sparse" || key=="shape.quantized")) {
                 code.push_back(load_shape(value,key));
             } else if (native && (key=="skeleton.lookup" || key=="skeleton.route")) {

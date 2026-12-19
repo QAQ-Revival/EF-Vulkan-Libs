@@ -85,6 +85,16 @@ struct Machine {
     void apply_shape(Id id);
     void apply_quantized(const Shape &shape,ShapeResult &last);
     void apply_proportions(Id id);
+    // Owner roots for follow, by key (owner * 8 + actor slot). A new VM
+    // starts empty, so F10 forgets every anchor.
+    struct Anchor {std::array<float,3> root{},previous{};float scale{};u32 frame{};};
+    std::array<Anchor,256> anchors{};
+    u32 scaledFrame{};
+    std::array<u32,32> ownerScaled{};
+    static bool recent(u32 frame,u32 now) {return frame && now-frame<=1;}
+    bool follow_active() const {return recent(scaledFrame,frameNo);}
+    void follow_anchor(Id id);
+    void follow(Id id);
     void assign_binding(Id id,View &dst,View value);
     size_t budget{};
     const Input *input{};

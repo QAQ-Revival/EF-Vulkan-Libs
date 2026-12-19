@@ -29,7 +29,8 @@ void reload_graphics(bool rulesChanged) {
     rt->offscreen.reset();
     rt->watchViewport.store(rt->scripts.stats().graphicsPasses!=0,std::memory_order_relaxed);
     rt->watchVertices.store(rt->scripts.stats().vertexSelectors!=0,std::memory_order_relaxed);
-    rt->watchShaderCommands=false;
+    rt->watchShaderCommands=rt->watchScaledCommands=false;
+    rt->scaledVertices.store(false,std::memory_order_relaxed);
     rt->graphicsSources.clear();
     rt->desc.maskInputs.clear();
     if (rulesChanged) for (auto &[_,shader]:rt->desc.graphicsShaders)

@@ -22,11 +22,13 @@ struct ShaderRule {
 };
 struct ShaderCommands {
     std::uint32_t before{},after{};
+    bool scaled{};
 };
 struct ShaderHooks {
     std::optional<float> vertex,pixel;
     std::vector<ShaderCommands> commands;
-    bool skipOnly{};
+    // Every command waits for a scaled follow anchor.
+    bool skipOnly{},scaledOnly{};
 };
 struct ShaderIssue {
     std::string name,reason;

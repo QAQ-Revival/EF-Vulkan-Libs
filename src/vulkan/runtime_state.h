@@ -83,6 +83,11 @@ struct Runtime {
     // Set only after a module actually matched. A legacy DX11 hash in a
     // loaded file must not add pipeline lookups to unrelated draws.
     bool watchShaderCommands{};
+    // Matched modules whose commands all wait for a scaled follow anchor.
+    // Unscaled players keep the same draw paths as without those sections.
+    bool watchScaledCommands{};
+    std::atomic_bool scaledVertices{};
+    bool shader_watch() const {return watchShaderCommands || (watchScaledCommands && scripts.follow_active());}
     void link_shaders(GraphicsPipeline &pipeline);
     std::atomic_bool watchRestore{};
     // Caller holds guard. Only a subsequent successful primary begin may opt in.

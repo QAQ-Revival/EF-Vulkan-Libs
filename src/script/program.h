@@ -30,7 +30,7 @@ enum class Op : unsigned char {
     CutoutTexture, RainTexture, ClearTextures, ClearEffects, SaveMaterial, RestoreMaterial, DiscardTexture,
     ActiveTexture, ActiveParameter, ImportSkeleton, RequirePose, Shape, Proportions, NoFade, Translucent, Preset,
     Abort, ResetLimit, CheckRange, FillPool, CaptureOrOpaque, BindBackBuffer, IdentityQuery,
-    DrawIndirect, RenderIndirect, DispatchIndirect, Palette, NativeTranslucent
+    DrawIndirect, RenderIndirect, DispatchIndirect, Palette, NativeTranslucent, FollowAnchor, Follow
 };
 struct Instruction {
     Op op;
@@ -49,6 +49,11 @@ struct ClearCommand {
 struct Proportions {
     Id output{},scale{},count{},bone{},weight{};
     Address config,vertices,field,palette;
+};
+// follow_anchor uses key, window and scale. follow uses the rest.
+struct FollowOp {
+    Id key{},scale{},output{},owner{},inner{},outer{},vertical{},moved{};
+    Address window;
 };
 struct SkeletonLayout {
     struct Part {u32 offset{},bones{};std::vector<Id> maps,corrections;};
@@ -101,6 +106,8 @@ struct List {
     Id post{};
     CoreKernel kernel{};
     bool custom{},core{},textLayout{},textDraw{},nativeCommand{},inlinePost{};
+    // A ShaderOverride that only acts while some follow anchor is scaled.
+    bool scaledOnly{};
 };
 struct Decl {
     fs::path path;
@@ -220,6 +227,7 @@ struct Program {
     std::vector<Shape> shapes;
     std::vector<Proportions> proportions;
     std::vector<Id> proportionReads;
+    std::vector<FollowOp> follows;
     std::unordered_set<uint64_t> computeExtents;
     std::vector<std::array<Id,5>> args;
     std::unordered_map<Id,List> lists;

@@ -62,6 +62,7 @@ private:
     Instruction identity_query(SV value,bool route);
     Instruction load_shape(SV value,SV kind);
     Instruction load_proportions(bool head,SV value);
+    Instruction load_follow(bool anchor,SV value);
     void check_skeletons() const;
     void load_file(const File &file);
     void init_translucency(const File &file);

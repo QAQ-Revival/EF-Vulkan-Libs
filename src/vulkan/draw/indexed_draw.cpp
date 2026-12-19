@@ -40,8 +40,8 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
     const DrawArgs args{count,first,base,instances,start};
     const bool wanted=rt->scripts.wants_draw(args);
     auto &s = found->second;
-    auto pipeline=rt->watchShaderCommands?rt->pipelines.find(s.pipeline):rt->pipelines.end();
-    const bool shader=pipeline!=rt->pipelines.end() && pipeline->second.shader_commands();
+    auto pipeline=rt->shader_watch()?rt->pipelines.find(s.pipeline):rt->pipelines.end();
+    const bool shader=pipeline!=rt->pipelines.end() && pipeline->second.shader_commands(rt->scripts.follow_active());
     const bool capture=rt->hunting.candidate(count,first,start);
     if (!wanted && !capture && !shader) return false;
     uint64_t hunt{};

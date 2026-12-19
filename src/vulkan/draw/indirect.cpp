@@ -47,9 +47,9 @@ bool decode(VkCommandBuffer cmd,Bound args,Bound counter,u32 count,u32 stride,Li
     auto &m=rt->metrics;
     ++m.indirectCalls;
     auto state=rt->commands.find(cmd);
-    const auto linked=state!=rt->commands.end() && rt->watchShaderCommands?
+    const auto linked=state!=rt->commands.end() && rt->shader_watch()?
         rt->pipelines.find(state->second.pipeline):rt->pipelines.end();
-    const bool shader=linked!=rt->pipelines.end() && linked->second.shader_commands();
+    const bool shader=linked!=rt->pipelines.end() && linked->second.shader_commands(rt->scripts.follow_active());
     const bool skipOnly=shader && !linked->second.regexCommands && linked->second.overrides->skipOnly &&
         (!rt->scripts.defined("$\\efmiv1\\enable_mods") || rt->scripts.value("$\\efmiv1\\enable_mods")!=0);
     auto &miss=m.indirectMiss;
