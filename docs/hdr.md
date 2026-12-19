@@ -41,13 +41,13 @@ The game draws into runtime images in its own SDR format. At each game present, 
 
 The highlights come from a second run of the game's final post-processing program (HGRP/PostProcessing/UberPost). After the game's pass ends, the runtime draws the same full-screen triangle with the same inputs into its own 16-bit floating-point image. The program is changed to write the scene colour that it would pass to the grading LUT, after exposure, bloom and vignette. The game's own picture is not changed.
 
-* With highlights: the open world, dialogue, cutscenes and character screens drawn through the UberPost pass, including chromatic aberration, vignette and the radial blur. When adial_blur=off removes the blur from the game's picture, it is also removed from the highlights.
+* With highlights: the open world, dialogue, cutscenes and character screens drawn through the UberPost pass, including chromatic aberration, vignette and the radial blur. When `radial_blur=off` removes the blur from the game's picture, it is also removed from the highlights.
 * SDR picture only:
   * full-screen menus and loading screens, which have no UberPost pass;
   * UberPost variants with a user LUT (USER_LUT), graded through two LUTs;
   * the black-and-white flash (UberPost_BWFlash), which replaces the scene with a two-tone image;
   * the UI composite and fisheye passes, which have no LogC grading.
-* If nabled is switched on with F10 after startup, frames stay SDR-only until the game restarts. The second programs are prepared only when the game creates its pipelines.
+* If `enabled` is switched on with F10 after startup, frames stay SDR-only until the game restarts. The second programs are prepared only when the game creates its pipelines.
 
 The runtime recognises the program from its code, not from its hash, so game updates that keep the structure keep working. If any step fails, that frame shows the SDR picture; the game's own picture is never affected.
 ## Log
