@@ -81,7 +81,7 @@ struct Lock {
     TagBias bias{};
     std::array<int32_t,16> tags{};
     size_t tagCount{};
-    std::string tagNote;
+    std::string tagNote,biasNote;
     size_t cachedPtr=SIZE_MAX;
     std::atomic<unsigned> hooks{};
     // Main thread only.
@@ -269,6 +269,13 @@ bool can_face(Object self,const void *method) {
 // Accepted types of one parameter: an int may also be an enum.
 struct Param {int type,other=-1;};
 constexpr Param integer{Int32,ValueType};
+// Any integer type up to eight bytes, or an enum.
+constexpr Param anyInteger{-2};
+
+bool accepts(const Param &p,int type) {
+    if (p.type==anyInteger.type) return (type>=4 && type<=11) || type==ValueType;
+    return type==p.type || type==p.other;
+}
 
 Object find(const uid::UnityApi &api,Object klass,const char *name,int result,std::initializer_list<Param> params,
             bool isStatic=false) {
@@ -282,14 +289,32 @@ Object find(const uid::UnityApi &api,Object klass,const char *name,int result,st
             if (api.type_get_type(api.method_get_return_type(method))!=result) continue;
             uint32_t i=0;
             bool same=true;
-            for (const auto &p:params) {
-                const auto type=api.type_get_type(api.method_get_param(method,i++));
-                same=same && (type==p.type || type==p.other);
-            }
+            for (const auto &p:params) same=same && accepts(p,api.type_get_type(api.method_get_param(method,i++)));
             if (same) return method;
         }
     }
     return nullptr;
+}
+
+// Every method of this name as "[static ]return(params)" in Il2CppTypeEnum
+// values, for the report when none has the expected signature.
+std::string signatures(const uid::UnityApi &api,Object klass,const char *name) {
+    std::string out;
+    for (;klass;klass=api.class_get_parent(klass)) {
+        Object iter{};
+        while (auto method=api.class_get_methods(klass,&iter)) {
+            if (std::strcmp(api.method_get_name(method),name)) continue;
+            uint32_t implFlags{};
+            if (!out.empty()) out+=';';
+            if (api.method_get_flags(method,&implFlags)&0x10) out+="static ";
+            out+=std::to_string(api.type_get_type(api.method_get_return_type(method)))+'(';
+            const auto count=api.method_get_param_count(method);
+            for (uint32_t i=0;i<count;++i)
+                out+=(i?",":"")+std::to_string(api.type_get_type(api.method_get_param(method,i)));
+            out+=')';
+        }
+    }
+    return out.empty()?"no method":out;
 }
 
 bool discover(Lock &s,Object domain) {
@@ -338,7 +363,12 @@ bool discover(Lock &s,Object domain) {
         m.check=find(api,pipeline,"CheckGloablSetting",Boolean,{});
         m.registerBias=find(api,pipeline,"RegisterArtTagLODBias",Void,{});
     }
-    if (culling) m.bias=find(api,culling,"SetArtTagLODBias",Void,{integer,{Float}},true);
+    s.biasNote.clear();
+    if (!culling) s.biasNote="no HGCullingSystem";
+    else {
+        m.bias=find(api,culling,"SetArtTagLODBias",Void,{anyInteger,{Float}},true);
+        if (!m.bias) s.biasNote=signatures(api,culling,"SetArtTagLODBias");
+    }
     if (group) m.groupForce=find(api,group,"ForceLOD",Void,{integer});
     if (object)
         if (auto field=s.fields.class_get_field_from_name(object,"m_CachedPtr")) s.cachedPtr=s.fields.field_get_offset(field);
@@ -425,6 +455,7 @@ unsigned install(Lock &s,HMODULE game) {
     }
     if (m.bias && s.tagCount) {
         s.bias=reinterpret_cast<TagBias>(entry(m.bias,game));
+        if (!s.bias) s.biasNote="entry outside GameAssembly";
         hook(m.registerBias,&register_bias,s.registerBias);
     }
     s.groupForce=reinterpret_cast<SetLod>(entry(m.groupForce,game));
@@ -507,7 +538,11 @@ void report(std::ostream &log) {
     log<<"LOD0 lock "<<labels[unsigned(state)]<<(on(s)?"":" (switched off)")<<" hooks="<<hooks;
     // Written by the connecting thread before it publishes the state.
     if (state==State::Ready || state==State::Unavailable)
-        log<<" tags="<<s.tagCount<<" ("<<s.tagNote<<") distanceBias="<<bool(s.bias)<<" frameEntry="<<bool(s.check);
+    {
+        log<<" tags="<<s.tagCount<<" ("<<s.tagNote<<") distanceBias="<<bool(s.bias);
+        if (!s.bias && !s.biasNote.empty()) log<<" ("<<s.biasNote<<')';
+        log<<" frameEntry="<<bool(s.check);
+    }
     log<<" pinned="<<pinned<<" refreshed="<<refreshed<<" keptMoving="<<s.kept.load()<<" failures="<<failures<<std::endl;
 }
 }
