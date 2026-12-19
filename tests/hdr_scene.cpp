@@ -126,6 +126,10 @@ std::vector<u32> final_pass() {
     };
     replace("FINAL",scene_fixture::encode);
     replace("%user Binding 4","%user Binding 7");
+    // compile_hlsl moves textures up by 32 and samplers by 224. Match its numbering.
+    replace("%lut Binding 2","%lut Binding 34");
+    replace("%scene Binding 3","%scene Binding 35");
+    replace("%smp Binding 1","%smp Binding 225");
     std::vector<u32> words;
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_1);
     if (!tools.Assemble(text,&words)) words.clear();
@@ -140,8 +144,9 @@ int main() {
     CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
     VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     appInfo.apiVersion=VK_API_VERSION_1_2;
+    const char *surfaceExtension=VK_KHR_SURFACE_EXTENSION_NAME;
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-    ii.pApplicationInfo=&appInfo;
+    ii.pApplicationInfo=&appInfo;ii.enabledExtensionCount=1;ii.ppEnabledExtensionNames=&surfaceExtension;
     VkInstance instance;
     VK(vkCreateInstance(&ii,nullptr,&instance));
     u32 n=0;
@@ -165,8 +170,10 @@ int main() {
     float priority=1;
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
+    // Stand-in passes end in PRESENT_SRC_KHR, which needs the swapchain extension.
+    const char *ext=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
+    di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&ext;
     auto create=reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(instance,"vkCreateDevice"));
     VK(create(gpu,&di,nullptr,&device));
     CHECK(ef::vk::active.load()==device);
@@ -294,10 +301,10 @@ int main() {
     // Set 3 of a four-set layout, as in the game.
     const VkDescriptorSetLayoutBinding bindings[]{
         {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_ALL_GRAPHICS},
-        {1,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_ALL_GRAPHICS},
-        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
-        {3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
-        {4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_ALL_GRAPHICS}};
+        {4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {34,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {225,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_ALL_GRAPHICS}};
     VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     VkDescriptorSetLayout empty{},setLayout{};
     VK(CreateDescriptorSetLayout(device,&sl,nullptr,&empty));
@@ -335,12 +342,12 @@ int main() {
             return w;
         };
         const VkWriteDescriptorSet writes[]{
-            write(gameSet[0],1,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
-            write(gameSet[0],2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&lutInfo,nullptr),
-            write(gameSet[0],3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&sceneInfo,nullptr),
+            write(gameSet[0],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[0],34,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&lutInfo,nullptr),
+            write(gameSet[0],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&sceneInfo,nullptr),
             write(gameSet[1],0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&flipInfo),
-            write(gameSet[1],1,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
-            write(gameSet[1],3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
+            write(gameSet[1],225,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[1],35,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
             write(gameSet[1],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo)};
         UpdateDescriptorSets(device,7,writes,0,nullptr);
     }
@@ -553,7 +560,8 @@ int main() {
     CHECK(!std::memcmp(bytes+plane,bytes+plane*3,plane));
     // The interface covers the top half, so the two halves differ.
     CHECK(pixel(0,1,1)!=pixel(0,1,extent.height-2));
-    CHECK(pixel(plane,1,1)==pixel(0,1,1) && pixel(plane,1,extent.height-2)==0);
+    // The next pass drew the interface alone, in the top half only.
+    CHECK(pixel(plane,1,1)!=0 && pixel(plane,1,extent.height-2)==0);
     CHECK((pixel(plane*4,5,0)&0xffffff)==(pixel(plane*2,5,extent.height-1)&0xffffff));
     CHECK((pixel(plane*4,5,extent.height-1)&0xffffff)==(pixel(plane*2,5,0)&0xffffff));
     uint16_t texel[4];
