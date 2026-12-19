@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "frame/frame.h"
+#include "frame/hdr_output.h"
 #include <windows.h>
 #include <intrin.h>
 #include <algorithm>
@@ -79,9 +80,12 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
     std::vector<SurfacePresent> captured;
     {
         std::unique_lock lock(rt->guard);
+        // Streamline's own presents of an HDR swapchain carry neither the menu
+        // nor capture rows; the game-level present already handled both.
+        const auto role=hdr_engaged() && active.load()?hdr_role(*info):HdrRole::Sdr;
         // Snapshot the recording frame before present() can end it. Capture
         // failures must never change the game's queue operation or its result.
-        if (active.load() && rt->hunting.active()) {
+        if (active.load() && rt->hunting.active() && role!=HdrRole::Lower) {
             try {
                 for (u32 i=0;i<info->swapchainCount;++i) {
                     auto found=rt->surfaces.find(info->pSwapchains[i]);
@@ -104,7 +108,14 @@ VkResult VKAPI_CALL onQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *inf
             rt->transitions.present(rt->clock.recording);
             if (rt->clock.present(GetTickCount64())) end_frame('P');
         }
-        if (active.load() && info->swapchainCount==1) {
+        if (role==HdrRole::Game) {
+            // The menu goes onto the stand-in inside the encoder.
+            try { done=hdr_encode(queue,*info); } catch (...) { rt->log<<"HDR encoding failed"<<std::endl; }
+            if (done) {
+                display.waitSemaphoreCount=1;
+                display.pWaitSemaphores=&done;
+            }
+        } else if (active.load() && info->swapchainCount==1 && role==HdrRole::Sdr) {
             try { done=paint(queue,*info); } catch (...) { rt->log<<"Menu rendering failed"<<std::endl; }
             if (done) {
                 display.waitSemaphoreCount=1;

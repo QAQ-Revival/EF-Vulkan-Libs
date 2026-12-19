@@ -51,6 +51,7 @@ add_library(efrules STATIC
   src/uid/legacy.cpp src/uid/legacy.h
   src/game/camera_math.h
   src/game/camera_settings.cpp src/game/camera_settings.h
+  src/vulkan/frame/hdr_settings.cpp src/vulkan/frame/hdr_settings.h src/vulkan/frame/hdr_math.h
 
   src/efmi/core_kernels.cpp src/efmi/core_kernels.h
   src/efmi/head_field.cpp src/efmi/head_field.h
@@ -170,6 +171,7 @@ add_library(efruntime STATIC
   src/shader/rain.cpp src/shader/rain.h
   src/shader/camera_fade.cpp src/shader/camera_fade.h
   src/shader/postfx.cpp src/shader/postfx.h
+  src/shader/postfx_scene.cpp src/shader/postfx_scene.h
   src/shader/sample_graph.h
   src/shader/single_shadow.cpp src/shader/single_shadow.h
   src/shader/normal_gate.cpp src/shader/normal_gate.h
@@ -276,8 +278,11 @@ add_library(efruntime STATIC
   src/vulkan/draw/mask_input.cpp
   src/vulkan/draw/custom_pipeline.cpp src/vulkan/draw/variant_build.h
   src/vulkan/draw/constant_blend.h src/vulkan/draw/constant_blend.cpp
+  src/vulkan/draw/hdr_twin.cpp src/vulkan/draw/hdr_twin.h
   src/vulkan/frame/surface.cpp src/vulkan/frame/surface.h
   src/vulkan/frame/streamline.cpp src/vulkan/frame/streamline.h
+  src/vulkan/frame/hdr_output.cpp src/vulkan/frame/hdr_output.h src/vulkan/frame/hdr_shader.h
+  src/vulkan/frame/hdr_scene.cpp src/vulkan/frame/hdr_scene.h
   src/vulkan/frame/text_shader.h
 
   src/vulkan/ui/probe.cpp src/vulkan/ui/probe.h
@@ -313,7 +318,7 @@ foreach(lib IN ITEMS efrules efruntime efvulkan)
 endforeach()
 
 enable_testing()
-foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state text_layout camera)
+foreach(test IN ITEMS uid_visibility uid_legacy uid_controller rig rig_identity rig_script rig_batch rig_lookup identity_components wide_identity instance_routes route_pose route_inline confirmed weighted_rig pose_status bind_correction shape_key sparse_shape quantized_shape proportions follow menu menu_state text_layout camera hdr_math)
   add_executable(${test}_tests tests/${test}.cpp)
   target_link_libraries(${test}_tests PRIVATE efrules)
   add_test(NAME ${test} COMMAND ${test}_tests)
@@ -512,6 +517,14 @@ add_executable(postfx_tests tests/postfx.cpp)
 target_include_directories(postfx_tests PRIVATE vendor/SPIRV-Headers/include)
 target_link_libraries(postfx_tests PRIVATE efruntime SPIRV-Tools-static)
 add_test(NAME postfx COMMAND postfx_tests)
+# Saved game programs for the HDR scene edit. Missing folders are skipped.
+set(EF_HDR_SAMPLES "D:/ModRepair/EFMI/20261219-HdrCamVfx" CACHE PATH "Saved game shaders for the HDR scene tests")
+add_executable(postfx_scene_tests tests/postfx_scene.cpp tests/postfx_scene_fixture.h)
+target_include_directories(postfx_scene_tests PRIVATE vendor/SPIRV-Headers/include)
+target_link_libraries(postfx_scene_tests PRIVATE efruntime SPIRV-Tools-static)
+add_test(NAME postfx_scene COMMAND postfx_scene_tests "${EF_HDR_SAMPLES}/hdr/shaders" "${EF_HDR_SAMPLES}/capture/hunting")
+add_test(NAME postfx_scene_corpus COMMAND postfx_scene_tests --corpus "${EF_HDR_SAMPLES}/shaders")
+set_tests_properties(postfx_scene_corpus PROPERTIES TIMEOUT 600)
 add_executable(ui_tests tests/ui.cpp)
 target_link_libraries(ui_tests PRIVATE efruntime)
 add_test(NAME ui COMMAND ui_tests)
@@ -574,5 +587,13 @@ if(EF_GPU_TEST)
   set_tests_properties(layered_present PROPERTIES PASS_REGULAR_EXPRESSION "Layered overlay textures=3 instances=2 firstVertex=7 firstInstance=3")
   add_test(NAME multipass_present COMMAND present_tests --passes)
   set_tests_properties(multipass_present PROPERTIES PASS_REGULAR_EXPRESSION "Two private layers with feedback rejection and clear recovery")
-  set_tests_properties(gpu retained_texture present native_present layered_present multipass_present palette_present PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-" TIMEOUT 35)
+  add_executable(hdr_output_tests tests/hdr_output.cpp)
+  target_link_libraries(hdr_output_tests PRIVATE efruntime Vulkan::Vulkan user32)
+  add_test(NAME hdr_output COMMAND hdr_output_tests)
+  add_test(NAME hdr_present COMMAND hdr_output_tests --present)
+  add_executable(hdr_scene_tests tests/hdr_scene.cpp tests/postfx_scene_fixture.h)
+  target_link_libraries(hdr_scene_tests PRIVATE efruntime Vulkan::Vulkan SPIRV-Tools-static user32)
+  add_test(NAME hdr_scene COMMAND hdr_scene_tests)
+  set_tests_properties(gpu retained_texture present native_present layered_present multipass_present palette_present
+    hdr_present hdr_output hdr_scene PROPERTIES FAIL_REGULAR_EXPRESSION "Validation Error|VUID-|SYNC-HAZARD" TIMEOUT 35)
 endif()

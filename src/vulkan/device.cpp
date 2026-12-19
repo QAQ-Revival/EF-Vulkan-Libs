@@ -5,6 +5,8 @@
 #include "game/lod_lock.h"
 #include "game/camera.h"
 #include "frame/streamline.h"
+#include "frame/hdr_output.h"
+#include "draw/hdr_twin.h"
 
 namespace ef::vk {
 VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info,
@@ -94,6 +96,8 @@ VkResult VKAPI_CALL onCreateDevice(VkPhysicalDevice gpu, const VkDeviceCreateInf
         rt->uiProbe.configure(rt->base,rt->log);
         rt->hunting.configure(rt->base,rt->log);
         if (rt->hunting.watches_streamline()) watch_streamline();
+        hdr_configure();
+        configure_scene();
         const auto &stats=rt->scripts.stats();
         rt->watchViewport.store(stats.graphicsPasses!=0,std::memory_order_relaxed);
         rt->watchVertices.store(stats.vertexSelectors!=0,std::memory_order_relaxed);
@@ -138,6 +142,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
         rt->scriptReload.close();
         rt->reloadKey=false;
         for (auto &[chain,surface]:rt->surfaces) close_surface(surface);
+        hdr_close();
         rt->surfaces.clear();rt->queues.clear();rt->families.clear();
         rt->offscreen.reset();rt->privateBytes.reset();rt->privateQueue={};rt->privateFamily=UINT32_MAX;
         rt->activity.close();
@@ -145,6 +150,7 @@ void VKAPI_CALL onDestroyDevice(VkDevice d, const VkAllocationCallbacks *a) {
             rt->log<<"Could not save pending settings on device shutdown"<<std::endl;
         rt->scripts=ef::Scripts{};
         while (!rt->recordings.empty()) reset_recording(rt->recordings.begin()->first,true);
+        release_scene();
         release_luminance();
         rt->transparency.reset();
         rt->replaySamplers.close();

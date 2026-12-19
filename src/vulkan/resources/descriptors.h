@@ -6,6 +6,7 @@
 #include "shader/rain.h"
 #include "shader/predicates.h"
 #include "shader/postfx.h"
+#include "shader/postfx_scene.h"
 #include "vulkan/ttl/pass.h"
 #include <map>
 #include <deque>
@@ -83,6 +84,9 @@ struct GraphicsShader {
     std::optional<GlowInput> glowInput;
     // A game post-processing effect that a twin pipeline can leave out.
     std::shared_ptr<const ef::PostfxEdit> postfx;
+    // HDR only: the same program writing its scene colour before grading,
+    // from the original and from the postfx edit.
+    std::shared_ptr<const ef::PostfxScene> scene,sceneUnblurred;
     ~GraphicsShader() {
         if (replica) api.DestroyShaderModule(device,replica,nullptr);
         for (auto &[_,module]:variants) if (module) api.DestroyShaderModule(device,module,nullptr);

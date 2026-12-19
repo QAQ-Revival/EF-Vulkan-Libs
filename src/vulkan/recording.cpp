@@ -19,6 +19,7 @@ void reset_recording(VkCommandBuffer cmd, bool free) {
     it->second.setPools.clear();
     it->second.effects={};
     it->second.scratch.clear();
+    it->second.scene.reset();
     it->second.pins.clear();
     it->second.snapshots.clear();
     for (auto &p:it->second.pages) {

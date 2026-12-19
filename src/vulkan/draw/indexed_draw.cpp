@@ -1,6 +1,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "packet.h"
+#include "hdr_twin.h"
 #include "vulkan/frame/frame.h"
 #include <algorithm>
 
@@ -40,6 +41,8 @@ static bool replace(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int ba
     const DrawArgs args{count,first,base,instances,start};
     const bool wanted=rt->scripts.wants_draw(args);
     auto &s = found->second;
+    if (count<=6 && instances==1 && !indirect && scene_twins_live())
+        observe_scene(cmd,s,{count,instances,first,start,base,true});
     auto pipeline=rt->shader_watch()?rt->pipelines.find(s.pipeline):rt->pipelines.end();
     const bool shader=pipeline!=rt->pipelines.end() && pipeline->second.shader_commands(rt->scripts.follow_active());
     const bool capture=rt->hunting.candidate(count,first,start);

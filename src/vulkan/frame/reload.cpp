@@ -5,6 +5,8 @@
 #include "game/lod_lock.h"
 #include "game/camera.h"
 #include "streamline.h"
+#include "hdr_output.h"
+#include "vulkan/draw/hdr_twin.h"
 
 namespace ef::vk {
 void reload_scripts(bool pressed) {
@@ -48,6 +50,8 @@ void reload_scripts(bool pressed) {
     rt->uiProbe.configure(rt->base,rt->log);
     rt->hunting.configure(rt->base,rt->log);
     if (rt->hunting.watches_streamline()) watch_streamline();
+    hdr_configure();
+    configure_scene();
     // Every buffer already recorded remains pinned to its own command buffer.
     rt->uploads.reload(rt->frame);
     rt->meshes={};

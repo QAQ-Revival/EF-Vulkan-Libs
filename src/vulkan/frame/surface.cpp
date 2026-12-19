@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "hdr_output.h"
 #include <windows.h>
 #include <intrin.h>
 #include <algorithm>
@@ -13,6 +14,8 @@ uint64_t Surface::serial(VkImage image) const noexcept {
 }
 
 VkResult VKAPI_CALL onGetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR chain,u32 *count,VkImage *images) {
+    if (hdr_engaged() && active.load()==device)
+        if (auto handled=hdr_device_images(device,chain,count,images)) return *handled;
     auto result=api.GetSwapchainImagesKHR(device,chain,count,images);
     if (result!=VK_SUCCESS || !images || !count || !*count || active.load()!=device) return result;
     try {
@@ -34,12 +37,16 @@ void Surface::capture_images(uint32_t frame,VkDevice device,VkSwapchainKHR chain
     trace.frame=frame;
     if (trace.first || !get) return;
     try {
-        uint32_t count=0;
-        if (get(device,chain,&count,nullptr)!=VK_SUCCESS || !count) return;
-        std::vector<VkImage> found(count);
-        uint32_t written=count;
-        if (get(device,chain,&written,found.data())!=VK_SUCCESS || written!=count ||
-            std::any_of(found.begin(),found.end(),[](VkImage image){return !image;})) return;
+        // The game draws into HDR stand-ins, never into the images below.
+        std::vector<VkImage> found=standIns?registered:std::vector<VkImage>{};
+        auto count=uint32_t(found.size());
+        if (!standIns) {
+            if (get(device,chain,&count,nullptr)!=VK_SUCCESS || !count) return;
+            found.resize(count);
+            uint32_t written=count;
+            if (get(device,chain,&written,found.data())!=VK_SUCCESS || written!=count ||
+                std::any_of(found.begin(),found.end(),[](VkImage image){return !image;})) return;
+        } else if (!count) return;
         // Serial allocation and lookup share the runtime guard. Keep this
         // independent of game resource identities and VkImageView lifetimes.
         static uint64_t next=1;
@@ -121,6 +128,13 @@ static void describe_swapchain(const VkSwapchainCreateInfoKHR &ci,const std::str
 
 VkResult VKAPI_CALL onCreateSwapchainKHR(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *a,VkSwapchainKHR *out) {
     const auto caller=caller_module(_ReturnAddress());
+    if (hdr_engaged() && d==active.load())
+        if (auto handled=hdr_device_create(d,ci,a,out,caller.c_str())) {
+            std::unique_lock lock(rt->guard);
+            try {describe_swapchain(*ci,caller);} catch (...) {}
+            if (*handled!=VK_SUCCESS) rt->log<<"Swapchain create result="<<*handled<<std::endl;
+            return *handled;
+        }
     auto result=api.CreateSwapchainKHR(d,ci,a,out);
     if (d==active.load()) {
         std::unique_lock lock(rt->guard);
@@ -162,6 +176,7 @@ void close_surface(Surface &sc) {
     if (sc.pass) api.DestroyRenderPass(d,sc.pass,nullptr);
 }
 void VKAPI_CALL onDestroySwapchainKHR(VkDevice d,VkSwapchainKHR chain,const VkAllocationCallbacks *a) {
+    if (hdr_engaged() && active.load()==d && hdr_device_destroy(d,chain,a)) return;
     if (active.load()==d) {
         std::unique_lock lock(rt->guard);
         auto it=rt->surfaces.find(chain);
@@ -210,10 +225,14 @@ bool make_overlay_slot(SurfaceSlot &slot,u32 family) {
 bool make_surface(VkSwapchainKHR chain,Surface &sc,u32 family) {
     auto d=rt->device;
     sc.family=family;
-    u32 n=0;
-    if (api.GetSwapchainImagesKHR(d,chain,&n,nullptr)!=VK_SUCCESS || !n) return false;
-    std::vector<VkImage> images(n);
-    if (api.GetSwapchainImagesKHR(d,chain,&n,images.data())!=VK_SUCCESS) return false;
+    // HDR output paints the menu onto the stand-ins, in the game's format.
+    std::vector<VkImage> images=sc.standIns?sc.registered:std::vector<VkImage>{};
+    auto n=u32(images.size());
+    if (!sc.standIns) {
+        if (api.GetSwapchainImagesKHR(d,chain,&n,nullptr)!=VK_SUCCESS || !n) return false;
+        images.resize(n);
+        if (api.GetSwapchainImagesKHR(d,chain,&n,images.data())!=VK_SUCCESS) return false;
+    } else if (!n) return false;
     VkAttachmentDescription color{};
     color.format=sc.format;color.samples=VK_SAMPLE_COUNT_1_BIT;
     color.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;color.storeOp=VK_ATTACHMENT_STORE_OP_STORE;

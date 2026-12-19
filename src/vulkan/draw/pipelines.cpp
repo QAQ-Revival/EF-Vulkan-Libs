@@ -7,6 +7,8 @@
 #include "shader/camera_fade.h"
 #include "shader/postfx.h"
 #include "variant_build.h"
+#include "hdr_twin.h"
+#include "vulkan/frame/hdr_output.h"
 #include <algorithm>
 
 namespace ef::vk {
@@ -28,8 +30,14 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
     if (result==VK_SUCCESS && d==active.load()) {
         try {
             ef::PostfxEdit post;
+            ef::PostfxScene scene,unblurred;
             if (!ci->flags && !ci->pNext && !(ci->codeSize%4))
                 post=visible.words.empty()?ef::postfx_edit({ci->pCode,ci->codeSize/4}):ef::postfx_edit(visible.words);
+            // Only the final pass carries both LogC constants; others return at once.
+            if (hdr_wanted() && !ci->flags && !ci->pNext && !(ci->codeSize%4)) {
+                scene=visible.words.empty()?ef::postfx_scene({ci->pCode,ci->codeSize/4}):ef::postfx_scene(visible.words);
+                if (!scene.words.empty() && !post.words.empty()) unblurred=ef::postfx_scene(post.words);
+            }
             auto reflected=ef::reflect({ci->pCode,ci->codeSize/4});
             reflected.fingerprint=ef::crc32c(ci->pCode,ci->codeSize);
             if (reflected.stage==VK_SHADER_STAGE_VERTEX_BIT || reflected.stage==VK_SHADER_STAGE_FRAGMENT_BIT ||
@@ -74,6 +82,8 @@ VkResult VKAPI_CALL onCreateShaderModule(VkDevice d,const VkShaderModuleCreateIn
                 }
                 source->rain=rain;
                 if (!post.words.empty()) source->postfx=std::make_shared<const ef::PostfxEdit>(std::move(post));
+                if (!scene.words.empty()) source->scene=std::make_shared<const ef::PostfxScene>(std::move(scene));
+                if (!unblurred.words.empty()) source->sceneUnblurred=std::make_shared<const ef::PostfxScene>(std::move(unblurred));
                 rt->desc.graphicsShaders[*out]=std::move(source);
             }
             rt->desc.shaders[*out]=std::move(reflected);
@@ -249,6 +259,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
         rt->link_shaders(layout);
         if (layout.fixed) plan_variants(info[i],cache,layout,pass);
         if (layout.pixelSource && layout.pixelSource->postfx) build_postfx(info[i],cache,layout);
+        if (layout.pixelSource && layout.pixelSource->scene && hdr_wanted()) build_scene_twins(info[i],cache,layout);
         rt->pipelines[out[i]] = std::move(layout);
     }
     frame.record_driver(ns,count,edited,cache!=nullptr,selected!=cache);
@@ -281,6 +292,7 @@ void VKAPI_CALL onDestroyPipeline(VkDevice d, VkPipeline p, const VkAllocationCa
             forget_uv_source(it->second);
             forget_capture(p);
             if (it->second.postfx) rt->postfxTwins.fetch_sub(1,std::memory_order_relaxed);
+            forget_scene_twins(it->second);
             it->second.release_variants(d);
             rt->pipelines.erase(it);
         } else {

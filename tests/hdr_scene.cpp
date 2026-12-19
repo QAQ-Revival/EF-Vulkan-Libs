@@ -1,0 +1,590 @@
+#include <windows.h>
+#include <vulkan/vulkan.h>
+#include <spirv-tools/libspirv.hpp>
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "vulkan/runtime.h"
+#include "vulkan/runtime_state.h"
+#include "shader/shader.h"
+#include "vulkan/frame/hdr_output.h"
+#include "vulkan/frame/hdr_scene.h"
+#include "postfx_scene_fixture.h"
+namespace fs=std::filesystem;
+using u32=uint32_t;
+#define CHECK(x) do{if (!(x)){std::cerr<<"Line "<<__LINE__<<": " #x "\n";return 1;}}while(0)
+#define VK(x) CHECK((x)==VK_SUCCESS)
+
+// The game's last steps, under the validation layer, through the runtime's hooks:
+// an UberPost-shaped full-screen draw, a blended interface draw in the same
+// pass, a later pass that draws with whatever is still bound, then the blit to
+// a stand-in. The same draws recorded past the hooks are the reference.
+// Checks: the scene image holds the LogC input, game targets are byte-identical
+// to the reference, the later pass sees the game's bindings, and the blit's
+// mapping is registered for the stand-in.
+namespace {
+constexpr VkExtent2D extent{64,32};
+VkDevice device{};
+VkPhysicalDeviceMemoryProperties memory{};
+std::vector<VkImage> lower;
+std::vector<VkDeviceMemory> lowerMemory;
+const auto fakeChain=reinterpret_cast<VkSwapchainKHR>(uintptr_t(0x5158));
+
+u32 memory_type(u32 bits,VkMemoryPropertyFlags flags) {
+    for (u32 i=0;i<memory.memoryTypeCount;++i)
+        if ((bits&1u<<i) && (memory.memoryTypes[i].propertyFlags&flags)==flags) return i;
+    return UINT32_MAX;
+}
+VkDeviceMemory bind(VkImage image) {
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(device,image,&req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize=req.size;ai.memoryTypeIndex=memory_type(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkDeviceMemory m{};
+    if (vkAllocateMemory(device,&ai,nullptr,&m)!=VK_SUCCESS || vkBindImageMemory(device,image,m,0)!=VK_SUCCESS) return {};
+    return m;
+}
+VkResult VKAPI_CALL fake_create(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *,VkSwapchainKHR *out) {
+    for (u32 i=0;i<3;++i) {
+        VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ii.imageType=VK_IMAGE_TYPE_2D;ii.format=ci->imageFormat;ii.extent={ci->imageExtent.width,ci->imageExtent.height,1};
+        ii.mipLevels=ii.arrayLayers=1;ii.samples=VK_SAMPLE_COUNT_1_BIT;ii.usage=ci->imageUsage;
+        VkImage image{};
+        if (vkCreateImage(d,&ii,nullptr,&image)!=VK_SUCCESS) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        lower.push_back(image);
+        lowerMemory.push_back(bind(image));
+    }
+    *out=fakeChain;
+    return VK_SUCCESS;
+}
+VkResult VKAPI_CALL fake_images(VkDevice,VkSwapchainKHR,u32 *count,VkImage *images) {
+    if (!images) {*count=u32(lower.size());return VK_SUCCESS;}
+    *count=std::min(*count,u32(lower.size()));
+    std::copy_n(lower.begin(),*count,images);
+    return VK_SUCCESS;
+}
+VkResult VKAPI_CALL fake_present(VkQueue,const VkPresentInfoKHR *) {return VK_SUCCESS;}
+void VKAPI_CALL fake_destroy(VkDevice d,VkSwapchainKHR,const VkAllocationCallbacks *) {
+    for (auto i:lower) vkDestroyImage(d,i,nullptr);
+    for (auto m:lowerMemory) vkFreeMemory(d,m,nullptr);
+    lower.clear();lowerMemory.clear();
+}
+void barrier(VkCommandBuffer cmd,VkImage image,VkImageLayout from,VkImageLayout to,VkAccessFlags src,VkAccessFlags dst,
+             VkPipelineStageFlags srcStage,VkPipelineStageFlags dstStage) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    b.image=image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    b.oldLayout=from;b.newLayout=to;b.srcAccessMask=src;b.dstAccessMask=dst;
+    vkCmdPipelineBarrier(cmd,srcStage,dstStage,0,0,nullptr,0,nullptr,1,&b);
+}
+
+const char *fullscreen=R"(
+struct O {float4 pos:SV_Position;float2 uv:TEXCOORD0;};
+O main(uint id:SV_VertexID) {
+    O o;
+    float2 p=float2((id<<1)&2,id&2);
+    o.pos=float4(p*2-1,0,1);o.uv=p;
+    return o;
+})";
+// A world-space interface draw: premultiplied, reads the same set as the final pass.
+const char *interfacePixel=R"(
+[[vk::binding(2,3)]] Texture2D lut;
+[[vk::binding(1,3)]] SamplerState smp;
+float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target {
+    return float4(lut.SampleLevel(smp,float2(0.5,0.5),0).rgb*0.5,0.5);
+})";
+// Hidden/HGRP/Blit pass 24, as in the game.
+const char *blitVertex=R"(
+[[vk::binding(0,3)]] cbuffer PerPass {float f0;float flipX;float flipY;float f3;float f4;float f5;float f6;float f7;};
+[[vk::binding(4,3)]] cbuffer Blit {float4 scaleBias;};
+struct O {float4 pos:SV_Position;float2 uv:TEXCOORD0;};
+O main(uint id:SV_VertexID) {
+    float s=float((id<<1)&2),t=float(id&2);
+    float2 c=float2(s,t)*2-1;
+    O o;
+    o.pos=float4(c.x*(1-2*flipX),-c.y*(1-2*flipY),0,1);
+    o.uv=float2(s,1-t)*scaleBias.xy+scaleBias.zw;
+    return o;
+})";
+const char *blitPixel=R"(
+[[vk::binding(3,3)]] Texture2D source;
+[[vk::binding(1,3)]] SamplerState smp;
+float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target {
+    return float4(source.SampleLevel(smp,uv,0).rgb,0);
+})";
+
+std::vector<u32> final_pass() {
+    auto text=scene_fixture::source;
+    auto replace=[&](std::string_view from,std::string_view to) {
+        for (auto at=text.find(from);at!=text.npos;at=text.find(from,at+to.size())) text.replace(at,from.size(),to);
+    };
+    replace("FINAL",scene_fixture::encode);
+    replace("%user Binding 4","%user Binding 7");
+    std::vector<u32> words;
+    spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_1);
+    if (!tools.Assemble(text,&words)) words.clear();
+    return words;
+}
+}
+
+int main() {
+    const fs::path root="hdr-scene-case";
+    fs::create_directories(root/"Mods");
+    std::ofstream(root/"ef-vulkan-hdr.ini")<<"[hdr]\nenabled=on\npaper_white=203\npeak=1000\nhighlights=1\ncurve=gamma22\n";
+    CHECK(ef::vk::start_runtime(GetModuleHandleW(L"vulkan-1.dll"),root));
+    VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    appInfo.apiVersion=VK_API_VERSION_1_2;
+    VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ii.pApplicationInfo=&appInfo;
+    VkInstance instance;
+    VK(vkCreateInstance(&ii,nullptr,&instance));
+    u32 n=0;
+    VK(vkEnumeratePhysicalDevices(instance,&n,nullptr));
+    std::vector<VkPhysicalDevice> devices(n);
+    VK(vkEnumeratePhysicalDevices(instance,&n,devices.data()));
+    VkPhysicalDevice gpu{};
+    for (auto candidate:devices) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(candidate,&p);
+        if (p.vendorID==0x10de) {gpu=candidate;break;}
+    }
+    CHECK(gpu);
+    vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,nullptr);
+    std::vector<VkQueueFamilyProperties> families(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,families.data());
+    u32 family=0;
+    while (family<n && !(families[family].queueFlags&VK_QUEUE_GRAPHICS_BIT)) ++family;
+    CHECK(family<n);
+    float priority=1;
+    VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
+    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
+    auto create=reinterpret_cast<PFN_vkCreateDevice>(vkGetInstanceProcAddr(instance,"vkCreateDevice"));
+    VK(create(gpu,&di,nullptr,&device));
+    CHECK(ef::vk::active.load()==device);
+    CHECK(ef::vk::hdr_wanted());
+    // Everything the game would call goes through the runtime's device table.
+    auto get=reinterpret_cast<PFN_vkGetDeviceProcAddr>(vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr"));
+#define API(x) auto x=reinterpret_cast<PFN_vk##x>(get(device,"vk" #x)); CHECK(x)
+    API(CreateImage);API(CreateImageView);API(CreateBuffer);API(BindBufferMemory);API(MapMemory);API(CreateShaderModule);
+    API(CreateDescriptorSetLayout);API(CreatePipelineLayout);API(CreateRenderPass);API(CreateFramebuffer);
+    API(CreateGraphicsPipelines);API(CreateDescriptorPool);API(AllocateDescriptorSets);API(UpdateDescriptorSets);
+    API(CreateCommandPool);API(AllocateCommandBuffers);API(BeginCommandBuffer);API(EndCommandBuffer);
+    API(CmdBeginRenderPass);API(CmdEndRenderPass);API(CmdBindPipeline);API(CmdBindDescriptorSets);
+    API(CmdSetViewport);API(CmdSetScissor);API(CmdDraw);API(DestroyPipeline);API(DestroyDevice);
+#undef API
+    VkQueue queue{};
+    vkGetDeviceQueue(device,family,0,&queue);
+    VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pc.queueFamilyIndex=family;
+    VkCommandPool pool{};
+    VK(CreateCommandPool(device,&pc,nullptr,&pool));
+    auto command=[&](bool hooked) {
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool=pool;ai.commandBufferCount=1;
+        VkCommandBuffer cmd{};
+        (hooked?AllocateCommandBuffers:ef::vk::api.AllocateCommandBuffers)(device,&ai,&cmd);
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        (hooked?BeginCommandBuffer:ef::vk::api.BeginCommandBuffer)(cmd,&bi);
+        return cmd;
+    };
+    auto submit=[&](VkCommandBuffer cmd) {
+        vkEndCommandBuffer(cmd);
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount=1;si.pCommandBuffers=&cmd;
+        return vkQueueSubmit(queue,1,&si,nullptr)==VK_SUCCESS && vkQueueWaitIdle(queue)==VK_SUCCESS;
+    };
+
+    // Stand-ins behind a fake lower layer, as with Streamline's proxy images.
+    {
+        std::unique_lock lock(ef::vk::rt->guard);
+        ef::vk::hdr_assume_layer_for_tests();
+    }
+    const ef::vk::HdrNext next{fake_create,fake_images,fake_present,fake_destroy};
+    VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    sci.minImageCount=3;sci.imageFormat=VK_FORMAT_R8G8B8A8_UNORM;sci.imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    sci.imageExtent=extent;sci.imageArrayLayers=1;
+    sci.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkSwapchainKHR chain{};
+    VK(ef::vk::hdr_interposer_create(next,device,&sci,nullptr,&chain));
+    u32 count=3;
+    std::vector<VkImage> standIns(3);
+    VK(ef::vk::hdr_interposer_images(next,device,chain,&count,standIns.data()));
+    const auto standIn=standIns[0];
+    {
+        std::unique_lock lock(ef::vk::rt->guard);
+        CHECK(ef::vk::hdr_active() && ef::vk::hdr_stand_in(standIn));
+    }
+
+    // Images, created like the game's so the runtime registers them.
+    std::vector<VkDeviceMemory> memories;
+    auto image=[&](VkFormat format,VkExtent2D size,VkImageUsageFlags usage,VkImageView &view) {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;ci.extent={size.width,size.height,1};
+        ci.mipLevels=ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.usage=usage;
+        VkImage out{};
+        if (CreateImage(device,&ci,nullptr,&out)!=VK_SUCCESS) return out;
+        memories.push_back(bind(out));
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=out;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        CreateImageView(device,&vi,nullptr,&view);
+        return out;
+    };
+    constexpr auto sampledDst=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    constexpr auto target=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkImageView sceneView{},lutView{},uberView{},nextView{},uberRefView{},nextRefView{},standInView{};
+    const auto scene=image(VK_FORMAT_R16G16B16A16_SFLOAT,extent,sampledDst,sceneView);
+    const auto lut=image(VK_FORMAT_R16G16B16A16_SFLOAT,{64,4},sampledDst,lutView);
+    const auto uber=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,uberView);
+    const auto after=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,nextView);
+    const auto uberRef=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,uberRefView);
+    const auto afterRef=image(VK_FORMAT_R8G8B8A8_UNORM,extent,target,nextRefView);
+    CHECK(scene && lut && uber && after && uberRef && afterRef);
+    {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=standIn;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=VK_FORMAT_R8G8B8A8_UNORM;
+        vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        VK(CreateImageView(device,&vi,nullptr,&standInView));
+    }
+    {
+        auto cmd=command(false);
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        for (auto [img,value]:{std::pair{scene,VkClearColorValue{{8,4,2,1}}},std::pair{lut,VkClearColorValue{{0.5f,0.25f,1,1}}}}) {
+            barrier(cmd,img,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+            vkCmdClearColorImage(cmd,img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&value,1,&range);
+            barrier(cmd,img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        }
+        CHECK(submit(cmd));
+    }
+
+    // Uniform blocks of the blit: flipY=1, scale 1, bias 0.
+    VkBuffer uniforms{};
+    {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size=512;bi.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        VK(CreateBuffer(device,&bi,nullptr,&uniforms));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(device,uniforms,&req);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize=req.size;
+        ai.memoryTypeIndex=memory_type(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VkDeviceMemory m{};
+        VK(vkAllocateMemory(device,&ai,nullptr,&m));
+        memories.push_back(m);
+        VK(BindBufferMemory(device,uniforms,m,0));
+        void *data{};
+        VK(MapMemory(device,m,0,VK_WHOLE_SIZE,0,&data));
+        const float flips[8]{0,0,1,0,0,0,0,0},scaleBias[4]{1,1,0,0};
+        std::memcpy(data,flips,sizeof(flips));
+        std::memcpy(static_cast<char *>(data)+256,scaleBias,sizeof(scaleBias));
+    }
+
+    // Set 3 of a four-set layout, as in the game.
+    const VkDescriptorSetLayoutBinding bindings[]{
+        {0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {1,VK_DESCRIPTOR_TYPE_SAMPLER,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,VK_SHADER_STAGE_ALL_GRAPHICS},
+        {4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_ALL_GRAPHICS}};
+    VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayout empty{},setLayout{};
+    VK(CreateDescriptorSetLayout(device,&sl,nullptr,&empty));
+    sl.bindingCount=5;sl.pBindings=bindings;
+    VK(CreateDescriptorSetLayout(device,&sl,nullptr,&setLayout));
+    const VkDescriptorSetLayout sets[]{empty,empty,empty,setLayout};
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pl.setLayoutCount=4;pl.pSetLayouts=sets;
+    VkPipelineLayout layout{};
+    VK(CreatePipelineLayout(device,&pl,nullptr,&layout));
+    const VkDescriptorPoolSize sizes[]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,4},{VK_DESCRIPTOR_TYPE_SAMPLER,2},
+                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,4}};
+    VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dp.maxSets=2;dp.poolSizeCount=3;dp.pPoolSizes=sizes;
+    VkDescriptorPool descriptorPool{};
+    VK(CreateDescriptorPool(device,&dp,nullptr,&descriptorPool));
+    const VkDescriptorSetLayout pair[]{setLayout,setLayout};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool=descriptorPool;ai.descriptorSetCount=2;ai.pSetLayouts=pair;
+    VkDescriptorSet gameSet[2]{};
+    VK(AllocateDescriptorSets(device,&ai,gameSet));
+    VkSamplerCreateInfo smp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    smp.addressModeU=smp.addressModeV=smp.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VkSampler sampler{};
+    VK(vkCreateSampler(device,&smp,nullptr,&sampler));
+    {
+        const VkDescriptorImageInfo sampled{sampler},lutInfo{nullptr,lutView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            sceneInfo{nullptr,sceneView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            uberInfo{nullptr,uberView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorBufferInfo flipInfo{uniforms,0,32},blitInfo{uniforms,256,16};
+        auto write=[](VkDescriptorSet set,u32 binding,VkDescriptorType type,const VkDescriptorImageInfo *image,
+                      const VkDescriptorBufferInfo *buffer) {
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet=set;w.dstBinding=binding;w.descriptorCount=1;w.descriptorType=type;w.pImageInfo=image;w.pBufferInfo=buffer;
+            return w;
+        };
+        const VkWriteDescriptorSet writes[]{
+            write(gameSet[0],1,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[0],2,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&lutInfo,nullptr),
+            write(gameSet[0],3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&sceneInfo,nullptr),
+            write(gameSet[1],0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&flipInfo),
+            write(gameSet[1],1,VK_DESCRIPTOR_TYPE_SAMPLER,&sampled,nullptr),
+            write(gameSet[1],3,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,&uberInfo,nullptr),
+            write(gameSet[1],4,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,nullptr,&blitInfo)};
+        UpdateDescriptorSets(device,7,writes,0,nullptr);
+    }
+
+    // Passes: the game's 8-bit target ends readable; the stand-in ends readable for the test.
+    auto pass=[&](VkImageLayout final,VkAttachmentLoadOp load) {
+        VkAttachmentDescription colour{};
+        colour.format=VK_FORMAT_R8G8B8A8_UNORM;colour.samples=VK_SAMPLE_COUNT_1_BIT;
+        colour.loadOp=load;colour.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
+        colour.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        colour.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        colour.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;colour.finalLayout=final;
+        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
+        const VkSubpassDependency deps[]{
+            {VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT},
+            {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT}};
+        VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        rp.attachmentCount=1;rp.pAttachments=&colour;rp.subpassCount=1;rp.pSubpasses=&sub;
+        rp.dependencyCount=2;rp.pDependencies=deps;
+        VkRenderPass out{};
+        CreateRenderPass(device,&rp,nullptr,&out);
+        return out;
+    };
+    const auto gamePass=pass(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ATTACHMENT_LOAD_OP_CLEAR);
+    const auto blitPass=pass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+    CHECK(gamePass && blitPass);
+    auto framebuffer=[&](VkRenderPass rp,VkImageView view) {
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fi.renderPass=rp;fi.attachmentCount=1;fi.pAttachments=&view;fi.width=extent.width;fi.height=extent.height;fi.layers=1;
+        VkFramebuffer out{};
+        CreateFramebuffer(device,&fi,nullptr,&out);
+        return out;
+    };
+    const auto fbUber=framebuffer(gamePass,uberView),fbNext=framebuffer(gamePass,nextView);
+    const auto fbUberRef=framebuffer(gamePass,uberRefView),fbNextRef=framebuffer(gamePass,nextRefView);
+    const auto fbStandIn=framebuffer(blitPass,standInView);
+
+    auto module=[&](const std::vector<u32> &words) {
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize=words.size()*4;mi.pCode=words.data();
+        VkShaderModule out{};
+        if (!words.empty()) CreateShaderModule(device,&mi,nullptr,&out);
+        return out;
+    };
+    auto hlsl=[&](const char *src,VkShaderStageFlagBits stage) {
+        std::string error;
+        auto words=ef::compile_hlsl(src,stage,error);
+        if (words.empty()) std::cerr<<error<<'\n';
+        return module(words);
+    };
+    const auto vsFull=hlsl(fullscreen,VK_SHADER_STAGE_VERTEX_BIT),psUi=hlsl(interfacePixel,VK_SHADER_STAGE_FRAGMENT_BIT);
+    const auto vsBlit=hlsl(blitVertex,VK_SHADER_STAGE_VERTEX_BIT),psBlit=hlsl(blitPixel,VK_SHADER_STAGE_FRAGMENT_BIT);
+    const auto psUber=module(final_pass());
+    CHECK(vsFull && psUi && vsBlit && psBlit && psUber);
+    auto pipeline=[&](VkShaderModule vs,VkShaderModule ps,VkRenderPass rp,bool blend) {
+        VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+        stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";
+        stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=ps;stages[1].pName="main";
+        VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        assembly.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        viewport.viewportCount=viewport.scissorCount=1;
+        VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        raster.cullMode=VK_CULL_MODE_NONE;raster.lineWidth=1;
+        VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        multisample.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState attachment{};
+        attachment.blendEnable=blend;
+        attachment.srcColorBlendFactor=attachment.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+        attachment.dstColorBlendFactor=attachment.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.colorWriteMask=15;
+        VkPipelineColorBlendStateCreateInfo colour{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        colour.attachmentCount=1;colour.pAttachments=&attachment;
+        const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount=2;dynamic.pDynamicStates=states;
+        VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        gi.stageCount=2;gi.pStages=stages;gi.pVertexInputState=&input;gi.pInputAssemblyState=&assembly;
+        gi.pViewportState=&viewport;gi.pRasterizationState=&raster;gi.pMultisampleState=&multisample;
+        gi.pColorBlendState=&colour;gi.pDynamicState=&dynamic;gi.layout=layout;gi.renderPass=rp;
+        VkPipeline out{};
+        CreateGraphicsPipelines(device,nullptr,1,&gi,nullptr,&out);
+        return out;
+    };
+    const auto uberPipe=pipeline(vsFull,psUber,gamePass,false);
+    const auto uiPipe=pipeline(vsFull,psUi,gamePass,true);
+    const auto blitPipe=pipeline(vsBlit,psBlit,blitPass,false);
+    CHECK(uberPipe && uiPipe && blitPipe);
+    {
+        std::unique_lock lock(ef::vk::rt->guard);
+        const auto &p=ef::vk::rt->pipelines.at(uberPipe);
+        CHECK(p.scene[0] && !p.scene[1]);
+        CHECK(!ef::vk::rt->pipelines.at(uiPipe).scene[0] && !ef::vk::rt->pipelines.at(blitPipe).scene[0]);
+    }
+
+    // One frame of the game's last steps, with either function table.
+    const VkViewport full{0,0,float(extent.width),float(extent.height),0,1};
+    const VkRect2D whole{{0,0},extent},top{{0,0},{extent.width,extent.height/2}};
+    const VkClearValue clear{};
+    struct Table {
+        PFN_vkCmdBeginRenderPass begin;PFN_vkCmdEndRenderPass end;PFN_vkCmdBindPipeline pipeline;
+        PFN_vkCmdBindDescriptorSets sets;PFN_vkCmdSetViewport viewport;PFN_vkCmdSetScissor scissor;PFN_vkCmdDraw draw;
+    };
+    auto frame=[&](VkCommandBuffer cmd,const Table &t,VkFramebuffer first,VkFramebuffer second,bool blit) {
+        VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rb.renderPass=gamePass;rb.framebuffer=first;rb.renderArea=whole;rb.clearValueCount=1;rb.pClearValues=&clear;
+        t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+        t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uberPipe);
+        t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,3,1,&gameSet[0],0,nullptr);
+        t.viewport(cmd,0,1,&full);
+        t.scissor(cmd,0,1,&whole);
+        t.draw(cmd,3,1,0,0);
+        t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
+        t.scissor(cmd,0,1,&top);
+        t.draw(cmd,3,1,0,0);
+        t.end(cmd);
+        // The next pass relies on the interface pipeline, set and scissor still bound.
+        rb.framebuffer=second;
+        t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+        t.draw(cmd,3,1,0,0);
+        t.end(cmd);
+        if (!blit) return;
+        rb.renderPass=blitPass;rb.framebuffer=fbStandIn;
+        t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
+        t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,blitPipe);
+        t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,3,1,&gameSet[1],0,nullptr);
+        t.scissor(cmd,0,1,&whole);
+        t.draw(cmd,3,1,0,0);
+        t.end(cmd);
+    };
+    // The runtime's own entries bypass its hooks.
+    const auto &api=ef::vk::api;
+    const Table direct{api.CmdBeginRenderPass,api.CmdEndRenderPass,api.CmdBindPipeline,api.CmdBindDescriptorSets,
+                       api.CmdSetViewport,api.CmdSetScissor,api.CmdDraw};
+    const Table hooked{CmdBeginRenderPass,CmdEndRenderPass,CmdBindPipeline,CmdBindDescriptorSets,
+                       CmdSetViewport,CmdSetScissor,CmdDraw};
+    {
+        auto cmd=command(false);
+        frame(cmd,direct,fbUberRef,fbNextRef,false);
+        CHECK(submit(cmd));
+    }
+    // Readback of all targets.
+    constexpr VkDeviceSize plane=extent.width*extent.height*4;
+    VkBuffer readback{};
+    void *mapped{};
+    {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size=plane*7;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VK(vkCreateBuffer(device,&bi,nullptr,&readback));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(device,readback,&req);
+        VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mi.allocationSize=req.size;
+        mi.memoryTypeIndex=memory_type(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VkDeviceMemory m{};
+        VK(vkAllocateMemory(device,&mi,nullptr,&m));
+        memories.push_back(m);
+        VK(vkBindBufferMemory(device,readback,m,0));
+        VK(vkMapMemory(device,m,0,VK_WHOLE_SIZE,0,&mapped));
+    }
+    auto copy=[&](VkCommandBuffer cmd,VkImage img,VkImageLayout layout,VkDeviceSize offset) {
+        if (layout!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+            barrier(cmd,img,layout,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region{};
+        region.bufferOffset=offset;
+        region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={extent.width,extent.height,1};
+        vkCmdCopyImageToBuffer(cmd,img,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&region);
+    };
+
+    auto cmd=command(true);
+    frame(cmd,hooked,fbUber,fbNext,true);
+    std::optional<ef::vk::HdrScene> found;
+    VkImage sceneImage{};
+    {
+        std::unique_lock lock(ef::vk::rt->guard);
+        found=ef::vk::hdr_scene_for(standIn);
+        CHECK(found && !ef::vk::hdr_scene_for(standIn));
+        sceneImage=ef::vk::hdr_scene_target(extent)->image;
+    }
+    CHECK(found->extent.width==extent.width && found->extent.height==extent.height && found->lut==lutView &&
+          found->lutWidth==64 && found->lutHeight==4);
+    // flipY=1: the stand-in's top row shows the target's bottom row.
+    std::cout<<"scaleBias "<<found->scaleBias[0]<<' '<<found->scaleBias[1]<<' '<<found->scaleBias[2]<<' '<<found->scaleBias[3]<<'\n';
+    CHECK(found->scaleBias[0]==1 && found->scaleBias[1]==-1 && found->scaleBias[2]==0 && found->scaleBias[3]==1);
+    copy(cmd,uberRef,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,0);
+    copy(cmd,afterRef,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,plane);
+    copy(cmd,uber,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,plane*2);
+    copy(cmd,after,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,plane*3);
+    copy(cmd,standIn,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,plane*4);
+    copy(cmd,sceneImage,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,plane*5); // 8 bytes per texel: two planes
+    VK(EndCommandBuffer(cmd));
+    {
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount=1;si.pCommandBuffers=&cmd;
+        VK(vkQueueSubmit(queue,1,&si,nullptr));
+        VK(vkQueueWaitIdle(queue));
+    }
+    const auto *bytes=static_cast<const unsigned char *>(mapped);
+    auto pixel=[&](VkDeviceSize base,u32 x,u32 y) {u32 v;std::memcpy(&v,bytes+base+(size_t(y)*extent.width+x)*4,4);return v;};
+    CHECK(!std::memcmp(bytes,bytes+plane*2,plane));
+    CHECK(!std::memcmp(bytes+plane,bytes+plane*3,plane));
+    // The interface covers the top half, so the two halves differ.
+    CHECK(pixel(0,1,1)!=pixel(0,1,extent.height-2));
+    CHECK(pixel(plane,1,1)==pixel(0,1,1) && pixel(plane,1,extent.height-2)==0);
+    CHECK((pixel(plane*4,5,0)&0xffffff)==(pixel(plane*2,5,extent.height-1)&0xffffff));
+    CHECK((pixel(plane*4,5,extent.height-1)&0xffffff)==(pixel(plane*2,5,0)&0xffffff));
+    uint16_t texel[4];
+    std::memcpy(texel,bytes+plane*5+(size_t(9)*extent.width+17)*8,8);
+    std::cout<<"scene texel "<<std::hex<<texel[0]<<' '<<texel[1]<<' '<<texel[2]<<' '<<texel[3]<<std::dec<<'\n';
+    // The LogC input: the scene sample (8,4,2) times the fixture's exposure 0.5, alpha 1.
+    CHECK(texel[0]==0x4400 && texel[1]==0x4000 && texel[2]==0x3c00 && texel[3]==0x3c00);
+    {
+        std::ifstream log(root/"ef-vulkan.log");
+        const std::string lines{std::istreambuf_iterator<char>(log),{}};
+        CHECK(lines.find("HDR scene twin ready")!=std::string::npos);
+        CHECK(lines.find("HDR scene blit scale=1,1 bias=0,0 flip=0,1")!=std::string::npos);
+        CHECK(lines.find("HDR scene skipped")==std::string::npos);
+    }
+    // Everything goes, so the device's own teardown runs under the layer too.
+    for (auto p:{uberPipe,uiPipe,blitPipe}) DestroyPipeline(device,p,nullptr);
+    for (auto fb:{fbUber,fbNext,fbUberRef,fbNextRef,fbStandIn}) vkDestroyFramebuffer(device,fb,nullptr);
+    for (auto rp:{gamePass,blitPass}) vkDestroyRenderPass(device,rp,nullptr);
+    for (auto m:{vsFull,psUi,vsBlit,psBlit,psUber}) vkDestroyShaderModule(device,m,nullptr);
+    vkDestroyPipelineLayout(device,layout,nullptr);
+    for (auto l:{empty,setLayout}) vkDestroyDescriptorSetLayout(device,l,nullptr);
+    vkDestroyDescriptorPool(device,descriptorPool,nullptr);
+    vkDestroySampler(device,sampler,nullptr);
+    for (auto v:{sceneView,lutView,uberView,nextView,uberRefView,nextRefView,standInView}) vkDestroyImageView(device,v,nullptr);
+    for (auto i:{scene,lut,uber,after,uberRef,afterRef}) vkDestroyImage(device,i,nullptr);
+    for (auto b:{uniforms,readback}) vkDestroyBuffer(device,b,nullptr);
+    for (auto m:memories) vkFreeMemory(device,m,nullptr);
+    vkDestroyCommandPool(device,pool,nullptr);
+    ef::vk::hdr_interposer_destroy(next,device,chain,nullptr);
+    DestroyDevice(device,nullptr);
+    vkDestroyInstance(instance,nullptr);
+    std::cout<<"HDR scene checked\n";
+    return 0;
+}

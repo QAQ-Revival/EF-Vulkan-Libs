@@ -63,6 +63,8 @@ struct Surface {
     // the complete image list returned to the application for live draws.
     std::vector<VkImage> registered;
     uint64_t firstSerial{};
+    // HDR output: registered holds runtime stand-ins, not the images below.
+    bool standIns{};
     uint64_t serial(VkImage image) const noexcept;
 
     // Borrowed images only. The menu may never initialise its slots.

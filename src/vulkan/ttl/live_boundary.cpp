@@ -1,6 +1,7 @@
 #include "live_device.h"
 #include "vulkan/analysis/indirect_capture.h"
 #include "vulkan/hooks.h"
+#include "vulkan/draw/hdr_twin.h"
 #include "vulkan/runtime_state.h"
 
 namespace ef::vk {
@@ -84,7 +85,8 @@ void finish_pass(VkCommandBuffer cmd,bool probe) noexcept {
     const bool live=active.load(std::memory_order_relaxed);
     const bool sample=probe && has_indirect_samples() && live && rt->hunting.reads_arguments();
     const bool measure=probe && live && has_luminance_requests();
-    if (!transparency && !sample && !measure) return;
+    const bool scene=live && scene_twins_live();
+    if (!transparency && !sample && !measure && !scene) return;
     std::unique_lock lock(rt->guard);
     auto record=rt->recordings.find(cmd);
     if (record==rt->recordings.end()) return;
@@ -94,6 +96,10 @@ void finish_pass(VkCommandBuffer cmd,bool probe) noexcept {
             if (sample) finish_indirect(cmd,record->second,it->second);
             if (measure) finish_luminance(cmd,record->second,it->second);
         }
+    }
+    if (scene && record->second.scene) {
+        const auto it=rt->commands.find(cmd);
+        if (it!=rt->commands.end()) finish_scene(cmd,record->second,it->second);
     }
     if (!transparency || !record->second.pending) return;
     auto &owner=record->second.pending;

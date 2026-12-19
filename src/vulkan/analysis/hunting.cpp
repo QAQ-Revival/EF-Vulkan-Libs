@@ -2,6 +2,7 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
 #include "vulkan/draw/packet.h"
+#include "vulkan/draw/hdr_twin.h"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -326,10 +327,12 @@ void dispatch_vertices(PFN_vkCmdDraw next,VkCommandBuffer cmd,u32 count,u32 inst
         const bool watch=count==3 && instances==1 && !first && !start && rt->watchDepthCopy.load(std::memory_order_relaxed);
         const bool hunt=rt->hunting.nonindexed();
         const bool scripted=rt->watchVertices.load(std::memory_order_relaxed) || rt->scaledVertices.load(std::memory_order_relaxed);
-        if (!watch && !hunt && !scripted) {next(cmd,count,instances,first,start);return;}
+        const bool scene=count<=6 && instances==1 && !indirect && scene_twins_live();
+        if (!watch && !hunt && !scripted && !scene) {next(cmd,count,instances,first,start);return;}
         std::unique_lock lock(rt->guard);
         auto state=rt->commands.find(cmd);
         if (state!=rt->commands.end()) {
+            if (scene) observe_scene(cmd,state->second,{count,instances,first,start,0,false});
             uint64_t receipt{};
             if (hunt && rt->hunting.consider(state->second,{count,instances,first,start,0,false,{},indirect},&receipt,cmd)) return;
             if (scripted && vertex_draw(cmd,state->second,count,instances,first,start,receipt,indirect!=0)) return;

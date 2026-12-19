@@ -1,0 +1,376 @@
+#include "hdr_twin.h"
+#include "variant_build.h"
+#include "vulkan/runtime_state.h"
+#include "vulkan/hooks.h"
+#include "vulkan/frame/hdr_output.h"
+#include "vulkan/frame/hdr_scene.h"
+#include "shader/postfx_scene.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <set>
+
+namespace ef::vk {
+namespace {
+std::atomic_uint twins{};
+
+// The last final pass recorded. A later one replaces it; a null scene means
+// that pass could not be drawn again, so its blit registers nothing.
+struct Latest {
+    std::shared_ptr<SceneTarget> scene;
+    VkImage target{};
+    uint64_t targetSerial{};
+    u32 targetWidth{},targetHeight{};
+    VkExtent2D area{};
+    VkImageView lut{};
+    uint64_t lutSerial{};
+    u32 lutWidth{},lutHeight{};
+} latest;
+
+struct Blit {
+    float scale[2]{},bias[2]{},flip[2]{};
+    bool known{};
+    bool operator!=(const Blit &b) const {return std::memcmp(this,&b,sizeof(float)*6)!=0 || known!=b.known;}
+} shownBlit;
+
+void miss(const char *reason) {
+    static std::set<std::string_view> said;
+    if (said.size()<32 && said.insert(reason).second) rt->log<<"HDR scene skipped reason="<<reason<<std::endl;
+}
+
+bool sampled(VkDescriptorType t) {
+    return t==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || t==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+}
+bool uniform(VkDescriptorType t) {
+    return t==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || t==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+}
+
+// The image behind a colour attachment, with its serial and size.
+bool attachment(const CommandState &s,const PassTargets &targets,SceneDraw &d) {
+    const auto view=rt->desc.imageViews.find(attachment_view(s,targets,0));
+    if (view==rt->desc.imageViews.end()) return false;
+    const auto image=rt->desc.images.find(view->second.image);
+    if (image==rt->desc.images.end()) return false;
+    d.target=view->second.image;d.targetSerial=image->second.serial;
+    d.targetWidth=std::max(1u,image->second.width>>view->second.level);
+    d.targetHeight=std::max(1u,image->second.height>>view->second.level);
+    d.area=s.passScope.area;
+    return true;
+}
+
+bool read_block(const CommandState &s,const ef::Register &slot,float *out,u32 bytes) {
+    u32 dynamic{};
+    const auto *value=descriptor(s,slot,dynamic);
+    if (!value || !value->buffer.buffer || value->buffer.range<bytes) return false;
+    const auto data=mapped_bytes({value->buffer.buffer,value->buffer.offset+dynamic},bytes);
+    if (data.size()<bytes) return false;
+    std::memcpy(out,data.data(),bytes);
+    return true;
+}
+
+void bind_vertices(VkCommandBuffer cmd,u32 mask,const std::array<Bound,16> &vb,const std::array<VkDeviceSize,16> &sizes,
+                   const std::array<VkDeviceSize,16> &strides,const std::array<bool,16> &sized,u32 strided,
+                   PFN_vkCmdBindVertexBuffers2 vertices2) {
+    for (u32 i=0;i<vb.size();++i) if ((mask&(1u<<i)) && vb[i].buffer) {
+        const bool stride=(strided&(1u<<i))!=0;
+        if (sized[i] || stride) vertices2(cmd,i,1,&vb[i].buffer,&vb[i].offset,sized[i]?&sizes[i]:nullptr,stride?&strides[i]:nullptr);
+        else api.CmdBindVertexBuffers(cmd,i,1,&vb[i].buffer,&vb[i].offset);
+    }
+}
+}
+
+bool scene_twins_live() noexcept {
+    return twins.load(std::memory_order_relaxed)!=0 && hdr_wanted();
+}
+
+void configure_scene() {
+    if (!hdr_wanted()) return;
+    // Viewport values and a complete binding trace, for the redraw and the restore.
+    rt->watchRaster.store(true,std::memory_order_relaxed);
+    rt->setRestoreTracking(true);
+}
+
+void release_scene() {
+    latest={};
+    shownBlit={};
+    twins.store(0,std::memory_order_relaxed);
+    release_hdr_scene();
+}
+
+void observe_scene(VkCommandBuffer cmd,CommandState &s,const SceneDrawArgs &args) noexcept {
+    const auto p=rt->pipelines.find(s.pipeline);
+    if (p==rt->pipelines.end()) return;
+    if (p->second.scene[0] || p->second.scene[1]) note_scene_draw(cmd,s,p->second,args);
+    else note_final_copy(cmd,s,p->second);
+}
+
+void build_scene_twins(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,GraphicsPipeline &layout) {
+    const auto &source=*layout.pixelSource;
+    if (!source.scene || !hdr_wanted()) return;
+    // The twin's draw must be complete by itself after the game's pass:
+    // only viewport, scissor, blend constants and strides may be dynamic.
+    const auto &r=layout.restore;
+    if (!info.renderPass || layout.targets.colors!=1 || !r.serial || r.raster.viewport==RasterMode::WithCount ||
+        r.raster.scissor==RasterMode::WithCount || !layout.layout || !layout.layout->restoreId ||
+        !info.pMultisampleState || info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT) {
+        miss("pipeline");
+        return;
+    }
+    const auto pass=hdr_scene_pass();
+    if (!pass) return;
+    auto twin=info;
+    twin.renderPass=pass;twin.subpass=0;
+    twin.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+    twin.basePipelineHandle=nullptr;twin.basePipelineIndex=-1;
+    VkPipelineColorBlendAttachmentState write{};
+    write.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount=1;blend.pAttachments=&write;
+    twin.pColorBlendState=&blend;
+    twin.pDepthStencilState=nullptr; // The scene pass has no depth attachment.
+    // 0 follows the game's program, 1 the game's twin without radial blur.
+    const ef::PostfxScene *edits[2]{source.scene.get(),layout.postfx?source.sceneUnblurred.get():nullptr};
+    bool built=false;
+    for (u32 i=0;i<2;++i) {
+        if (!edits[i]) continue;
+        PipelineOverrides custom;
+        custom.ps=variant_module(edits[i]->words);
+        if (custom.ps) layout.scene[i]=build_variant(layout,twin,cache,false,nullptr,false,false,&custom);
+        if (layout.scene[i]) built=true;
+        else rt->log<<"HDR scene twin unavailable"<<std::endl;
+    }
+    if (built && !twins.fetch_add(1,std::memory_order_relaxed)) rt->log<<"HDR scene twin ready"<<std::endl;
+}
+
+void forget_scene_twins(const GraphicsPipeline &layout) noexcept {
+    if (layout.scene[0] || layout.scene[1]) twins.fetch_sub(1,std::memory_order_relaxed);
+}
+
+void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline &p,const SceneDrawArgs &args) noexcept {
+    try {
+        if (!hdr_active()) return;
+        auto &record=rt->recordings[cmd];
+        record.scene.reset();
+        latest.scene.reset();
+        const bool unblurred=game_pipeline(s.pipeline)!=s.pipeline;
+        if (!p.pixelSource || !p.layout) return miss("twin");
+        const auto *edit=unblurred?p.pixelSource->sceneUnblurred.get():p.pixelSource->scene.get();
+        auto d=std::make_shared<SceneDraw>();
+        d->twin=p.scene[unblurred];
+        if (!d->twin || !edit) return miss("twin");
+        d->layout=p.layout;
+        d->setCount=p.layout->restoreSets;
+        // Every set a stage reads must be bound with its dynamic offsets.
+        for (const auto *stage:{&p.vs,&p.ps}) for (const auto &slot:stage->bindings) {
+            if (slot.set>=d->setCount) return miss("sets");
+            const auto &use=s.sets[slot.set];
+            const auto set=rt->desc.sets.find(use.set);
+            if (set==rt->desc.sets.end() || use.offsets.size()!=set->second.shape->dynamicCount) return miss("sets");
+        }
+        d->sets=s.sets;
+        d->vertices=p.restore.vertices;
+        d->dynamicStride=p.dynamicStride;
+        for (u32 i=0;i<16;++i) if (d->vertices&(1u<<i)) {
+            if (!s.vb[i].buffer || (p.dynamicStride && (!s.dynamicStride[i] || !s.bindVertices2))) return miss("vertices");
+            if (s.sized[i] && !s.bindVertices2) return miss("vertices");
+        }
+        d->vb=s.vb;d->sizes=s.sizes;d->strides=s.strides;d->sized=s.sized;d->vertices2=s.bindVertices2;
+        if ((d->indexed=args.indexed)) {
+            if (!s.ib.buffer || (s.indexSize && !s.bindIndex2)) return miss("indices");
+            d->ib=s.ib;d->type=s.type;d->indexSize=s.indexSize;d->index2=s.indexSize?s.bindIndex2:nullptr;
+        }
+        d->raster=p.raster;
+        if (p.raster.viewport==RasterMode::Dynamic) {
+            if (s.raster.viewport.mode!=RasterMode::Dynamic) return miss("viewport");
+            d->viewport=s.raster.viewport.value;
+        }
+        if (p.raster.scissor==RasterMode::Dynamic) {
+            if (s.raster.scissor.mode!=RasterMode::Dynamic) return miss("scissor");
+            d->scissor=s.raster.scissor.value;
+        }
+        d->count=args.count;d->instances=args.instances;d->first=args.first;d->start=args.start;
+        d->vertexOffset=args.vertexOffset;
+        // The LUT stays bound in the layout the game samples it with.
+        const auto lut=std::find_if(p.ps.bindings.begin(),p.ps.bindings.end(),[&](const auto &slot) {
+            return slot.set==edit->lutSet && slot.binding==edit->lutBinding && sampled(slot.type);});
+        u32 dynamic{};
+        const auto *value=lut==p.ps.bindings.end()?nullptr:descriptor(s,*lut,dynamic);
+        const auto view=value?rt->desc.imageViews.find(value->image.imageView):rt->desc.imageViews.end();
+        if (view==rt->desc.imageViews.end() || value->image.imageLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return miss("lut");
+        const auto image=rt->desc.images.find(view->second.image);
+        if (image==rt->desc.images.end()) return miss("lut");
+        d->lut=view->first;d->lutSerial=view->second.serial;
+        d->lutWidth=std::max(1u,image->second.width>>view->second.level);
+        d->lutHeight=std::max(1u,image->second.height>>view->second.level);
+        const auto owner=rt->pools.find(cmd);
+        d->inherited=owner==rt->pools.end() || !owner->second.primary;
+        d->targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
+        if (!d->targets.known || d->targets.colors!=1) return miss("target");
+        // A secondary learns its target and area from the parent that ends the pass.
+        if (!d->inherited) {
+            if (!attachment(s,d->targets,*d)) return miss("target");
+            d->pass=s.passScope.serial;
+        }
+        record.scene=std::move(d);
+    } catch (...) {}
+}
+
+void adopt_scene(VkCommandBuffer cmd,const CommandState &parent,u32 count,const VkCommandBuffer *children) noexcept {
+    try {
+        for (u32 i=0;i<count;++i) {
+            const auto child=rt->recordings.find(children[i]);
+            if (children[i]==cmd || child==rt->recordings.end() || !child->second.scene ||
+                !child->second.scene->inherited) continue;
+            auto d=std::make_shared<SceneDraw>(*child->second.scene);
+            d->inherited=false;
+            // vkCmdExecuteCommands leaves the parent's bindings undefined:
+            // nothing to restore after the scene pass.
+            d->adopted=true;
+            d->pass=parent.passScope.serial;
+            if (!attachment(parent,d->targets,*d)) {miss("target");continue;}
+            rt->recordings[cmd].scene=std::move(d);
+        }
+    } catch (...) {}
+}
+
+void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) noexcept {
+    if (!record.scene || record.scene->inherited) return;
+    const auto d=std::move(record.scene);
+    if (d->pass!=s.passScope.serial) return;
+    try {
+        // The scene image covers the render area from its origin.
+        if (d->area.offset.x || d->area.offset.y) return miss("area");
+        // The game continues this recording: restore exactly what it bound.
+        // A zero epoch means some binding change went untracked.
+        const GraphicsPipeline *current{};
+        if (!d->adopted) {
+            if (!s.restore.epoch) return miss("restore");
+            const auto found=rt->pipelines.find(s.pipeline);
+            current=found==rt->pipelines.end()?nullptr:&found->second;
+            if (s.pipeline && !current) return miss("restore");
+            if (s.restore.layout && (!current || !current->layout || current->layout->restoreId!=s.restore.layout))
+                return miss("restore");
+            if ((s.raster.viewport.mode==RasterMode::Dynamic && !s.restore.viewport) ||
+                (s.raster.viewport.mode==RasterMode::WithCount && !s.restore.viewportCount) ||
+                (s.raster.scissor.mode==RasterMode::Dynamic && !s.restore.scissor) ||
+                (s.raster.scissor.mode==RasterMode::WithCount && !s.restore.scissorCount) ||
+                (s.ib.buffer && s.restore.index2 && !s.bindIndex2)) return miss("restore");
+        }
+        const auto lut=rt->desc.imageViews.find(d->lut);
+        if (lut==rt->desc.imageViews.end() || lut->second.serial!=d->lutSerial) return miss("lut");
+        auto target=hdr_scene_target(d->area.extent);
+        if (!target) return miss("image");
+        record.pins.push_back(target);
+        record.pins.push_back(d->layout);
+        // Nothing below can throw.
+        VkClearValue clear{};
+        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass=hdr_scene_pass();begin.framebuffer=target->framebuffer;
+        begin.renderArea={{0,0},target->extent};
+        begin.clearValueCount=1;begin.pClearValues=&clear;
+        api.CmdBeginRenderPass(cmd,&begin,VK_SUBPASS_CONTENTS_INLINE);
+        api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,d->twin);
+        for (u32 i=0;i<d->setCount;++i) if (const auto &use=d->sets[i];use.set)
+            api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,d->layout->layout,i,1,&use.set,
+                                      u32(use.offsets.size()),use.offsets.data());
+        u32 strided{};
+        for (u32 i=0;i<16;++i) if (d->dynamicStride && (d->vertices&(1u<<i))) strided|=1u<<i;
+        bind_vertices(cmd,d->vertices,d->vb,d->sizes,d->strides,d->sized,strided,d->vertices2);
+        if (d->indexed) {
+            if (d->index2) d->index2(cmd,d->ib.buffer,d->ib.offset,d->indexSize,d->type);
+            else api.CmdBindIndexBuffer(cmd,d->ib.buffer,d->ib.offset,d->type);
+        }
+        if (d->raster.viewport==RasterMode::Dynamic) api.CmdSetViewport(cmd,0,1,&d->viewport);
+        if (d->raster.scissor==RasterMode::Dynamic) api.CmdSetScissor(cmd,0,1,&d->scissor);
+        if (d->indexed) api.CmdDrawIndexed(cmd,d->count,d->instances,d->first,d->vertexOffset,d->start);
+        else api.CmdDraw(cmd,d->count,d->instances,d->first,d->start);
+        api.CmdEndRenderPass(cmd);
+        if (!d->adopted) {
+            if (s.pipeline) api.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,game_pipeline(s.pipeline));
+            if (s.restore.layout) for (u32 i=0;i<current->layout->restoreSets;++i) if (const auto &use=s.sets[i];use.set)
+                api.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,current->layout->layout,i,1,&use.set,
+                                          u32(use.offsets.size()),use.offsets.data());
+            if (s.ib.buffer) {
+                if (s.restore.index2) s.bindIndex2(cmd,s.ib.buffer,s.ib.offset,s.indexSize,s.type);
+                else api.CmdBindIndexBuffer(cmd,s.ib.buffer,s.ib.offset,s.type);
+            }
+            bind_vertices(cmd,d->vertices,s.vb,s.sizes,s.strides,s.sized,s.restore.strides,s.bindVertices2);
+            const auto &v=s.raster.viewport;
+            const auto &r=s.raster.scissor;
+            if (v.mode==RasterMode::Dynamic) s.restore.viewport(cmd,0,1,&v.value);
+            if (v.mode==RasterMode::WithCount) s.restore.viewportCount(cmd,1,&v.value);
+            if (r.mode==RasterMode::Dynamic) s.restore.scissor(cmd,0,1,&r.value);
+            if (r.mode==RasterMode::WithCount) s.restore.scissorCount(cmd,1,&r.value);
+        }
+        latest={target,d->target,d->targetSerial,d->targetWidth,d->targetHeight,d->area.extent,
+                d->lut,d->lutSerial,d->lutWidth,d->lutHeight};
+    } catch (...) {}
+}
+
+// Hidden/HGRP/Blit, the last copy onto the stand-in. Its vertex program, for
+// vertex index i with s = (i<<1)&2 and t = i&2:
+//   clip       = (2s-1, 2t-1)
+//   position.x = clip.x*(1-2*flipX),  position.y = -clip.y*(1-2*flipY)
+//   texcoord   = (s, 1-t)*scaleBias.xy + scaleBias.zw
+// flipX and flipY are floats 1 and 2 of the 32-byte block; scaleBias is the
+// vec4 at the start of the other block. Interpolation is affine, so s and t
+// may be taken as continuous. With a viewport over the whole stand-in and a
+// positive height, Vulkan puts stand-in uv at u = (x+1)/2, v = (y+1)/2, v down:
+//   flipX=0: u = s            flipX=1: u = 1-s       so s   = flipX ? 1-u : u
+//   flipY=0: v = 1-t          flipY=1: v = t         so 1-t = flipY ? 1-v : v
+// Each axis is then uv*scale+bias, or uv*(-scale)+(scale+bias) when flipped.
+// The texcoord addresses the whole final-pass target; the scene image holds
+// its render area from the origin, so x and y scale by target / area.
+void note_final_copy(VkCommandBuffer,const CommandState &s,const GraphicsPipeline &p) noexcept {
+    if (!latest.scene) return;
+    try {
+        const auto &targets=s.dynamicTargets.known?s.dynamicTargets:p.targets;
+        if (!targets.known || targets.colors!=1) return;
+        const auto view=rt->desc.imageViews.find(attachment_view(s,targets,0));
+        if (view==rt->desc.imageViews.end() || !hdr_stand_in(view->second.image)) return;
+        const auto standIn=view->second.image;
+        bool reads=false;
+        for (const auto &slot:p.ps.bindings) {
+            if (!sampled(slot.type)) continue;
+            u32 dynamic{};
+            const auto *value=descriptor(s,slot,dynamic);
+            const auto source=value?rt->desc.imageViews.find(value->image.imageView):rt->desc.imageViews.end();
+            if (source==rt->desc.imageViews.end() || source->second.image!=latest.target) continue;
+            const auto image=rt->desc.images.find(latest.target);
+            reads=image!=rt->desc.images.end() && image->second.serial==latest.targetSerial;
+        }
+        if (!reads) return;
+        const ef::Register *flips{},*blit{};
+        u32 blocks=0;
+        for (const auto &slot:p.vs.bindings) {
+            if (!uniform(slot.type)) continue;
+            ++blocks;
+            if (slot.size==32 && !flips) flips=&slot;
+            else blit=&slot;
+        }
+        if (blocks!=2 || !flips || !blit || blit->size<16) return miss("blit-blocks");
+        float pass[8],sb[4];
+        if (!read_block(s,*flips,pass,32) || !read_block(s,*blit,sb,16)) return miss("blit-unmapped");
+        Blit b{{sb[0],sb[1]},{sb[2],sb[3]},{pass[1],pass[2]},true};
+        for (u32 i=0;i<2;++i)
+            if ((b.flip[i]!=0 && b.flip[i]!=1) || !std::isfinite(b.scale[i]) || !std::isfinite(b.bias[i]) ||
+                std::abs(b.scale[i])<=0 || std::abs(b.scale[i])>=4) return miss("blit-values");
+        if (b!=shownBlit) {
+            rt->log<<"HDR scene blit scale="<<b.scale[0]<<','<<b.scale[1]<<" bias="<<b.bias[0]<<','<<b.bias[1]
+                   <<" flip="<<b.flip[0]<<','<<b.flip[1]<<std::endl;
+            shownBlit=b;
+        }
+        SceneRecord r{latest.scene,latest.lut,latest.lutSerial,latest.lutWidth,latest.lutHeight};
+        const float size[2]{float(latest.targetWidth)/float(latest.area.width),float(latest.targetHeight)/float(latest.area.height)};
+        for (u32 i=0;i<2;++i) {
+            const bool flipped=b.flip[i]!=0;
+            r.scaleBias[i]=(flipped?-b.scale[i]:b.scale[i])*size[i];
+            r.scaleBias[2+i]=(flipped?b.scale[i]+b.bias[i]:b.bias[i])*size[i];
+        }
+        hdr_scene_register(standIn,std::move(r));
+        // One blit per final pass; later interface draws on the stand-in skip at once.
+        latest={};
+    } catch (...) {}
+}
+}

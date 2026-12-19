@@ -1,5 +1,6 @@
 #include "streamline.h"
 #include "vulkan/runtime_state.h"
+#include "hdr_output.h"
 #include <MinHook.h>
 #include <windows.h>
 #include <cstring>
@@ -44,6 +45,8 @@ GetFunction getFunction{};
 std::atomic<DlssgOptions> dlssgOptions{};
 PFN_vkCreateSwapchainKHR createSwapchain{};
 PFN_vkGetSwapchainImagesKHR getImages{};
+PFN_vkQueuePresentKHR presentQueue{};
+PFN_vkDestroySwapchainKHR destroySwapchain{};
 unsigned lines{};
 
 std::string image_name(uint64_t handle) {
@@ -103,8 +106,10 @@ int feature_function(uint32_t feature,const char *name,void *&function) {
     return result;
 }
 
+HdrNext below() {return {createSwapchain,getImages,presentQueue,destroySwapchain};}
+
 VkResult VKAPI_CALL app_create(VkDevice d,const VkSwapchainCreateInfoKHR *ci,const VkAllocationCallbacks *a,VkSwapchainKHR *out) {
-    const auto result=createSwapchain(d,ci,a,out);
+    const auto result=hdr_engaged()?hdr_interposer_create(below(),d,ci,a,out):createSwapchain(d,ci,a,out);
     try {
         std::unique_lock lock(rt->guard);
         if (lines++<256)
@@ -116,7 +121,7 @@ VkResult VKAPI_CALL app_create(VkDevice d,const VkSwapchainCreateInfoKHR *ci,con
 }
 
 VkResult VKAPI_CALL app_images(VkDevice d,VkSwapchainKHR chain,uint32_t *count,VkImage *images) {
-    const auto result=getImages(d,chain,count,images);
+    const auto result=hdr_engaged()?hdr_interposer_images(below(),d,chain,count,images):getImages(d,chain,count,images);
     if (images && count && result==VK_SUCCESS) try {
         std::unique_lock lock(rt->guard);
         if (lines++<256) {
@@ -128,6 +133,15 @@ VkResult VKAPI_CALL app_images(VkDevice d,VkSwapchainKHR chain,uint32_t *count,V
     return result;
 }
 
+// Installed only for HDR output; the game's own present and destruction.
+VkResult VKAPI_CALL app_present(VkQueue queue,const VkPresentInfoKHR *info) {
+    return hdr_engaged()?hdr_interposer_present(below(),queue,info):presentQueue(queue,info);
+}
+void VKAPI_CALL app_destroy(VkDevice d,VkSwapchainKHR chain,const VkAllocationCallbacks *a) {
+    if (hdr_engaged()) hdr_interposer_destroy(below(),d,chain,a);
+    else destroySwapchain(d,chain,a);
+}
+
 template<class Fn,class Detour>
 bool hook(HMODULE module,const char *name,Detour detour,Fn &original) {
     auto target=reinterpret_cast<void *>(GetProcAddress(module,name));
@@ -136,6 +150,14 @@ bool hook(HMODULE module,const char *name,Detour detour,Fn &original) {
     original=reinterpret_cast<Fn>(next);
     return MH_EnableHook(target)==MH_OK;
 }
+// Each export is hooked at most once; observation and HDR output share them.
+enum class Hook {Untried,Live,Failed};
+template<class Fn,class Detour>
+bool ensure(Hook &state,HMODULE module,const char *name,Detour detour,Fn &original) {
+    if (state==Hook::Untried) state=hook(module,name,detour,original)?Hook::Live:Hook::Failed;
+    return state==Hook::Live;
+}
+Hook createHook{},imagesHook{},presentHook{},destroyHook{},tagHook{},featureHook{};
 }
 
 bool watch_streamline() noexcept {
@@ -143,12 +165,28 @@ bool watch_streamline() noexcept {
     if (installed) return true;
     const auto module=GetModuleHandleW(L"sl.interposer.dll");
     if (!module) return false;
-    const bool ok=hook(module,"vkCreateSwapchainKHR",&app_create,createSwapchain) &&
-        hook(module,"vkGetSwapchainImagesKHR",&app_images,getImages) &&
-        hook(module,"slSetTagForFrame",&tag_frame,setTag) &&
-        hook(module,"slGetFeatureFunction",&feature_function,getFunction);
+    const bool ok=ensure(createHook,module,"vkCreateSwapchainKHR",&app_create,createSwapchain) &&
+        ensure(imagesHook,module,"vkGetSwapchainImagesKHR",&app_images,getImages) &&
+        ensure(tagHook,module,"slSetTagForFrame",&tag_frame,setTag) &&
+        ensure(featureHook,module,"slGetFeatureFunction",&feature_function,getFunction);
     installed=true; // Hooks that were enabled stay valid; never install twice.
     rt->log<<"Streamline observation "<<(ok?"installed":"unavailable")<<std::endl;
+    return ok;
+}
+
+bool hook_streamline_swapchain() noexcept {
+    static bool installed=false;
+    if (installed) return createHook==Hook::Live && imagesHook==Hook::Live && presentHook==Hook::Live &&
+                          destroyHook==Hook::Live;
+    const auto module=GetModuleHandleW(L"sl.interposer.dll");
+    if (!module) return false;
+    // Without the present and destroy hooks the game would show unencoded stand-ins.
+    bool ok=ensure(presentHook,module,"vkQueuePresentKHR",&app_present,presentQueue);
+    ok=ensure(destroyHook,module,"vkDestroySwapchainKHR",&app_destroy,destroySwapchain) && ok;
+    ok=ok && ensure(createHook,module,"vkCreateSwapchainKHR",&app_create,createSwapchain) &&
+        ensure(imagesHook,module,"vkGetSwapchainImagesKHR",&app_images,getImages);
+    installed=true;
+    rt->log<<"Streamline swapchain hooks "<<(ok?"installed":"unavailable")<<std::endl;
     return ok;
 }
 }

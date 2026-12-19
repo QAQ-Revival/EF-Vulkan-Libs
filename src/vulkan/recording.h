@@ -6,6 +6,7 @@ namespace ef::ttl {struct ReplayResources;struct Pending;}
 namespace ef::vk {
 struct ArgumentCapture;
 struct LuminanceCapture;
+struct SceneDraw;
 // Owned by a command buffer until its next successful begin, or until its
 // pool is reset or destroyed. Queue presentation does not imply completion.
 struct Page {
@@ -22,6 +23,7 @@ struct Recording {
     std::shared_ptr<ttl::Pending> pending;
     std::shared_ptr<ArgumentCapture> arguments;
     std::shared_ptr<LuminanceCapture> luminance;
+    std::shared_ptr<SceneDraw> scene; // HDR: the final pass waiting for its pass to end
     struct Snapshot {std::weak_ptr<ef::Data> source;Bound bound;};
     std::map<std::tuple<const ef::Data *,uint64_t,size_t,size_t,size_t,bool>,Snapshot> snapshots;
     struct Replacement {

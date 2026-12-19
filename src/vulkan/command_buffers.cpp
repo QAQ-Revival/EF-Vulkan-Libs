@@ -1,5 +1,6 @@
 #include "vulkan/runtime_state.h"
 #include "vulkan/hooks.h"
+#include "vulkan/draw/hdr_twin.h"
 #include <algorithm>
 
 namespace ef::vk {
@@ -212,6 +213,7 @@ void onCmdExecuteCommands(PFN_vkCmdExecuteCommands next,VkCommandBuffer cmd,u32 
                 parent.instances.insert(parent.instances.end(),checks.begin(),checks.end());
         }
         if (has_luminance_requests()) adopt_luminance(cmd,parent,count,children);
+        if (scene_twins_live()) adopt_scene(cmd,parent,count,children);
         // Executed recordings leave the caller's bindings undefined.
         if (parent.compute) parent.compute->forget();
     }
