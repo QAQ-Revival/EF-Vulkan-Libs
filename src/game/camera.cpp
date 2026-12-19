@@ -46,6 +46,8 @@ using Tick=void (*)(Object,float,const void *);
 using Push=void (*)(Object,void *,const void *);
 using Turn=void (*)(Object,float,float,const void *);
 using Zoom=void (*)(Object,float,bool,const void *);
+using Evaluate=void (*)(Object,Object,const void *);
+using Clear=void (*)(Object,const void *);
 
 struct Cam {
     uid::UnityApi api;
@@ -59,6 +61,7 @@ struct Cam {
         Object transform{},getPose{},setPose{},getPos{},setPos{},getRot{},setRot{};
         Object getFov{},setFov{},mainCamera{},tick{},push{},turn{},zoom{};
         Object controller{},block{},blocked{},padKey{},stick{},trigger{},scroll{},player{},snapshot{};
+        Object evaluate{},clear{};
     } m;
     GetObject transform{},mainCamera{};
     GetPose getPose{};
@@ -76,11 +79,13 @@ struct Cam {
     Stick stick{};
     Trigger trigger{};
     Scroll scroll{};
+    Clear clear{};
     // Originals, each stored before its hook is enabled.
     Tick tick{};
     Push push{};
     Turn turn{};
     Zoom zoom{};
+    Evaluate evaluate{};
     size_t cachedPtr=SIZE_MAX,outputCamera=SIZE_MAX,snapshotSystem=SIZE_MAX;
     Object inputInstance{};
     // Written by the connecting thread before it publishes the state.
@@ -98,20 +103,19 @@ struct Cam {
     Overlay overlay;
     Weak camera{},blockedBy{};
     Object cameraSeen{},blockedSeen{};
+    // The camera dither evaluator whose fades were cleared this session.
+    Object cleared{};
     int64_t lastTick{},frequency{};
-    bool busy{},swallow{},turned{},resetHeld{};
-    Vec2 turnSum{};
+    bool busy{},swallow{},resetHeld{},centred{};
     // Counters for the report.
     std::atomic<bool> on{},held{},blockActive{};
-    std::atomic<float> maxTurn{};
-    std::atomic<uint64_t> overlays{},failures{},inputs{},zooms{},reblocks{};
+    std::atomic<uint64_t> overlays{},failures{},mouse{},wheel{},zooms{},reblocks{},clears{};
     // Render thread only.
     struct Snapshot {
         State state=State::Idle;
         unsigned hooks{};
         bool on{},held{},blocked{};
-        float maxTurn{};
-        uint64_t failures{},inputs{},zooms{},reblocks{};
+        uint64_t failures{},mouse{},wheel{},zooms{},reblocks{},clears{};
         bool operator==(const Snapshot &) const=default;
     } reported;
     unsigned attempts{};
@@ -265,6 +269,27 @@ float elapsed(Cam &s) {
     return dt;
 }
 
+// While the game hides the cursor, the offset from the client centre each
+// frame turns the camera, and the cursor goes back to the centre. The first
+// such frame only centres it. A visible cursor (menus) is left alone.
+Vec2 mouse_look(Cam &s,bool active) {
+    CURSORINFO info{sizeof(info)};
+    const auto window=active?GetForegroundWindow():nullptr;
+    RECT rect{};
+    POINT centre{},at{};
+    if (!window || !GetCursorInfo(&info) || (info.flags&CURSOR_SHOWING) || !GetClientRect(window,&rect) ||
+        !GetCursorPos(&at)) {
+        s.centred=false;
+        return {};
+    }
+    centre={rect.right/2,rect.bottom/2};
+    ClientToScreen(window,&centre);
+    const Vec2 delta=s.centred?Vec2{float(at.x-centre.x),float(at.y-centre.y)}:Vec2{};
+    SetCursorPos(centre.x,centre.y);
+    s.centred=true;
+    return delta;
+}
+
 void frame(Cam &s,Object manager) {
     const auto revision=s.revision.load(std::memory_order_acquire);
     if (revision!=s.applied) {
@@ -273,12 +298,9 @@ void frame(Cam &s,Object manager) {
         s.applied=revision;
     }
     const bool wanted=s.wanted.load(std::memory_order_relaxed);
-    const Vec2 turn=s.turnSum;
-    const bool turned=s.turned;
-    s.turnSum={};
-    s.turned=false;
     if (!wanted && !s.mode.on) {
         s.swallow=false;
+        s.cleared=nullptr;
         release(s);
         return;
     }
@@ -305,6 +327,8 @@ void frame(Cam &s,Object manager) {
     // Control goes back to the character first, whatever follows throws.
     if (!driving) release(s);
     s.swallow=driving;
+    // The game's camera dither evaluates again from the next frame.
+    if (!s.mode.on) s.cleared=nullptr;
     if (events&TurnedOff) hand_back(s,camera);
     if (events&TurnedOn) {
         const auto transform=s.transform(camera,s.m.transform);
@@ -316,6 +340,7 @@ void frame(Cam &s,Object manager) {
     const bool reset=((pressed&1u<<Reset) || (pad.r3 && !pad.l3));
     const bool resetEdge=reset && !s.resetHeld;
     s.resetHeld=reset;
+    const auto look=mouse_look(s,driving && focus);
     if (driving) {
         block(s);
         if (resetEdge && s.overlay.valid) s.free.reset(s.overlay.base);
@@ -324,13 +349,14 @@ void frame(Cam &s,Object manager) {
         in.move={axis(Right,Left)+pad.left.x,axis(Forward,Back)+pad.left.y};
         in.lift=axis(Up,Down)+pad.rt-pad.lt;
         in.roll=axis(RollLeft,RollRight)+float(pad.lb)-float(pad.rb);
-        in.turn=turn;
-        in.turned=turned;
+        in.mouse=look;
         in.stick=pad.right;
         in.wheel=pad.scroll.y;
         in.zoom=float(pad.up)-float(pad.down);
         in.fast=(pressed&1u<<Fast) || (pad.l3 && !pad.r3);
         s.free.step(in,dt,s.active.speeds);
+        if (look.x || look.y) s.mouse.fetch_add(1,std::memory_order_relaxed);
+        if (in.wheel) s.wheel.fetch_add(1,std::memory_order_relaxed);
     }
     if (s.mode.on && camera) overlay(s,camera);
     s.on.store(s.mode.on,std::memory_order_relaxed);
@@ -360,21 +386,28 @@ void push_state(Object self,void *state,const void *method) {
     try {overlay(s,camera);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
     s.busy=false;
 }
-// Mouse and right stick turns of the game camera. Taken over while the
-// free camera drives, so the game camera stays where it is.
+// Turns and zoom of the game camera. Dropped while the free camera drives,
+// so the game camera stays where it is. The free camera reads the devices.
 void on_input(Object self,float x,float y,const void *method) {
     auto &s=cam();
-    if (!s.swallow || !on_main(s)) {s.turn(self,x,y,method);return;}
-    s.turnSum={s.turnSum.x+x,s.turnSum.y+y};
-    s.turned=true;
-    s.inputs.fetch_add(1,std::memory_order_relaxed);
-    const float size=std::max(std::abs(x),std::abs(y));
-    if (size>s.maxTurn.load(std::memory_order_relaxed)) s.maxTurn.store(size,std::memory_order_relaxed);
+    if (!s.swallow || !on_main(s)) s.turn(self,x,y,method);
 }
 void on_zoom(Object self,float delta,bool tween,const void *method) {
     auto &s=cam();
     if (!s.swallow || !on_main(s)) {s.zoom(self,delta,tween,method);return;}
     s.zooms.fetch_add(1,std::memory_order_relaxed);
+}
+// The game fades characters, weapons and NPCs between the camera and its
+// target and close to the camera. A free camera reaches distances the game
+// camera never does, so while it is on (held included) the evaluation is
+// skipped and the fades it left are cleared once. Off, it runs again.
+void evaluate_dither(Object self,Object camera,const void *method) {
+    auto &s=cam();
+    if (!self || !on_main(s) || !s.mode.on) {s.evaluate(self,camera,method);return;}
+    if (self==s.cleared) return;
+    s.cleared=self;
+    try {s.clear(self,s.m.clear);} catch (...) {s.failures.fetch_add(1,std::memory_order_relaxed);}
+    s.clears.fetch_add(1,std::memory_order_relaxed);
 }
 
 // InputManager.GetKey has a keyboard and a pad overload with the same
@@ -413,6 +446,7 @@ bool discover(Cam &s,Object domain) {
     const auto padCode=type("Beyond.Input","GamepadKeyCode");
     const auto gamePlayer=type("Beyond.Gameplay","GamePlayer");
     const auto snapshot=type("Beyond.Gameplay","SnapshotSystem");
+    const auto dither=type("Beyond.Gameplay.View","CameraMono");
     s.missing.clear();
     s.note.clear();
     auto add=[](std::string &list,const std::string &item) {list+=(list.empty()?"":",")+item;};
@@ -459,6 +493,9 @@ bool discover(Cam &s,Object domain) {
     want(m.scroll,input,"InputManager","get_mouseScrollDelta",ValueType,{},true);
     want(m.player,game,"GameInstance","get_player",Class,{},true);
     want(m.snapshot,snapshot,"SnapshotSystem","get_isInSnapshotMode",Boolean,{});
+    want(m.evaluate,dither,"CameraMono","EvaluateAllTouchedEntities",Void,{{Class}});
+    want(m.clear,dither,"CameraMono","_ClearDither",Void,{});
+    if (!m.evaluate || !m.clear) m.evaluate=m.clear=nullptr;
     m.padKey=pad_key(s,input,padCode);
     if (!m.padKey) add(s.note,"no InputManager.GetKey(GamepadKeyCode)");
     // Singleton<InputManager>.s_instance, a static of the parent class.
@@ -508,6 +545,7 @@ bool link(Cam &s,HMODULE game) {
     bind(m.scroll,s.scroll,"get_mouseScrollDelta",false);
     bind(m.player,s.player,"get_player",false);
     bind(m.snapshot,s.snapshot,"get_isInSnapshotMode",false);
+    bind(m.clear,s.clear,"_ClearDither",false);
     return s.missing.empty();
 }
 
@@ -531,6 +569,7 @@ unsigned install(Cam &s,HMODULE game) {
         ++enabled;
     };
     if (s.m.zoom) hook(s.m.zoom,&on_zoom,s.zoom,"Zoom",false);
+    if (s.clear) hook(s.m.evaluate,&evaluate_dither,s.evaluate,"EvaluateAllTouchedEntities",false);
     if (s.m.push) hook(s.m.push,&push_state,s.push,"PushStateToUnityCamera",false);
     hook(s.m.turn,&on_input,s.turn,"OnInput",true);
     // The per-frame entry that reads input and drives the camera comes last,
@@ -621,12 +660,12 @@ void on_frame() {
 void report(std::ostream &log) {
     auto &s=cam();
     const Cam::Snapshot now{s.state.load(),s.hooks.load(),s.on.load(),s.held.load(),s.blockActive.load(),
-        s.maxTurn.load(),s.failures.load(),s.inputs.load(),s.zooms.load(),s.reblocks.load()};
+        s.failures.load(),s.mouse.load(),s.wheel.load(),s.zooms.load(),s.reblocks.load(),s.clears.load()};
     if (now==s.reported) return;
     s.reported=now;
     log<<"Free camera "<<labels[unsigned(now.state)]<<(s.wanted.load()?"":" (switched off)")<<" hooks="<<now.hooks
        <<" on="<<now.on<<" mode="<<(now.held?"held":"free")<<" blocked="<<now.blocked<<" reblocks="<<now.reblocks
-       <<" inputs="<<now.inputs<<" maxTurn="<<now.maxTurn<<" zooms="<<now.zooms
+       <<" mouseFrames="<<now.mouse<<" wheelFrames="<<now.wheel<<" zooms="<<now.zooms<<" fadeClears="<<now.clears
        <<" overlays="<<s.overlays.load()<<" failures="<<now.failures;
     // Written by the connecting thread before it publishes the state.
     if (now.state==State::Unavailable && !s.missing.empty()) log<<" missing="<<s.missing;

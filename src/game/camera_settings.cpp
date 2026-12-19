@@ -18,7 +18,7 @@ constexpr const char *defaults[KeyCount]={"w","s","a","d","space","control","q",
 struct Range {std::string_view name;float low,high;float Speeds::*field;};
 constexpr Range ranges[]={
     {"move_speed",0,1000,&Speeds::move},{"turn_speed",0,720,&Speeds::turn},{"roll_speed",0,720,&Speeds::roll},
-    {"wheel_zoom",1,10,&Speeds::wheel},{"mouse_turn",0,10000,&Speeds::mouse}};
+    {"wheel_zoom",1,10,&Speeds::wheel},{"mouse_turn",0,10,&Speeds::mouse}};
 
 bool number(std::string_view text,float low,float high,float &out) {
     float value{};

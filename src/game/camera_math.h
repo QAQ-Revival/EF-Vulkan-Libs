@@ -85,8 +85,8 @@ inline bool same(const Pose &a,const Pose &b) {
 
 struct Speeds {
     // Metres per second, stick degrees per second, roll degrees per second,
-    // magnification per wheel notch, degrees per unit of the game's camera input.
-    float move=3,turn=120,roll=45,wheel=1.1f,mouse=360;
+    // magnification per wheel notch, mouse degrees per pixel.
+    float move=3,turn=120,roll=45,wheel=1.1f,mouse=0.1f;
 };
 // Wheel notches per second of a held d-pad.
 inline constexpr float padZoomRate=10;
@@ -97,9 +97,8 @@ struct Input {
     Vec2 move{};       // x right, y forward: keys and left stick
     float lift{};      // world up
     float roll{};      // positive tilts left
-    Vec2 turn{};       // the game's camera input summed this frame
-    bool turned{};     // the game sent camera input this frame
-    Vec2 stick{};      // right stick, used when the game sent none
+    Vec2 mouse{};      // pixels moved: +x right, +y down the screen
+    Vec2 stick{};      // right stick: +y up
     float wheel{};     // notches, positive zooms in
     float zoom{};      // d-pad, positive zooms in
     bool fast{};
@@ -121,12 +120,12 @@ struct Free {
     // Back to the game camera, level and at its field of view.
     void reset(const Pose &p) {start(p);roll=0;}
     Pose pose() const {return {position,normalize(euler(pitch,yaw,roll)),zoomed(fov,zoom)};}
-    // dt is capped at 0.1 s. Game camera input is per event, not per second.
+    // dt is capped at 0.1 s. The mouse turns per pixel, not per second:
+    // right turns right, up looks up.
     void step(const Input &in,float dt,const Speeds &s) {
         const float t=std::clamp(dt,0.f,0.1f);
-        const auto look=in.turned?Vec2{in.turn.x*s.mouse,in.turn.y*s.mouse}:Vec2{in.stick.x*s.turn*t,in.stick.y*s.turn*t};
-        yaw=wrap(yaw+look.x);
-        pitch=std::clamp(pitch-look.y,-maxPitch,maxPitch);
+        yaw=wrap(yaw+in.mouse.x*s.mouse+in.stick.x*s.turn*t);
+        pitch=std::clamp(pitch+in.mouse.y*s.mouse-in.stick.y*s.turn*t,-maxPitch,maxPitch);
         roll=wrap(roll+std::clamp(in.roll,-1.f,1.f)*s.roll*t);
         Vec2 m=in.move;
         if (const float l=std::sqrt(m.x*m.x+m.y*m.y);l>1) m={m.x/l,m.y/l};

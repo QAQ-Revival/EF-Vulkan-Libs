@@ -1,6 +1,6 @@
 # Free camera
 
-Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
+Version 0.1.0.225 added a free camera. From version 0.1.0.228 it uses the game's ordinary controls. Version 0.1.0.231 reads the mouse directly and keeps nearby characters visible. When the free camera is on, the keyboard, mouse, wheel and gamepad fly the game's own main camera instead of moving the character. The game then culls and renders from the new view, and computes the previous-frame matrices and DLSS motion vectors itself.
 
 The runtime reads the optional `ef-vulkan-camera.ini` file beside the runtime DLL at startup and on F10. Leave the file absent to keep the feature off. The runtime then neither connects to the game code nor installs hooks. Use UTF-8 and at most 4096 bytes, including any BOM. An invalid file retains the previous selection.
 
@@ -26,12 +26,12 @@ move_speed=3
 turn_speed=120
 roll_speed=45
 wheel_zoom=1.1
-mouse_turn=360
+mouse_turn=0.1
 ```
 
 The feature stays off unless the file names a `toggle` key or leaves `pad_toggle=on`.
 
-Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other single characters on the current keyboard layout, `f1` to `f24` except `f10`, `numpad0` to `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal`, `up`, `down`, `left`, `right`, `prior` (Page Up), `next` (Page Down), `home`, `end`, `insert`, `delete`, `space`, `return`, `back`, `tab`, `escape`, `shift`, `control`, `alt`, `oem_2`, `oem_5` and the mouse buttons `lbutton`, `rbutton`, `mbutton`, `xbutton1` and `xbutton2`. A `vk_` prefix is accepted. Each action takes one key, not a combination. A character that has no key on the current layout is rejected. `off` unbinds an action. Two actions cannot share a key. If a script or the enabled menu uses the `toggle` or `hold` key alone, the script takes precedence. The runtime then disables that key and reports the conflict. The key names of version 0.1.0.225 (`yaw_left`, `lock`, `zoom_in`, `faster`, `zoom_speed` and the others) are no longer accepted. A file that still contains them is invalid.
+Key names are the same as in script key bindings: `a` to `z`, `0` to `9`, other single characters on the current keyboard layout, `f1` to `f24` except `f10`, `numpad0` to `numpad9`, `add`, `subtract`, `multiply`, `divide`, `decimal`, `up`, `down`, `left`, `right`, `prior` (Page Up), `next` (Page Down), `home`, `end`, `insert`, `delete`, `space`, `return`, `back`, `tab`, `escape`, `shift`, `control`, `alt`, `oem_2`, `oem_5` and the mouse buttons `lbutton`, `rbutton`, `mbutton`, `xbutton1` and `xbutton2`. A `vk_` prefix is accepted. Each action takes one key, not a combination. A character that has no key on the current layout is rejected. `off` unbinds an action. Two actions cannot share a key. If a script or the enabled menu uses the `toggle` or `hold` key alone, the script takes precedence. The runtime then disables that key and writes, for example, `Free camera hold conflict key=f6` to the log. The hold function, or the keyboard switch, is then unavailable. To get it back, set the key to one that no script uses alone, for example `hold=f8` or `hold=end`, and press F10. The key names of version 0.1.0.225 (`yaw_left`, `lock`, `zoom_in`, `faster`, `zoom_speed` and the others) are no longer accepted. A file that still contains them is invalid.
 
 ## Switching
 
@@ -57,15 +57,19 @@ While the free camera flies, the character ignores movement, jumps, skills and a
 
 Movement follows the camera's own view. Up and down follow the world vertical. Turning left and right rotates about the world vertical. Looking up and down stops 1 degree short of vertical. The view stays between 1 and 150 degrees. Reset returns to the game camera's position and direction, levels the roll and restores the game's field of view.
 
-The runtime reads gamepads through the game, so every gamepad the game supports works. The mouse and the right stick turn through the game's own camera input. The runtime reads the keyboard keys above directly, whatever the game's key bindings are. Keys only respond while the game window has focus.
+The runtime reads gamepads through the game, so every gamepad the game supports works. The runtime reads the keyboard keys above directly, whatever the game's key bindings are. Keys only respond while the game window has focus.
+
+The mouse turns the camera while the game hides the cursor. Each frame the runtime measures how far the cursor moved from the centre of the game window and returns the cursor to the centre. Moving right turns right and moving up looks up. While the game shows the cursor, for example in a menu, the runtime neither reads nor moves it. The right stick adds its own turn.
+
+The game fades characters, weapons and NPCs that come close to the camera or stand between the camera and its target. While the free camera is on, including while it is held, the runtime pauses this fade and restores anything already faded. Switching off resumes the game's behaviour.
 
 ## Speeds
 
 * `move_speed`: metres per second, up to 1000.
-* `turn_speed`: right-stick degrees per second, up to 720. It applies only when the game sends no camera input in a frame.
+* `turn_speed`: right-stick degrees per second, up to 720.
 * `roll_speed`: degrees per second, up to 720.
 * `wheel_zoom`: magnification per wheel notch, from just above 1 to 10. A held d-pad zooms by ten notches a second.
-* `mouse_turn`: degrees per unit of the game's camera input, up to 10000. The game scales this input by its own sensitivity settings and camera configuration. Adjust the value if turning feels too fast or too slow.
+* `mouse_turn`: degrees per pixel of mouse movement, up to 10. The game's own mouse sensitivity does not apply.
 
 A frame never advances by more than 0.1 seconds.
 
@@ -73,11 +77,12 @@ A frame never advances by more than 0.1 seconds.
 
 The runtime log contains a `Free camera` line when the state or a counter changes, at most once per statistics interval.
 
-* `hooks` counts the installed engine hooks, at most 4.
+* `hooks` counts the installed engine hooks, at most 5.
 * `on` shows the switch. `mode` is `free` or `held`.
 * `blocked` shows whether the character's controls are blocked. `reblocks` counts how often the block had to be applied again.
-* `inputs` counts the game camera inputs taken over. `maxTurn` is the largest single input.
+* `mouseFrames` counts the frames in which the mouse turned the camera. `wheelFrames` counts the frames in which the wheel zoomed.
 * `zooms` counts the game zoom requests taken over.
+* `fadeClears` counts how often the runtime restored faded characters when the free camera took over.
 * `overlays` counts the frames in which the runtime changed the camera.
 * `failures` counts errors from the game code that the runtime caught.
 * An `unavailable` line lists the missing game methods. Notes in parentheses list optional inputs that are not available.

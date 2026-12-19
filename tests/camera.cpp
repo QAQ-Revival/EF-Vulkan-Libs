@@ -55,23 +55,21 @@ int free_camera() {
     in.lift=1;
     f.step(in,1,s);
     if (!approx(f.position,game.position+Vec3{0,0.3f,0})) return 13;
-    // Game camera input: yaw about the world vertical, positive y looks up.
+    // Mouse: 0.1 degrees per pixel whatever the frame time. Right turns right
+    // about the world vertical; up the screen (negative y) looks up.
     f.start(game);
     in={};
-    in.turned=true;
-    in.turn={0.25f,0.01f};
+    in.mouse={900,-36};
     f.step(in,0.016f,s);
     if (!approx(f.yaw,110) || !approx(f.pitch,10-3.6f) || !approx(rotate(f.pose().rotation,{1,0,0}).y,0)) return 14;
-    // Without game input the right stick turns by angular speed.
+    f.step(in,0.1f,s);
+    if (!approx(f.yaw,-160) || !approx(f.pitch,10-7.2f)) return 15;
+    // The right stick turns by angular speed, up looks up, and adds to the mouse.
     in={};
-    in.stick={-1,0};
+    in.stick={-1,0.5f};
+    in.mouse={30,0};
     f.step(in,0.1f,s);
-    if (!approx(f.yaw,98)) return 15;
-    // Game input wins over the stick in the same frame.
-    in.turned=true;
-    in.turn={};
-    f.step(in,0.1f,s);
-    if (!approx(f.yaw,98)) return 16;
+    if (!approx(f.yaw,-169) || !approx(f.pitch,10-7.2f-6)) return 16;
     // Pitch stops short of straight up and down.
     in={};
     in.stick={0,-1};
@@ -157,21 +155,21 @@ int settings() {
     if (d.present || !d.enabled || !d.padToggle || d.keys[Toggle] || d.keys[Forward]!='W' || d.keys[Left]!='A' ||
         d.keys[Up]!=VK_SPACE || d.keys[Down]!=VK_CONTROL || d.keys[RollLeft]!='Q' || d.keys[Fast]!=VK_SHIFT ||
         d.keys[Reset]!=VK_HOME || d.keys[Hold]!=VK_F6 || d.hold!="f6" || d.speeds.move!=3 || d.speeds.turn!=120 ||
-        d.speeds.roll!=45 || d.speeds.wheel!=1.1f) return 60;
+        d.speeds.roll!=45 || d.speeds.wheel!=1.1f || d.speeds.mouse!=0.1f) return 60;
     auto s=parse_settings("\xef\xbb\xbf; free camera\r\n[camera]\r\ntoggle = vk_f7\r\nenabled=on\r\n");
     if (!s.valid || !s.present || !s.enabled || s.keys[Toggle]!=VK_F7 || s.toggle!="f7" || s.keys[Back]!='S') return 61;
     s=parse_settings("[camera]\nenabled=off\npad_toggle=off\nforward=up\nback=down\nhold=off\nreset=;\n"
-                     "move_speed=5\nturn_speed=90.5\nroll_speed=30\nwheel_zoom=1.25\nmouse_turn=180\n");
+                     "move_speed=5\nturn_speed=90.5\nroll_speed=30\nwheel_zoom=1.25\nmouse_turn=0.25\n");
     if (!s.valid || s.enabled || s.padToggle || s.keys[Forward]!=VK_UP || s.keys[Hold] || !s.hold.empty() ||
         s.keys[Reset]!=ef::virtual_key(";") || s.speeds.move!=5 || s.speeds.turn!=90.5f || s.speeds.roll!=30 ||
-        s.speeds.wheel!=1.25f || s.speeds.mouse!=180) return 62;
+        s.speeds.wheel!=1.25f || s.speeds.mouse!=0.25f) return 62;
     if (!parse_settings("[camera]\n").valid) return 63;
     for (const char *bad:{"","toggle=f7\n","[camera]\ntoggle=f10\n","[camera]\ntoggle=f7\ntoggle=f8\n",
                           "[camera]\nenabled=on\nenabled=on\n","[camera]\nmove_speed=1\nmove_speed=2\n",
                           "[camera]\nfly=w\n","[camera]\nforward=nothing\n","[camera]\nenabled=yes\n",
                           "[camera]\npad_toggle=1\n","[camera]\ntoggle=w\n","[camera]\nhold=space\n",
                           "[camera]\nmove_speed=0\n","[camera]\nwheel_zoom=1\n","[camera]\nturn_speed=fast\n",
-                          "[camera]\nmouse_turn=-1\n","[camera]\ntoggle\n","[other]\ntoggle=f7\n","[camera]\n[camera]\n",
+                          "[camera]\nmouse_turn=-1\n","[camera]\nmouse_turn=11\n","[camera]\ntoggle\n","[other]\ntoggle=f7\n","[camera]\n[camera]\n",
                           "[camera]\n\xff\n",
                           // Keys of 0.1.0.225 are gone.
                           "[camera]\nyaw_left=numpad4\n","[camera]\nlock=numpad0\n","[camera]\nzoom_in=add\n",
