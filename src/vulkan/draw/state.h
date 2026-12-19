@@ -103,6 +103,8 @@ struct GraphicsPipeline {
     ef::Postfx postfxEffect{};
     // HDR scene twins on the runtime's pass: as the game, and without radial blur.
     VkPipeline scene[2]{};
+    u32 sceneVertices{}; // vertex bindings the twins read
+    u32 benignDynamic{}; // benign_dynamic bits declared dynamic
     const Variant &effect(bool emission,bool cutout,bool singleSample) const {
         if (cutout) return masked;
         if (emission) return glow;

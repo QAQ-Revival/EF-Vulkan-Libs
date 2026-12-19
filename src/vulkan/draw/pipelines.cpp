@@ -240,6 +240,7 @@ VkResult VKAPI_CALL onCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache,
             for (u32 k = 0; k < dynamic->dynamicStateCount; ++k) {
                 auto s = dynamic->pDynamicStates[k];
                 layout.raster.add(s);
+                layout.benignDynamic|=benign_dynamic(s);
                 if (s==VK_DYNAMIC_STATE_BLEND_CONSTANTS) layout.dynamicBlend=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE) layout.dynamicStride=true;
                 if (s==VK_DYNAMIC_STATE_VERTEX_INPUT_EXT) layout.fixed=false;

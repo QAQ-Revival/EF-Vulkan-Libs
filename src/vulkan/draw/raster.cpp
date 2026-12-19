@@ -15,7 +15,7 @@ void set(VkCommandBuffer cmd,RasterValue<T> RecordedRaster::*field,u32 first,u32
     if (it==rt->commands.end()) return;
     (it->second.raster.*field).set(first,count,values,withCount);
     auto &trace=it->second.restore;
-    if (trace.epoch) {
+    if (trace.tracked()) {
         if (first || count!=1 || !values || !next) trace.reject();
         trace.*dispatch=next;
         ++trace.revision;

@@ -205,7 +205,7 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
         std::unique_lock lock(rt->guard);
         auto &state=rt->commands[cmd];
         auto &trace=state.restore;
-        if (trace.epoch) {
+        if (trace.tracked()) {
             const auto found=rt->layouts.find(layout);
             if (!complete || found==rt->layouts.end() || !found->second->restoreId ||
                 first>=state.sets.size() || n>state.sets.size()-first) trace.reject();
@@ -220,7 +220,7 @@ static void track_sets(VkCommandBuffer cmd,VkPipelineLayout layout,u32 first,u32
             auto &binding=state.sets[first+i];
             binding={sets[i]};
             auto it=rt->desc.sets.find(sets[i]);
-            if (trace.epoch) {
+            if (trace.tracked()) {
                 if (it==rt->desc.sets.end()) trace.reject();
                 else trace.versions[first+i]=it->second.version;
             }

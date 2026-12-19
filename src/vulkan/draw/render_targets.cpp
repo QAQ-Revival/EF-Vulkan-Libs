@@ -146,7 +146,8 @@ static void track_depth(VkCommandBuffer cmd,ef::SampledDepth::Field field,int va
     if (!active.load() || (!rt->metrics.sampleStart.load(std::memory_order_relaxed) &&
                            !rt->watchRestore.load(std::memory_order_relaxed))) return;
     std::unique_lock lock(rt->guard);
-    if (auto it=rt->commands.find(cmd);it!=rt->commands.end()) it->second.restore.reject();
+    // Depth and stencil switches: replays lose their proof, the HDR scene pass keeps its own.
+    if (auto it=rt->commands.find(cmd);it!=rt->commands.end()) it->second.restore.drop_replay();
     if (const auto start=rt->metrics.sampleStart.load()) rt->commands[cmd].depth.update(start,field,value);
 }
 void onCmdSetDepthTestEnable(PFN_vkCmdSetDepthTestEnable next,VkCommandBuffer cmd,VkBool32 v) {

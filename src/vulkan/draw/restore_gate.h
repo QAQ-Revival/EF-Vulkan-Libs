@@ -45,10 +45,28 @@ struct Unbound<void (VKAPI_PTR *)(VkCommandBuffer,Args...),deviceLookup,tag> {
     }
 };
 
+// Depth, stencil and line values: forwarded unchanged. Replays lose their
+// proof as before; the HDR scene pass, which leaves these values alone, keeps its own.
+template<class Fn,bool deviceLookup,int tag> struct Dynamic;
+template<bool deviceLookup,int tag,class... Args>
+struct Dynamic<void (VKAPI_PTR *)(VkCommandBuffer,Args...),deviceLookup,tag> {
+    using Fn=void (VKAPI_PTR *)(VkCommandBuffer,Args...);
+    static inline std::atomic<Fn> next{};
+    static void VKAPI_CALL call(VkCommandBuffer cmd,Args... args) {
+        invalidateReplay(cmd);
+        next.load()(cmd,args...);
+    }
+    static PFN_vkVoidFunction bind(PFN_vkVoidFunction real) {
+        next.store(reinterpret_cast<Fn>(real));
+        return reinterpret_cast<PFN_vkVoidFunction>(call);
+    }
+};
+
 template<bool deviceLookup>
 PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     if (!real || std::strncmp(name,"vkCmd",5)!=0) return real;
 #define UNKNOWN(fn) if (!std::strcmp(name,"vk" #fn)) return Untracked<PFN_vk##fn,deviceLookup,__LINE__>::bind(real);
+#define DYNAMIC(fn) if (!std::strcmp(name,"vk" #fn)) return Dynamic<PFN_vk##fn,deviceLookup,__LINE__>::bind(real);
 #define UNBOUND(fn) if (!std::strcmp(name,"vk" #fn)) return Unbound<PFN_vk##fn,deviceLookup,__LINE__>::bind(real);
     UNKNOWN(CmdBeginConditionalRenderingEXT)
     UNKNOWN(CmdBeginConditionalRendering2EXT)
@@ -105,13 +123,13 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetCoverageToColorLocationNV)
     UNKNOWN(CmdSetCullMode)
     UNKNOWN(CmdSetCullModeEXT)
-    UNKNOWN(CmdSetDepthBias)
-    UNKNOWN(CmdSetDepthBias2EXT)
-    UNKNOWN(CmdSetDepthBiasEnable)
-    UNKNOWN(CmdSetDepthBiasEnableEXT)
-    UNKNOWN(CmdSetDepthBounds)
-    UNKNOWN(CmdSetDepthBoundsTestEnable)
-    UNKNOWN(CmdSetDepthBoundsTestEnableEXT)
+    DYNAMIC(CmdSetDepthBias)
+    DYNAMIC(CmdSetDepthBias2EXT)
+    DYNAMIC(CmdSetDepthBiasEnable)
+    DYNAMIC(CmdSetDepthBiasEnableEXT)
+    DYNAMIC(CmdSetDepthBounds)
+    DYNAMIC(CmdSetDepthBoundsTestEnable)
+    DYNAMIC(CmdSetDepthBoundsTestEnableEXT)
     UNKNOWN(CmdSetDepthClampEnableEXT)
     UNKNOWN(CmdSetDepthClampRangeEXT)
     UNKNOWN(CmdSetDepthClipEnableEXT)
@@ -135,7 +153,7 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetLineStippleEXT)
     UNKNOWN(CmdSetLineStippleEnableEXT)
     UNKNOWN(CmdSetLineStippleKHR)
-    UNKNOWN(CmdSetLineWidth)
+    DYNAMIC(CmdSetLineWidth)
     UNKNOWN(CmdSetLogicOpEXT)
     UNKNOWN(CmdSetLogicOpEnableEXT)
     UNKNOWN(CmdSetPatchControlPointsEXT)
@@ -160,11 +178,11 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetSampleLocationsEnableEXT)
     UNKNOWN(CmdSetSampleMaskEXT)
     UNKNOWN(CmdSetShadingRateImageEnableNV)
-    UNKNOWN(CmdSetStencilCompareMask)
-    UNKNOWN(CmdSetStencilOp)
-    UNKNOWN(CmdSetStencilOpEXT)
-    UNKNOWN(CmdSetStencilReference)
-    UNKNOWN(CmdSetStencilWriteMask)
+    DYNAMIC(CmdSetStencilCompareMask)
+    DYNAMIC(CmdSetStencilOp)
+    DYNAMIC(CmdSetStencilOpEXT)
+    DYNAMIC(CmdSetStencilReference)
+    DYNAMIC(CmdSetStencilWriteMask)
     UNKNOWN(CmdSetTessellationDomainOriginEXT)
     UNKNOWN(CmdSetVertexInputEXT)
     UNKNOWN(CmdSetViewportShadingRatePaletteNV)
@@ -172,6 +190,7 @@ PFN_vkVoidFunction guardRestore(const char *name,PFN_vkVoidFunction real) {
     UNKNOWN(CmdSetViewportWScalingEnableNV)
     UNKNOWN(CmdSetViewportWScalingNV)
 #undef UNKNOWN
+#undef DYNAMIC
 #undef UNBOUND
     return real;
 }

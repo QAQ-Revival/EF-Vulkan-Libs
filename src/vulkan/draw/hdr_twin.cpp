@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <sstream>
 
 namespace ef::vk {
 namespace {
@@ -80,6 +81,38 @@ void bind_vertices(VkCommandBuffer cmd,u32 mask,const std::array<Bound,16> &vb,c
 }
 }
 
+// The twin redraws one full-screen triangle on a pass with a single colour
+// attachment and no depth. State that only concerns depth, stencil, lines or
+// blending stays dynamic exactly as in the game's pipeline, so binding the twin
+// leaves the game's values in place; without a depth attachment it is unused.
+// Anything else that could change the triangle must be absent.
+static bool replayable(const VkGraphicsPipelineCreateInfo &info,const GraphicsPipeline &layout) {
+    std::ostringstream why;
+    bool stages=info.stageCount==2 && info.pStages &&
+        (info.pStages[0].stage|info.pStages[1].stage)==(VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT);
+    if (!info.renderPass) why<<" renderPass=none";
+    if (layout.targets.colors!=1) why<<" colours="<<layout.targets.colors<<" subpass="<<info.subpass;
+    if (!stages || info.pTessellationState) why<<" stages="<<info.stageCount;
+    if (!info.pMultisampleState || info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT)
+        why<<" samples="<<(info.pMultisampleState?u32(info.pMultisampleState->rasterizationSamples):0);
+    if (!layout.layout || !layout.layout->restoreId) why<<" layout=pushConstantsOrUnknown";
+    if (info.pVertexInputState) for (u32 i=0;i<info.pVertexInputState->vertexBindingDescriptionCount;++i)
+        if (info.pVertexInputState->pVertexBindingDescriptions[i].binding>=16) why<<" vertexBinding>=16";
+    if (!info.pVertexInputState || !info.pInputAssemblyState || !info.pViewportState || !info.pRasterizationState ||
+        info.pRasterizationState->rasterizerDiscardEnable) why<<" fixedState=missing";
+    else if (info.pViewportState->viewportCount!=1 || info.pViewportState->scissorCount!=1)
+        why<<" viewports="<<info.pViewportState->viewportCount<<'/'<<info.pViewportState->scissorCount;
+    if (const auto *d=info.pDynamicState) for (u32 i=0;i<d->dynamicStateCount;++i) switch (d->pDynamicStates[i]) {
+    case VK_DYNAMIC_STATE_VIEWPORT: case VK_DYNAMIC_STATE_SCISSOR: case VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE: break;
+    default: if (!benign_dynamic(d->pDynamicStates[i])) why<<" dynamic="<<u32(d->pDynamicStates[i]);
+    }
+    if (why.tellp()==0) return true;
+    // The first few in full: the next session names the state to support.
+    static u32 said;
+    if (said++<4) rt->log<<"HDR scene skipped reason=pipeline"<<why.str()<<std::endl;
+    return false;
+}
+
 bool scene_twins_live() noexcept {
     return twins.load(std::memory_order_relaxed)!=0 && hdr_wanted();
 }
@@ -108,17 +141,12 @@ void observe_scene(VkCommandBuffer cmd,CommandState &s,const SceneDrawArgs &args
 void build_scene_twins(const VkGraphicsPipelineCreateInfo &info,VkPipelineCache cache,GraphicsPipeline &layout) {
     const auto &source=*layout.pixelSource;
     if (!source.scene || !hdr_wanted()) return;
-    // The twin's draw must be complete by itself after the game's pass:
-    // only viewport, scissor, blend constants and strides may be dynamic.
-    const auto &r=layout.restore;
-    if (!info.renderPass || layout.targets.colors!=1 || !r.serial || r.raster.viewport==RasterMode::WithCount ||
-        r.raster.scissor==RasterMode::WithCount || !layout.layout || !layout.layout->restoreId ||
-        !info.pMultisampleState || info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT) {
-        miss("pipeline");
-        return;
-    }
+    if (!replayable(info,layout)) return;
     const auto pass=hdr_scene_pass();
     if (!pass) return;
+    const auto &input=*info.pVertexInputState;
+    for (u32 i=0;i<input.vertexBindingDescriptionCount;++i)
+        if (input.pVertexBindingDescriptions[i].binding<16) layout.sceneVertices|=1u<<input.pVertexBindingDescriptions[i].binding;
     auto twin=info;
     twin.renderPass=pass;twin.subpass=0;
     twin.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
@@ -169,7 +197,7 @@ void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline 
             if (set==rt->desc.sets.end() || use.offsets.size()!=set->second.shape->dynamicCount) return miss("sets");
         }
         d->sets=s.sets;
-        d->vertices=p.restore.vertices;
+        d->vertices=p.sceneVertices;
         d->dynamicStride=p.dynamicStride;
         for (u32 i=0;i<16;++i) if (d->vertices&(1u<<i)) {
             if (!s.vb[i].buffer || (p.dynamicStride && (!s.dynamicStride[i] || !s.bindVertices2))) return miss("vertices");
@@ -181,6 +209,7 @@ void note_scene_draw(VkCommandBuffer cmd,CommandState &s,const GraphicsPipeline 
             d->ib=s.ib;d->type=s.type;d->indexSize=s.indexSize;d->index2=s.indexSize?s.bindIndex2:nullptr;
         }
         d->raster=p.raster;
+        d->dynamic=p.benignDynamic;
         if (p.raster.viewport==RasterMode::Dynamic) {
             if (s.raster.viewport.mode!=RasterMode::Dynamic) return miss("viewport");
             d->viewport=s.raster.viewport.value;
@@ -245,10 +274,12 @@ void finish_scene(VkCommandBuffer cmd,Recording &record,const CommandState &s) n
         // A zero epoch means some binding change went untracked.
         const GraphicsPipeline *current{};
         if (!d->adopted) {
-            if (!s.restore.epoch) return miss("restore");
+            if (!s.restore.scene) return miss("restore");
             const auto found=rt->pipelines.find(s.pipeline);
             current=found==rt->pipelines.end()?nullptr:&found->second;
             if (s.pipeline && !current) return miss("restore");
+            // Binding the twin overwrites any value its pipeline keeps static.
+            if (current && (current->benignDynamic&~d->dynamic)) return miss("dynamic");
             if (s.restore.layout && (!current || !current->layout || current->layout->restoreId!=s.restore.layout))
                 return miss("restore");
             if ((s.raster.viewport.mode==RasterMode::Dynamic && !s.restore.viewport) ||

@@ -24,7 +24,10 @@ using u32=uint32_t;
 // The game's last steps, under the validation layer, through the runtime's hooks:
 // an UberPost-shaped full-screen draw, a blended interface draw in the same
 // pass, a later pass that draws with whatever is still bound, then the blit to
-// a stand-in. The same draws recorded past the hooks are the reference.
+// a stand-in. The passes bind a depth-stencil and the pipelines keep depth,
+// stencil and blend constants dynamic, as the game's UberPost does, and their
+// values are set before and after the final draw. The same
+// draws recorded past the hooks are the reference.
 // Checks: the scene image holds the LogC input, game targets are byte-identical
 // to the reference, the later pass sees the game's bindings, and the blit's
 // mapping is registered for the stand-in.
@@ -186,7 +189,8 @@ int main() {
     API(CreateGraphicsPipelines);API(CreateDescriptorPool);API(AllocateDescriptorSets);API(UpdateDescriptorSets);
     API(CreateCommandPool);API(AllocateCommandBuffers);API(BeginCommandBuffer);API(EndCommandBuffer);
     API(CmdBeginRenderPass);API(CmdEndRenderPass);API(CmdBindPipeline);API(CmdBindDescriptorSets);
-    API(CmdSetViewport);API(CmdSetScissor);API(CmdDraw);API(DestroyPipeline);API(DestroyDevice);
+    API(CmdSetViewport);API(CmdSetScissor);API(CmdDraw);
+    API(CmdSetStencilReference);API(CmdSetStencilCompareMask);API(CmdSetDepthBias);API(CmdSetBlendConstants);API(DestroyPipeline);API(DestroyDevice);
 #undef API
     VkQueue queue{};
     vkGetDeviceQueue(device,family,0,&queue);
@@ -360,18 +364,30 @@ int main() {
         colour.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         colour.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         colour.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;colour.finalLayout=final;
-        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        // Every game pass here also binds a D24S8 depth-stencil, as the game's do.
+        VkAttachmentDescription attachments[2]{colour,{}};
+        auto &depth=attachments[1];
+        depth.format=VK_FORMAT_D24_UNORM_S8_UINT;depth.samples=VK_SAMPLE_COUNT_1_BIT;
+        depth.loadOp=depth.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth.storeOp=depth.stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+        depth.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;depth.finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
+        sub.pDepthStencilAttachment=&depthRef;
+        constexpr auto tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        constexpr auto depthAccess=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         const VkSubpassDependency deps[]{
             {VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT},
-            {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT}};
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|tests,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|tests,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|depthAccess},
+            {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|tests,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|tests,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT|depthAccess}};
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rp.attachmentCount=1;rp.pAttachments=&colour;rp.subpassCount=1;rp.pSubpasses=&sub;
+        rp.attachmentCount=2;rp.pAttachments=attachments;rp.subpassCount=1;rp.pSubpasses=&sub;
         rp.dependencyCount=2;rp.pDependencies=deps;
         VkRenderPass out{};
         CreateRenderPass(device,&rp,nullptr,&out);
@@ -380,9 +396,23 @@ int main() {
     const auto gamePass=pass(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ATTACHMENT_LOAD_OP_CLEAR);
     const auto blitPass=pass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ATTACHMENT_LOAD_OP_DONT_CARE);
     CHECK(gamePass && blitPass);
+    VkImageView depthView{};
+    VkImage depthImage{};
+    {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType=VK_IMAGE_TYPE_2D;ci.format=VK_FORMAT_D24_UNORM_S8_UINT;ci.extent={extent.width,extent.height,1};
+        ci.mipLevels=ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        VK(CreateImage(device,&ci,nullptr,&depthImage));
+        memories.push_back(bind(depthImage));
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=depthImage;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=ci.format;
+        vi.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,0,1,0,1};
+        VK(CreateImageView(device,&vi,nullptr,&depthView));
+    }
     auto framebuffer=[&](VkRenderPass rp,VkImageView view) {
+        const VkImageView views[]{view,depthView};
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-        fi.renderPass=rp;fi.attachmentCount=1;fi.pAttachments=&view;fi.width=extent.width;fi.height=extent.height;fi.layers=1;
+        fi.renderPass=rp;fi.attachmentCount=2;fi.pAttachments=views;fi.width=extent.width;fi.height=extent.height;fi.layers=1;
         VkFramebuffer out{};
         CreateFramebuffer(device,&fi,nullptr,&out);
         return out;
@@ -429,13 +459,18 @@ int main() {
         attachment.colorWriteMask=15;
         VkPipelineColorBlendStateCreateInfo colour{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         colour.attachmentCount=1;colour.pAttachments=&attachment;
-        const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        // Depth, stencil and blend constants stay dynamic but unused, as Unity declares them.
+        const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+            VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_DEPTH_BOUNDS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+            VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK};
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depth.maxDepthBounds=1;
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        dynamic.dynamicStateCount=2;dynamic.pDynamicStates=states;
+        dynamic.dynamicStateCount=7;dynamic.pDynamicStates=states;
         VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gi.stageCount=2;gi.pStages=stages;gi.pVertexInputState=&input;gi.pInputAssemblyState=&assembly;
         gi.pViewportState=&viewport;gi.pRasterizationState=&raster;gi.pMultisampleState=&multisample;
-        gi.pColorBlendState=&colour;gi.pDynamicState=&dynamic;gi.layout=layout;gi.renderPass=rp;
+        gi.pColorBlendState=&colour;gi.pDynamicState=&dynamic;gi.pDepthStencilState=&depth;gi.layout=layout;gi.renderPass=rp;
         VkPipeline out{};
         CreateGraphicsPipelines(device,nullptr,1,&gi,nullptr,&out);
         return out;
@@ -454,20 +489,32 @@ int main() {
     // One frame of the game's last steps, with either function table.
     const VkViewport full{0,0,float(extent.width),float(extent.height),0,1};
     const VkRect2D whole{{0,0},extent},top{{0,0},{extent.width,extent.height/2}};
-    const VkClearValue clear{};
+    const VkClearValue clear[2]{{},{.depthStencil={1,0}}};
     struct Table {
         PFN_vkCmdBeginRenderPass begin;PFN_vkCmdEndRenderPass end;PFN_vkCmdBindPipeline pipeline;
         PFN_vkCmdBindDescriptorSets sets;PFN_vkCmdSetViewport viewport;PFN_vkCmdSetScissor scissor;PFN_vkCmdDraw draw;
+        PFN_vkCmdSetStencilReference reference;PFN_vkCmdSetStencilCompareMask compare;PFN_vkCmdSetDepthBias bias;
+        PFN_vkCmdSetBlendConstants constants;
+    };
+    // The game sets its dynamic depth, stencil and blend values around the final pass.
+    const float constants[4]{0.25f,0.5f,0.75f,1};
+    auto dynamic=[&](VkCommandBuffer cmd,const Table &t,u32 reference) {
+        t.reference(cmd,VK_STENCIL_FACE_FRONT_AND_BACK,reference);
+        t.compare(cmd,VK_STENCIL_FACE_FRONT_AND_BACK,0xff);
+        t.bias(cmd,0,0,0);
+        t.constants(cmd,constants);
     };
     auto frame=[&](VkCommandBuffer cmd,const Table &t,VkFramebuffer first,VkFramebuffer second,bool blit) {
         VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rb.renderPass=gamePass;rb.framebuffer=first;rb.renderArea=whole;rb.clearValueCount=1;rb.pClearValues=&clear;
+        rb.renderPass=gamePass;rb.framebuffer=first;rb.renderArea=whole;rb.clearValueCount=2;rb.pClearValues=clear;
         t.begin(cmd,&rb,VK_SUBPASS_CONTENTS_INLINE);
         t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uberPipe);
         t.sets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,3,1,&gameSet[0],0,nullptr);
         t.viewport(cmd,0,1,&full);
         t.scissor(cmd,0,1,&whole);
+        dynamic(cmd,t,1);
         t.draw(cmd,3,1,0,0);
+        dynamic(cmd,t,2);
         t.pipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,uiPipe);
         t.scissor(cmd,0,1,&top);
         t.draw(cmd,3,1,0,0);
@@ -489,9 +536,11 @@ int main() {
     // The runtime's own entries bypass its hooks.
     const auto &api=ef::vk::api;
     const Table direct{api.CmdBeginRenderPass,api.CmdEndRenderPass,api.CmdBindPipeline,api.CmdBindDescriptorSets,
-                       api.CmdSetViewport,api.CmdSetScissor,api.CmdDraw};
+                       api.CmdSetViewport,api.CmdSetScissor,api.CmdDraw,vkCmdSetStencilReference,vkCmdSetStencilCompareMask,
+                       vkCmdSetDepthBias,api.CmdSetBlendConstants};
     const Table hooked{CmdBeginRenderPass,CmdEndRenderPass,CmdBindPipeline,CmdBindDescriptorSets,
-                       CmdSetViewport,CmdSetScissor,CmdDraw};
+                       CmdSetViewport,CmdSetScissor,CmdDraw,CmdSetStencilReference,CmdSetStencilCompareMask,
+                       CmdSetDepthBias,CmdSetBlendConstants};
     {
         auto cmd=command(false);
         frame(cmd,direct,fbUberRef,fbNextRef,false);
@@ -585,6 +634,8 @@ int main() {
     for (auto l:{empty,setLayout}) vkDestroyDescriptorSetLayout(device,l,nullptr);
     vkDestroyDescriptorPool(device,descriptorPool,nullptr);
     vkDestroySampler(device,sampler,nullptr);
+    vkDestroyImageView(device,depthView,nullptr);
+    vkDestroyImage(device,depthImage,nullptr);
     for (auto v:{sceneView,lutView,uberView,nextView,uberRefView,nextRefView,standInView}) vkDestroyImageView(device,v,nullptr);
     for (auto i:{scene,lut,uber,after,uberRef,afterRef}) vkDestroyImage(device,i,nullptr);
     for (auto b:{uniforms,readback}) vkDestroyBuffer(device,b,nullptr);

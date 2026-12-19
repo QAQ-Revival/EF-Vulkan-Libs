@@ -23,6 +23,7 @@ struct SceneDraw {
     VkDeviceSize indexSize{};
     PFN_vkCmdBindIndexBuffer2 index2{};
     RasterRequirements raster;
+    u32 dynamic{};                          // benign states the twin keeps dynamic
     VkViewport viewport{};
     VkRect2D scissor{};
     bool indexed{};
